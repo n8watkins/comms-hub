@@ -68,11 +68,43 @@ test("says calling is not set up yet when the server has no credential", async (
   await expect(page.getByRole("button", { name: "Call", exact: true })).toBeDisabled();
 });
 
-test("shows the line's status in settings", async ({ page }) => {
+test("shows the line's status on the Settings page, also from an old settings link", async ({ page }) => {
   await page.goto("/?settings=line");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await expect(dialog.getByText("Arriving, last", { exact: false })).toBeVisible();
-  await expect(dialog.getByText(/of \$3\.00/)).toBeVisible();
+  await expect(page).toHaveURL(/\/\?settings=line$/);
+  const section = page.getByRole("region", { name: "Line" });
+  await expect(section.getByText("Arriving, last", { exact: false })).toBeVisible();
+  await expect(section.getByText(/of \$3\.00/)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goto("/settings/line");
+  await expect(page.getByRole("region", { name: "Line" }).getByText(/of \$3\.00/)).toBeVisible();
+});
+
+test("on a Worker without the planned endpoints, contacts, holds and new marks stay out of the way", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: /^Priya Sample, Hazel answered/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /to confirm/ })).toHaveCount(0);
+  await expect(page.locator(".unseen-dot")).toHaveCount(0);
+  await page.goto("/settings/google");
+  await expect(page.getByText("This server does not report its Google connection yet.", { exact: false })).toBeVisible();
+  await page.goto("/blocked?list=voicemail");
+  await expect(page.getByText("Coming in a server update")).toBeVisible();
+});
+
+test("switching screens shows each screen at once from what is kept", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".call-row").first()).toBeVisible();
+  await page.waitForTimeout(1200);
+  // The tab bar on a phone, the rail on a desktop.
+  const tabs = page.getByRole("navigation", { name: "Main" }).filter({ visible: true });
+  for (const [tab, ready] of [
+    [/^Voicemail/, ".vm-item"],
+    [/^Blocked$/, ".rows li"],
+    [/^Calls$/, ".call-row"],
+  ] as const) {
+    await tabs.getByRole("link", { name: tab }).click();
+    const shown = await page.evaluate((sel) => new Promise<boolean>((r) => requestAnimationFrame(() => r(document.querySelector(sel) !== null && document.querySelector(".skeleton-row") === null))), ready);
+    expect(shown, `${String(tab)} shows ${ready} at once`).toBe(true);
+  }
 });
 
 test("without a sign-in, no data is shown and the API answers 401", async ({ browser, baseURL }) => {

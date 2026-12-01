@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { checkCallDetail, checkCallsList, checkPulseClear, checkRowsUncut, checkSinglePane } from "./layout";
+import { checkCallDetail, checkCallsList, checkPulseClear, checkRowsUncut, checkSettings, checkSinglePane } from "./layout";
 
 const dir = resolve(import.meta.dirname, "../dist-preview");
 const harness = resolve(dir, "harness-e2e.html");
@@ -77,20 +77,24 @@ test.describe("preview build", () => {
     expect(html).not.toMatch(/(src|href)="https?:/);
   });
 
-  test("routes on plain hash names and keeps settings out of the address", async ({ page }) => {
+  test("routes on plain hash names, Settings included, and never on a name the host keeps", async ({ page }) => {
     await open(page, "calls");
-    await expect(page.getByRole("link", { name: /^Priya Sample, Hazel answered/ })).toBeVisible();
-    await page.getByRole("navigation", { name: "Main" }).last().getByRole("link", { name: "Voicemail" }).click();
+    const tabs = page.getByRole("navigation", { name: "Main" }).last();
+    await expect(page.getByRole("link", { name: /^New: Priya Sample, Hazel answered/ })).toBeVisible();
+    await tabs.getByRole("link", { name: /^Voicemail/ }).click();
     await expect(page).toHaveURL(/#voicemail$/);
-    await page.getByRole("navigation", { name: "Main" }).last().getByRole("link", { name: "Calls" }).click();
-    await page.getByRole("link", { name: /^Priya Sample, Hazel answered/ }).click();
+    await tabs.getByRole("link", { name: "Calls" }).click();
+    await page.getByRole("link", { name: /^New: Priya Sample, Hazel answered/ }).click();
     await expect(page).toHaveURL(/#call-demo-0001-recruiter$/);
     expect(new URL(page.url()).hash).toMatch(/^#[A-Za-z0-9-]+$/);
-    await page.locator(".avatar-btn:visible").first().click();
-    await page.getByRole("menuitem", { name: "Settings" }).click();
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-    await expect(page).toHaveURL(/#call-demo-0001-recruiter$/);
-    await page.getByRole("button", { name: "Close settings" }).click();
+    await tabs.getByRole("link", { name: "Settings" }).click();
+    await expect(page).toHaveURL(/#hub-settings$/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("link", { name: /Contacts and calendar/ }).click();
+    await expect(page).toHaveURL(/#hub-settings-google$/);
+    await expect(page.getByRole("region", { name: "Contacts and calendar" }).getByText("Connected", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(page).toHaveURL(/#hub-settings$/);
     // The host may set the hash from its own address bar.
     await page.evaluate(() => {
       window.location.hash = "blocked";
@@ -115,11 +119,34 @@ test.describe("preview build", () => {
     await checkSinglePane(page, "form.card");
     await go("keypad");
     await checkSinglePane(page, ".single-pane > .notice");
+    await go("hub-settings");
+    await checkSettings(page, "#hub-settings-line");
+  });
+
+  test("switching screens shows each screen at once, with no loading rows", async ({ page }) => {
+    await open(page, "calls");
+    const tabs = page.getByRole("navigation", { name: "Main" }).last();
+    await expect(page.locator(".call-row").first()).toBeVisible();
+    // Give the idle prefetch its moment, as a person reading the list would.
+    await page.waitForTimeout(1200);
+    for (const [tab, ready] of [
+      [/^Voicemail/, ".vm-item"],
+      [/^Blocked$/, ".rows li"],
+      [/^Settings$/, ".settings-nav a"],
+      [/^Calls$/, ".call-row"],
+    ] as const) {
+      await tabs.getByRole("link", { name: tab }).click();
+      // The very next frame already has the content: no skeleton in between.
+      const shown = await page.evaluate((sel) => new Promise<boolean>((r) => requestAnimationFrame(() => r(document.querySelector(sel) !== null && document.querySelector(".skeleton-row, .sk") === null))), ready);
+      expect(shown, `${String(tab)} shows ${ready} at once`).toBe(true);
+    }
+    await page.locator(".call-row").first().click();
+    await expect(page.locator(".detail .trace")).toBeVisible({ timeout: 100 });
   });
 
   test("the incoming call's pulse ring keeps at least 8 px from its label", async ({ page }) => {
     await open(page, "calls");
-    await expect(page.getByRole("link", { name: /^Priya Sample/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Priya Sample, Hazel answered/ })).toBeVisible();
     await page.evaluate(() => (window as unknown as { __hubDemo: { simulateIncoming: (n: string, m: string) => void } }).__hubDemo.simulateIncoming("+12135550142", "Priya Sample"));
     await expect(page.getByRole("alertdialog")).toBeVisible();
     await checkPulseClear(page);
@@ -131,16 +158,15 @@ test.describe("preview build", () => {
   });
 
   test("Sign out in the preview returns to Calls, and Account says it is a preview", async ({ page }) => {
-    await open(page, "voicemail", { settings: "account" });
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog.getByText(/This is a preview with made-up calls\. The real app signs in with Google through Cloudflare Access/)).toBeVisible();
-    await dialog.getByRole("link", { name: "Sign out" }).click();
+    await open(page, "hub-settings-account");
+    const section = page.getByRole("region", { name: "Account" });
+    await expect(section.getByText(/this is a preview with made-up calls\. The real Hub signs in with Google through Cloudflare Access/)).toBeVisible();
+    await section.getByRole("link", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/#calls$/);
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
   });
 
   test("marks the made-up device token as fake", async ({ page }) => {
-    await open(page, "calls", { settings: "devices" });
+    await open(page, "hub-settings-devices");
     await page.getByLabel("Device name").fill("Test phone");
     await page.getByRole("button", { name: "Create token" }).click();
     await expect(page.getByText("Preview: a made-up token. It works nowhere.")).toBeVisible();
@@ -170,6 +196,31 @@ test.describe("preview build", () => {
     // The number shows once: the display, not a second copy under it.
     await expect(page.getByText("(213) 555-0199")).toHaveCount(0);
     await expect(page.locator("#dial")).toHaveValue("(213) 555-0199");
+  });
+
+  test("held sideways with a notch, the in-call bar and Settings stay clear of both side insets", async ({ page, viewport }) => {
+    test.skip((viewport?.width ?? 0) <= (viewport?.height ?? 0), "sideways only");
+    // A notched phone held sideways: 47 px insets on both sides (the browser has none, so the page's
+    // env() values are written in).
+    const fragment = readFileSync(resolve(dir, "index.html"), "utf8").replace(/env\(\s*safe-area-inset-(left|right)\s*(?:,\s*[^)]*)?\)/g, "47px");
+    const notched = resolve(dir, "harness-notched.html");
+    writeFileSync(notched, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>${fragment}</body></html>`);
+    await page.goto(`${pathToFileURL(notched).href}#keypad`);
+    await dial(page, "2135550199");
+    await page.getByRole("button", { name: /^Call \(/ }).click();
+    const bar = page.getByRole("region", { name: "Current call" });
+    await expect(bar).toBeVisible();
+    const vp = page.viewportSize() ?? { width: 0, height: 0 };
+    const box = await bar.boundingBox();
+    expect(box?.x ?? 0).toBeGreaterThanOrEqual(47);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(vp.width - 47);
+    await bar.getByRole("button", { name: "Hang up" }).click();
+    await page.evaluate(() => (window.location.hash = "hub-settings-line"));
+    for (const sel of [".settings-panel .group-body", ".settings-panel .section-title"]) {
+      const b = await page.locator(sel).first().boundingBox();
+      expect(b?.x ?? 0, `${sel} left`).toBeGreaterThanOrEqual(47);
+      expect((b?.x ?? 0) + (b?.width ?? 0), `${sel} right`).toBeLessThanOrEqual(vp.width - 47);
+    }
   });
 
   test("in a call with the keypad open, Hang up and the controls stay on screen", async ({ page }) => {

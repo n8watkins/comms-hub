@@ -44,7 +44,7 @@ export async function checkCallsList(page: Page): Promise<void> {
   near((await edges(page, ".day")).left, GUTTER, "day label left");
   near((await boxOf(page, ".call-row .kind-glyph")).left, GUTTER, "first row content left");
   near((await boxOf(page, ".call-row .row-meta")).right, right, "first row content right");
-  near((await boxOf(page, ".topbar .avatar-btn")).right, right, "header right");
+  near((await boxOf(page, ".topbar .line-chip")).right, right, "header right");
   // The chip row reaches both screen edges, its first chip rests on the gutter, and it scrolls.
   const chips = page.locator(".pane-list .chips");
   const box = await boxOf(page, ".pane-list .chips");
@@ -79,20 +79,36 @@ export async function checkSinglePane(page: Page, content: string): Promise<void
   near(box.right, right, `${content} right`);
 }
 
-/** No call row cuts the caller's name or number, and the number is complete. */
+/** Settings: the list of sections, and then a section's first group, on the gutter. */
+export async function checkSettings(page: Page, lineHref: string): Promise<void> {
+  const right = width(page) - GUTTER;
+  const list = await boxOf(page, ".settings-nav ul");
+  near(list.left, GUTTER, "sections list left");
+  near(list.right, right, "sections list right");
+  await page.locator(`.settings-nav a[href="${lineHref}"]`).click();
+  const group = await boxOf(page, ".settings-panel .group-body");
+  near(group.left, GUTTER, "settings group left");
+  near(group.right, right, "settings group right");
+  near((await edges(page, ".settings-panel .section-title")).left, GUTTER, "section title left");
+}
+
+/** No call row cuts the caller's name, organization or number, and the number is complete. */
 export async function checkRowsUncut(page: Page): Promise<void> {
   await expect(page.locator(".call-row").first()).toBeVisible();
   const report = await page.locator(".call-row").evaluateAll((rows) =>
     rows.map((row) => {
       const name = row.querySelector<HTMLElement>(".row-name strong");
+      const org = row.querySelector<HTMLElement>(".row-sub .org");
       const tel = row.querySelector<HTMLElement>(".row-sub .tel");
       const main = (row.querySelector(".row-main") as HTMLElement).getBoundingClientRect();
       const cut = (el: HTMLElement | null) => (el ? el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > main.right + 1 : false);
-      return { name: name?.textContent ?? "", nameCut: cut(name), tel: tel?.textContent ?? null, telCut: cut(tel) };
+      return { name: name?.textContent ?? "", nameCut: cut(name), org: org?.textContent ?? null, orgCut: cut(org), tel: tel?.textContent ?? null, telCut: cut(tel) };
     }),
   );
   for (const r of report) {
     expect(r.nameCut, `name cut: ${r.name}`).toBe(false);
+    // Organizations wrap like names do; none is shortened.
+    expect(r.orgCut, `organization cut: ${r.org}`).toBe(false);
     expect(r.telCut, `number cut: ${r.tel}`).toBe(false);
     if (r.tel !== null) expect(r.tel).toMatch(/^\(\d{3}\) \d{3}-\d{4}$/);
   }

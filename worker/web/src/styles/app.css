@@ -664,9 +664,12 @@ li + li > .call-row::before {
   right: calc(var(--gutter-r) - 8px);
   border-top: 1px solid var(--line);
 }
+/* The open call: selected is an accent role, like the current tab. */
 .call-row[aria-current="page"] {
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--accent-soft);
+}
+.call-row[aria-current="page"] .kind-glyph {
+  color: var(--accent);
 }
 .call-row[aria-current="page"]::before,
 li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
@@ -1537,6 +1540,16 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   .tab-icon {
     width: 40px;
     height: 28px;
+  }
+  /* The label sits beside the icon here, so the count rides the icon's top corner and the label keeps
+     its distance. */
+  .tab {
+    gap: 9px;
+  }
+  .badge {
+    left: auto;
+    right: -8px;
+    top: -6px;
   }
   .topbar {
     min-height: 48px;

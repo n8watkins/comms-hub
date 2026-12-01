@@ -2,7 +2,7 @@
 // per size and theme into HUB_SHOTS_DIR; the file name says the state, the size and the theme.
 //
 // The preview file is a fragment its host wraps in a page; harness.html does the same here. Its address
-// carries only a view name (`#calls`), so start states (loading, empty, open settings) are handed in
+// carries only a view name (`#calls`), so start states (loading, empty, Google off) are handed in
 // before the page loads through `window.__HUB_START`.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -23,7 +23,6 @@ test.beforeAll(() => {
 
 interface Start {
   demo?: string;
-  settings?: string;
 }
 
 async function open(page: Page, hash: string, start: Start = {}): Promise<void> {
@@ -132,29 +131,41 @@ const STATES: State[] = [
       await p.waitForTimeout(1500);
     },
   },
-  { name: "24-settings-line", hash: "calls", start: { settings: "line" } },
-  { name: "25-settings-calling", hash: "calls", start: { settings: "calling" } },
-  { name: "26-settings-devices", hash: "calls", start: { settings: "devices" } },
+  { name: "24-settings-line", hash: "hub-settings-line" },
+  { name: "25-settings-calling", hash: "hub-settings-calling" },
+  { name: "26-settings-devices", hash: "hub-settings-devices" },
   {
     name: "27-settings-device-token",
-    hash: "calls",
-    start: { settings: "devices" },
+    hash: "hub-settings-devices",
     act: async (p) => {
       await p.getByLabel("Device name").fill("Pixel 9 Pro");
       await p.getByRole("button", { name: "Create token" }).click();
       await p.waitForTimeout(500);
     },
   },
-  { name: "28-settings-display", hash: "calls", start: { settings: "display" } },
-  { name: "29-settings-account", hash: "calls", start: { settings: "account" } },
+  { name: "28-settings-display", hash: "hub-settings-display" },
+  { name: "29-settings-account", hash: "hub-settings-account" },
+  { name: "30-settings", hash: "hub-settings" },
+  { name: "30b-settings-google", hash: "hub-settings-google" },
+  { name: "30c-settings-google-off", hash: "hub-settings-google", start: { demo: "nogoogle" } },
+  { name: "30d-call-in-contacts", hash: "call-demo-0006-client" },
   {
-    name: "30-account-menu",
-    hash: "calls",
+    name: "30e-call-save-contact",
+    hash: "call-demo-0008-meetup",
     act: async (p) => {
-      await p.locator(".avatar-btn:visible").first().click();
+      await p.getByRole("button", { name: "Save contact" }).click();
       await p.waitForTimeout(200);
     },
   },
+  {
+    name: "30f-calls-search",
+    hash: "calls",
+    act: async (p) => {
+      await p.getByRole("searchbox", { name: "Search calls" }).fill("recruit");
+      await p.waitForTimeout(200);
+    },
+  },
+  { name: "30g-voicemail-only-soon", hash: "blocked-voicemail" },
   { name: "31-signed-out", hash: "calls", start: { demo: "signedout" } },
   { name: "32-not-found", hash: "no-such-page" },
   {

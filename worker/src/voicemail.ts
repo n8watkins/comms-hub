@@ -2,12 +2,13 @@
 // listen (the call page) and the block link. Sent once per call, claimed in D1 like the other emails.
 
 import { claimVoicemailEmail, getCall, markVoicemailEmailed, releaseVoicemailEmail, type CallRow } from "./calls";
-import { buttons, formatLength, formatLocalTime, heading, paragraph, pill, shell, smallPrint, topRow } from "./emailkit";
+import { actionPair, escapeHtml, formatLength, formatLocalTime, identity, noOrphan, outcomeFor, panel, quietLink, shell, strip } from "./emailkit";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
 import { assistantNameCapitalized, assistantName } from "./assistant";
+import { lineFor } from "./lines";
 import { formatPhone } from "./phone";
 import { clean } from "./summary";
-import type { Email } from "./summaryemail";
+import { fitWords, mediaButtons, type Email } from "./summaryemail";
 
 /** A recording shorter than this is silence or a hang-up: no email. */
 export const MIN_VOICEMAIL_SECONDS = 2;
@@ -23,6 +24,20 @@ export function voicemailReason(call: Pick<CallRow, "screening" | "fallback_reas
   return "The call went to voicemail.";
 }
 
+/**
+ * The words of a voicemail, as speech to text produced them. "ready" carries the text; "pending"
+ * means transcription was started but has not finished. No value at all means the voicemail has no
+ * transcript and none is coming, so nothing is shown.
+ */
+export type VoicemailTranscript = { status: "ready"; text: string } | { status: "pending" };
+
+/** The transcript text cleaned for display (one paragraph, no links, bounded), or "" when there is none. */
+export function voicemailWords(t: VoicemailTranscript | null | undefined): string {
+  return t?.status === "ready" ? clean(t.text, 2000) : "";
+}
+
+export const VOICEMAIL_PENDING = "The transcript is not ready yet. Listen to the message instead.";
+
 export interface VoicemailEmailContext {
   call: CallRow;
   recordingSecs: number | null;
@@ -30,6 +45,10 @@ export interface VoicemailEmailContext {
   blockUrl: string | null;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
+  /** What the caller said, when there is a transcript of the voicemail. */
+  voicemailTranscript?: VoicemailTranscript | null;
+  /** This Worker's origin, for the line icon. Without it the line chip is text only. */
+  assetOrigin?: string | null;
 }
 
 export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
@@ -38,43 +57,58 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const idName = clean(call.caller_name, 100);
   const who = idName || number || "Unknown caller";
   const length = formatLength(ctx.recordingSecs);
-  const when = formatLocalTime(call.started_at ?? call.received_at);
-  const reason = voicemailReason(call, ctx.assistantName);
   const subject = clean(`Voicemail: ${who}${length ? ` (${length})` : ""}`, 70);
-  const sub = idName && number ? number : "";
-  const meta = [when, length ? `${length} message` : ""].filter((p) => p !== "").join(" · ");
-  const small = ["N8 Builds line"];
+  const line = lineFor(call.to_number);
+  const outcome = outcomeFor({
+    route: "voicemail",
+    endedBy: "",
+    silent: false,
+    durationSecs: ctx.recordingSecs,
+    fallbackReason: call.fallback_reason,
+    screening: call.screening,
+    assistantName: ctx.assistantName,
+  });
+  const time = formatLocalTime(call.started_at ?? call.received_at);
+  const meta = [length ? `${length} message` : ""];
+  const t = ctx.voicemailTranscript ?? null;
+  const words = voicemailWords(t);
+  const said = words !== "" ? noOrphan(`&ldquo;${escapeHtml(words)}&rdquo;`) : t?.status === "pending" ? noOrphan(escapeHtml(VOICEMAIL_PENDING)) : "";
+  const saidText = words !== "" ? `"${words}"` : t?.status === "pending" ? VOICEMAIL_PENDING : "";
+  // Listen is the main action on a voicemail; Read transcript only when there is one to read.
+  const media = mediaButtons(ctx.viewUrl, { recording: true, transcript: words !== "" }, "recording");
 
   const rows = [
-    topRow(pill("Voicemail", { bg: "#fef3c7", fg: "#78350f" }), meta),
-    heading(who, sub),
-    paragraph(reason),
-    buttons([
-      ...(ctx.viewUrl ? [{ label: "Listen", href: ctx.viewUrl, tone: "primary" as const }] : []),
-      ...(ctx.blockUrl ? [{ label: "Block this number", href: ctx.blockUrl, tone: "danger" as const }] : []),
-    ]),
-    smallPrint(small),
-  ].join("\n");
+    strip({ line, assetOrigin: ctx.assetOrigin, time, outcome, meta }),
+    identity(who, [[idName && number ? number : ""]]),
+    said ? panel("What they said", said, "neutral") : "",
+    actionPair(media),
+    ctx.blockUrl ? quietLink("Block this number", ctx.blockUrl) : "",
+  ]
+    .filter((r) => r !== "")
+    .join("\n");
 
   const text = [
-    "VOICEMAIL",
-    meta,
+    [`${line.name} line`, time].filter((x) => x !== "").join(", "),
+    outcome.text,
+    meta.filter((m) => m !== "").join(", "),
     "",
     who,
-    sub,
+    idName && number ? number : "",
     "",
-    reason,
+    voicemailReason(call, ctx.assistantName),
+    saidText ? `\nWhat they said:\n${saidText}` : "",
     "",
-    ctx.viewUrl ? `Listen: ${ctx.viewUrl}` : "",
+    ...media.map((b) => `${b.label}: ${b.href}`),
     ctx.blockUrl ? `Block this number: ${ctx.blockUrl}` : "",
-    "",
-    ...small,
     "",
   ]
     .join("\n")
     .replace(/\n{3,}/g, "\n\n");
 
-  return { subject, text, html: shell(subject, reason, rows) };
+  const preheader = [`${line.name} line.`, `${outcome.text}.`, length ? `${length} message.` : "", words !== "" ? `"${fitWords(words, 120)}"` : ""]
+    .filter((p) => p !== "")
+    .join(" ");
+  return { subject, text, html: shell(subject, preheader, rows) };
 }
 
 export interface VoicemailDeps {
@@ -108,7 +142,7 @@ export async function emailVoicemail(deps: VoicemailDeps, sessionId: string, rec
     }
     const viewUrl = await buildCallLink(deps.origin, deps.linkSecret, "view", sessionId, EMAIL_LINK_TTL_SECONDS);
     const blockUrl = call.from_number ? await buildLink(deps.origin, deps.linkSecret, "block", call.from_number, EMAIL_LINK_TTL_SECONDS) : null;
-    const email = composeVoicemailEmail({ call, recordingSecs, viewUrl, blockUrl, assistantName: deps.assistantName });
+    const email = composeVoicemailEmail({ call, recordingSecs, viewUrl, blockUrl, assistantName: deps.assistantName, assetOrigin: deps.origin });
     try {
       await deps.send(email);
     } catch {

@@ -1,5 +1,6 @@
 // Insight storage and the at-most-once summary email.
 
+import { callMedia } from "./callpage";
 import { findCallForInsight, getCall, type CallMatch } from "./calls";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
 import { readLimitConfig } from "./limits";
@@ -75,6 +76,8 @@ export async function handleInsight(
     viewUrl,
     centsPerMinute: readLimitConfig(env).centsPerMinute,
     assistantName: env.ASSISTANT_NAME,
+    media: storedMatch ? await callMedia(db, storedMatch.call.call_session_id) : undefined,
+    assetOrigin: origin,
   });
   try {
     await env.EMAIL.send({

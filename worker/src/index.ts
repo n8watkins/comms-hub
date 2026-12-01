@@ -4,6 +4,7 @@ import { handleAudio, handleCallPage } from "./callpage";
 import { handleCallEvent, parseCallEvent } from "./events";
 import { handleDeepHealth } from "./health";
 import { handleInsight } from "./insights";
+import { BRAND_PATH, handleBrandAsset } from "./lines";
 import { AUDIO_PATH, CALL_PAGE_PATH, LINK_PATH } from "./links";
 import { readLimitConfig } from "./limits";
 import { parseInsightEvent } from "./summary";
@@ -115,6 +116,7 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env, 
       }
       if (pathname === "/health/deep") return handleDeepHealth(request, env);
       if (pathname === LINK_PATH) return handleBlocklistRoute(request, env);
+      if (pathname.startsWith(`${BRAND_PATH}/`)) return handleBrandAsset(request);
       if (pathname.startsWith(`${CALL_PAGE_PATH}/`) || pathname.startsWith(`${AUDIO_PATH}/`)) {
         const pending: Promise<unknown>[] = [];
         const pageDeps = {
@@ -123,6 +125,7 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env, 
           client: deps.makeClient(env),
           linkSecret: env.LINK_SECRET,
           assistantName: env.ASSISTANT_NAME,
+          centsPerMinute: readLimitConfig(env).centsPerMinute,
           background: (work: Promise<unknown>) => {
             if (ctx) ctx.waitUntil(work);
             else pending.push(work);

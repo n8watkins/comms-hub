@@ -235,7 +235,7 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
   const number = formatPhone(call.from_number);
   const idName = clean(call.caller_name, 100);
   const name = summary?.callerName || idName || number || "Unknown caller";
-  const sub = [summary?.organization, number].filter((p): p is string => typeof p === "string" && p !== "").join(" · ");
+  const sub = [summary?.organization, number].filter((p): p is string => typeof p === "string" && p !== "" && p !== name).join(" · ");
   const length = formatLength(call.duration_secs ?? call.recording_secs);
   const meta = [formatLocalTime(call.started_at ?? call.received_at), length].filter((p) => p !== "").join(" · ");
   const route = routeLabel(call.route, deps.assistantName);

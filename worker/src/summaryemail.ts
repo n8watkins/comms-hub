@@ -151,7 +151,7 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
   const meta = [formatLocalTime(call?.started_at ?? call?.received_at ?? null), formatLength(call?.duration_secs ?? null), `answered by ${assistantName(ctx.assistantName)}`]
     .filter((p) => p !== "")
     .join(" · ");
-  const sub = [f.organization, formatPhone(number)].filter((p) => p !== "").join(" · ");
+  const sub = [f.organization, formatPhone(number)].filter((p) => p !== "" && p !== displayName).join(" · ");
   const rows = factRows(f);
   const nextStep = nextStepFor(f);
   const blockFirst = isBlockFirst(f);

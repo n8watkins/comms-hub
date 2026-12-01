@@ -96,7 +96,7 @@ function nonce(): string {
 }
 
 function vars(p: Palette): string {
-  return `--page:${p.page};--card:${p.card};--line:${p.line};--ink:${p.ink};--ink2:${p.ink2};--soft:${p.soft};--action:${p.action};--on-action:${p.onAction};--danger:${p.danger};--on-danger:${p.onDanger};--danger-soft:${p.dangerSoft};--danger-ink:${p.dangerInk};--care:${p.care};--on-care:${p.onCare};--warn-soft:${p.warnSoft};--warn-ink:${p.warnInk};--ok:${p.ok}`;
+  return `--page:${p.page};--card:${p.card};--line:${p.line};--ink:${p.ink};--ink2:${p.ink2};--soft:${p.soft};--action:${p.action};--on-action:${p.onAction};--danger:${p.danger};--on-danger:${p.onDanger};--danger-soft:${p.dangerSoft};--danger-ink:${p.dangerInk};--care:${p.care};--on-care:${p.onCare};--care-soft:${p.careSoft};--care-ink:${p.careInk};--warn-soft:${p.warnSoft};--warn-ink:${p.warnInk};--ok:${p.ok}`;
 }
 
 const LINE_CSS = Object.values(LINES)
@@ -140,6 +140,7 @@ ${LINE_CSS}
 .panel{margin:16px 0 0;padding:12px 14px 14px;border-radius:${RADIUS.control}px;background:var(--soft)}
 .panel h2{font-size:13px;line-height:18px;margin:0 0 4px}
 .panel.danger{background:var(--danger-soft)}.panel.danger h2{color:var(--danger-ink)}
+.panel.care{background:var(--care-soft)}.panel.care h2{color:var(--care-ink)}
 .panel.warn{background:var(--warn-soft);color:var(--warn-ink)}
 .panel ul{margin:0;padding-left:1.2rem}
 .btn{display:block;margin:12px 0 0;min-height:${TAP + 4}px;padding:12px 10px;border-radius:${RADIUS.control}px;font-weight:700;font-size:15px;line-height:20px;text-align:center;text-decoration:none;border:2px solid var(--danger);background:var(--danger);color:var(--on-danger)}
@@ -259,9 +260,11 @@ export function renderCallPage(input: CallPageInput): string {
           .map((x) => `<li class="flag ${flagLevel(x)}">${escapeHtml(FLAG_LABELS[x])}</li>`)
           .join("")}</ul></div>`
       : "";
-  const about = silent ? "The caller did not say anything." : (summary?.gist ?? "");
+  // A silent call has nothing to summarize: "No one spoke" above says it.
+  const about = silent ? "" : (summary?.gist ?? "");
+  const care = !silent && summary !== null && summary.flags.some((x) => flagLevel(x) === "care");
   const nextHtml = nextStep
-    ? `<div class="panel${blockFirst ? " danger" : ""}"><h2>Next step</h2><p>${escapeHtml(nextStep)}</p>${blockFirst && input.blockUrl ? `<a class="btn" href="${escapeHtml(input.blockUrl)}">Block this number</a>` : ""}</div>`
+    ? `<div class="panel${blockFirst ? " danger" : care ? " care" : ""}"><h2>Next step</h2><p>${escapeHtml(nextStep)}</p>${blockFirst && input.blockUrl ? `<a class="btn" href="${escapeHtml(input.blockUrl)}">Block this number</a>` : ""}</div>`
     : "";
 
   const head = `<article class="card">

@@ -245,8 +245,17 @@ function buttonHtml(b: Button): string {
 }
 
 /** A block with a short title: the next step (with its action), what is still missing, a voicemail. */
-export function panel(title: string, innerHtml: string, tone: "neutral" | "warn" | "danger", action?: Button | null): string {
-  const c = tone === "danger" ? { bg: C.dangerSoft, ink: C.dangerInk } : tone === "warn" ? { bg: C.warnSoft, ink: C.warnInk } : { bg: C.soft, ink: C.ink };
+export type PanelTone = "neutral" | "warn" | "danger" | "care";
+
+const PANEL: Record<PanelTone, { bg: string; ink: string }> = {
+  neutral: { bg: C.soft, ink: C.ink },
+  warn: { bg: C.warnSoft, ink: C.warnInk },
+  danger: { bg: C.dangerSoft, ink: C.dangerInk },
+  care: { bg: C.careSoft, ink: C.careInk },
+};
+
+export function panel(title: string, innerHtml: string, tone: PanelTone, action?: Button | null): string {
+  const c = PANEL[tone];
   const actionHtml = action ? `<div style="margin-top:12px">${buttonHtml(action)}</div>` : "";
   // The title carries the tone; the words stay in the main ink so a long next step reads calmly.
   const body = tone === "warn" ? c.ink : C.ink;
@@ -265,7 +274,7 @@ export function factsTable(rows: Array<[string, string]>): string {
   const body = given
     .map(
       ([label, value], i) =>
-        `<tr><td valign="top" width="104" style="width:104px;padding:8px 12px 8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2}">${escapeHtml(label)}</td><td valign="top" style="padding:8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${escapeHtml(value)}</td></tr>`,
+        `<tr><td valign="top" width="104" style="width:104px;padding:8px 12px 8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2}">${escapeHtml(label)}</td><td valign="top" style="padding:8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${noOrphan(escapeHtml(value))}</td></tr>`,
     )
     .join("");
   return `<tr><td style="padding:12px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${body}</table></td></tr>`;

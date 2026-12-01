@@ -31,6 +31,8 @@ function pairs(p: Palette): Array<[string, string, string]> {
     ["ink2 on danger-soft", p.ink2, p.dangerSoft],
     ["ink2 on warn-soft", p.ink2, p.warnSoft],
     ["on-care on care", p.onCare, p.care],
+    ["care-ink on care-soft", p.careInk, p.careSoft],
+    ["ink on care-soft", p.ink, p.careSoft],
     ["warn-ink on warn-soft", p.warnInk, p.warnSoft],
   ];
 }

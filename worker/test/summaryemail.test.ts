@@ -94,8 +94,9 @@ describe("body", () => {
     for (const label of ["Role", "Where", "Type", "Good times", "Reach them"]) expect(mail.html).toContain(`>${label}</td>`);
     for (const label of ["Hiring company", "Pay", "Wants"]) expect(mail.html).not.toContain(`>${label}</td>`);
     expect(mail.html).not.toContain("not given");
-    expect(mail.html).toContain("Senior platform engineer");
-    expect(mail.html).toContain("(555) 555-0142 or alex@example.test");
+    // The last two words of a value stay together, so a wrap never leaves one word alone.
+    expect(mail.html).toContain("Senior platform&nbsp;engineer");
+    expect(mail.html).toContain("(555) 555-0142 or&nbsp;alex@example.test");
     expect(mail.html).toContain(">Still missing<");
     expect(mail.html).toContain("Hiring company<br>");
     expect(mail.html).toContain(">Next step<");
@@ -119,7 +120,7 @@ describe("body", () => {
   it("uses the shorter rows for other callers and omits an empty missing box", () => {
     const mail = composeSummaryEmail({ ...recruiter, caller_type: "client", wants: "A quote for a website", missing: [] }, ctx());
     expect(mail.html).toContain(">Wants</td>");
-    expect(mail.html).toContain("A quote for a website");
+    expect(mail.html).toContain("A quote for a&nbsp;website");
     expect(mail.html).not.toContain(">Role</td>");
     expect(mail.html).not.toContain("Still missing");
     expect(mail.text).not.toContain("Still missing");
@@ -244,8 +245,10 @@ describe("silent call", () => {
   it("reads sensibly when the caller said nothing", () => {
     const mail = composeSummaryEmail(silent, ctx());
     expect(mail.subject).toBe("No message: silent call from (555) 555-0142");
-    expect(mail.html).toContain("The caller did not say anything.");
-    expect(mail.html).toContain("Nothing to do.");
+    // Said once: "No one spoke" in the strip, no sentence repeating it.
+    expect(mail.html).toContain("No one&nbsp;spoke");
+    expect(mail.html).not.toContain("did not say anything");
+    expect(mail.html).toContain("Nothing to&nbsp;do.");
     expect(mail.html).not.toContain("Still missing");
     expect(mail.html).not.toContain("not given");
     expect(mail.text).toContain("Next step: Nothing to do.");
@@ -380,11 +383,14 @@ describe("call flags", () => {
 
   it("gives crisis and legal calls their own prefix and never the block-first treatment", () => {
     for (const [flag, prefix] of [["crisis", "Crisis call:"], ["legal_or_official", "Legal or official:"]] as const) {
-      const mail = composeSummaryEmail(flagged([flag, "sales_pitch"]), ctx());
+      const mail = composeSummaryEmail(flagged([flag, "sales_pitch"], { suggested_next_step: "Call back today." }), ctx());
       expect(mail.subject.startsWith(prefix)).toBe(true);
       expect(mail.html.indexOf(">Read transcript</a>")).toBeLessThan(mail.html.indexOf(">Block this number</a>"));
       expect(mail.html).toMatch(/text-decoration:underline">Block this number</);
       expect(mail.html).not.toContain("Block this number if you do not");
+      // The next step takes the same violet as the flag, never the red of Block.
+      expect(mail.html).toContain("background:#f1ecfd");
+      expect(mail.html).not.toContain("background:#fdeeec");
     }
   });
 

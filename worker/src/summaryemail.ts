@@ -24,6 +24,7 @@ import {
   type Button,
   type FlagLevel,
   type Outcome,
+  type PanelTone,
 } from "./emailkit";
 import { lineFor, type Line } from "./lines";
 import { formatPhone } from "./phone";
@@ -154,6 +155,8 @@ interface Parts {
   nextStep: string;
   /** The action that goes with the next step (Block on a block-first call). */
   nextAction: Button | null;
+  /** Red with Block, violet for crisis and official calls, otherwise neutral. */
+  nextTone: PanelTone;
   facts: Array<[string, string]>;
   missing: string[];
   media: Button[];
@@ -169,7 +172,7 @@ function render(p: Parts, assetOrigin: string | null | undefined): Email {
     identity(p.name, p.details),
     flags(p.flagItems),
     p.about ? paragraph(p.about) : "",
-    p.nextStep ? panel("Next step", noOrphan(escapeHtml(p.nextStep)), p.nextAction?.tone === "danger" ? "danger" : "neutral", p.nextAction) : "",
+    p.nextStep ? panel("Next step", noOrphan(escapeHtml(p.nextStep)), p.nextTone, p.nextAction) : "",
     factsTable(p.facts),
     p.missing.length > 0 ? panel("Still missing", p.missing.map((m) => `&bull;&nbsp;${escapeHtml(m)}`).join("<br>"), "warn") : "",
     actionPair(p.media),
@@ -258,13 +261,15 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
       {
         ...base,
         subject: `No message: silent call from ${shownNumber || displayName}`,
-        preheader: preheaderFor(line, outcome, "The caller did not say anything. Nothing to do."),
+        preheader: preheaderFor(line, outcome, "Nothing to do."),
         name: displayName,
         details: [],
         flagItems: [],
-        about: "The caller did not say anything.",
+        // "No one spoke" in the strip already says it; the plain text keeps the sentence.
+        about: "",
         nextStep: "Nothing to do.",
         nextAction: null,
+        nextTone: "neutral",
         facts: [],
         missing: [],
         media: mediaButtons(ctx.viewUrl, media, null),
@@ -287,6 +292,7 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
       about: f.gist,
       nextStep,
       nextAction,
+      nextTone: nextAction ? "danger" : f.flags.some((x) => flagLevel(x) === "care") ? "care" : "neutral",
       facts: factRows(f),
       missing: showMissing(f) ? f.missing : [],
       // Read transcript is the main way into a normal call; on a block-first call Block is the main action.

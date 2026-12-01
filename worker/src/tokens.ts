@@ -32,6 +32,8 @@ export interface Palette {
   dangerInk: string;
   care: string;
   onCare: string;
+  careSoft: string;
+  careInk: string;
   warnSoft: string;
   warnInk: string;
   ok: string;
@@ -52,6 +54,8 @@ export const LIGHT: Palette = {
   dangerInk: "#8f1d13",
   care: "#5b34c2",
   onCare: "#ffffff",
+  careSoft: "#f1ecfd",
+  careInk: "#4a2a9e",
   warnSoft: "#fff4d9",
   warnInk: "#6a4700",
   ok: "#0f6e4f",
@@ -73,6 +77,8 @@ export const DARK: Palette = {
   dangerInk: "#ffc2bb",
   care: "#c2adff",
   onCare: "#140b33",
+  careSoft: "#251c42",
+  careInk: "#d6c9ff",
   warnSoft: "#33280c",
   warnInk: "#f6d68b",
   ok: "#6fd3a8",

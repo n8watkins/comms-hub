@@ -42,6 +42,7 @@ async function get(path) {
 
 const SECTIONS = [
   ["Balance", "/balance"],
+  ["Auto top-up settings", "/payment/auto_recharge_prefs"],
   ["Phone numbers", "/phone_numbers?page[size]=50"],
   ["Phone number voice settings", "/phone_numbers/voice?page[size]=50"],
   ["Phone number messaging settings", "/phone_numbers/messaging?page[size]=50"],

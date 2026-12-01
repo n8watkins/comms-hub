@@ -9,7 +9,7 @@
       "binding": "DB",
       "database_name": "comms-hub-calls",
       // Replace with the id printed by `wrangler d1 create comms-hub-calls` (see README).
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "b16f5807-26fd-4690-8d9b-faaf9129ef0b",
       "migrations_dir": "migrations"
     }
   ],

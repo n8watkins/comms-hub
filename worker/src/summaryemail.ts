@@ -77,6 +77,39 @@ export interface SummaryEmailContext {
   assetOrigin?: string | null;
   /** The line, when the caller already knows it; otherwise found from the called number. */
   line?: Line;
+  /** What the Google integration adds: a proposed time to confirm, contact actions (google/routes.ts). */
+  extras?: SummaryExtras;
+}
+
+/** A panel after the next step, with its own action: a proposed time with Confirm and Decline. */
+export interface ExtraPanel {
+  title: string;
+  /** Plain text lines (escaped here). The first one is the headline and is shown in bold. */
+  lines: string[];
+  tone: PanelTone;
+  /** Shown inside the panel; a primary button here is the email's main action. */
+  actions: Button[];
+}
+
+/** A quiet optional action at the end of the email (Save contact, Add this email). */
+export interface QuietAction {
+  label: string;
+  href: string;
+}
+
+export interface SummaryExtras {
+  panels: ExtraPanel[];
+  quiet: QuietAction[];
+}
+
+function extraPanelHtml(p: ExtraPanel): string {
+  const [head = "", ...rest] = p.lines;
+  const inner = [head ? `<strong>${noOrphan(escapeHtml(head))}</strong>` : "", ...rest.map((l) => noOrphan(escapeHtml(l)))].filter((x) => x !== "").join("<br>");
+  return panel(p.title, inner, p.tone, p.actions);
+}
+
+function extraPanelText(p: ExtraPanel): string {
+  return [`${p.title}:`, ...p.lines, ...p.actions.map((b) => `${b.label}: ${b.href}`)].join("\n");
 }
 
 export const SUBJECT_MAX = 70;
@@ -160,6 +193,9 @@ interface Parts {
   facts: Array<[string, string]>;
   missing: string[];
   media: Button[];
+  /** Panels after the next step (a proposed time), and quiet optional actions (Save contact). */
+  extraPanels: ExtraPanel[];
+  quiet: QuietAction[];
   /** Block as a quiet link when it is not the next step's action. */
   quietBlock: string | null;
   notes: string[];
@@ -174,9 +210,11 @@ function render(p: Parts, assetOrigin: string | null | undefined): Email {
     flags(p.flagItems),
     p.about ? paragraph(p.about) : "",
     p.nextStep ? panel("Next step", noOrphan(escapeHtml(p.nextStep)), p.nextTone, p.nextAction) : "",
+    ...p.extraPanels.map(extraPanelHtml),
     factsTable(p.facts),
     p.missing.length > 0 ? panel("Still missing", p.missing.map((m) => `&bull;&nbsp;${escapeHtml(m)}`).join("<br>"), "warn") : "",
     actionPair(p.media),
+    ...p.quiet.map((q) => quietLink(q.label, q.href, "action")),
     p.quietBlock ? quietLink("Block this number", p.quietBlock) : "",
     footnote(p.notes),
   ]
@@ -197,11 +235,13 @@ function render(p: Parts, assetOrigin: string | null | undefined): Email {
     p.about,
     p.nextStep ? `\nNext step: ${p.nextStep}` : "",
     p.nextAction ? `${p.nextAction.label}: ${p.nextAction.href}` : "",
+    ...p.extraPanels.map((x) => `\n${extraPanelText(x)}`),
     "",
     ...given.map(([k, v]) => `${k}: ${v}`),
     p.missing.length > 0 ? `\nStill missing:\n${p.missing.map((m) => `- ${m}`).join("\n")}` : "",
     "",
     ...p.media.map((b) => `${b.label}: ${b.href}`),
+    ...p.quiet.map((q) => `${q.label}: ${q.href}`),
     p.quietBlock ? `Block this number: ${p.quietBlock}` : "",
     "",
     ...p.notes,
@@ -274,6 +314,8 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
         facts: [],
         missing: [],
         media: mediaButtons(ctx.viewUrl, media, null),
+        extraPanels: [],
+        quiet: [],
         quietBlock: ctx.blockUrl,
       },
       ctx.assetOrigin,
@@ -282,11 +324,18 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
 
   const nextStep = nextStepFor(f);
   const nextAction = blockFirst ? blockButton : null;
+  const extraPanels = ctx.extras?.panels ?? [];
+  // One filled button per email: a proposed time's Confirm takes over from Read transcript.
+  const extraIsMain = extraPanels.some((x) => x.actions.some((b) => b.tone === "primary"));
   return render(
     {
       ...base,
       subject: subjectFor(f, displayName),
-      preheader: preheaderFor(line, outcome, nextStep ? `Next step: ${nextStep}` : f.gist),
+      preheader: preheaderFor(
+        line,
+        outcome,
+        extraIsMain && extraPanels[0] ? `${extraPanels[0].title}: ${extraPanels[0].lines.slice(0, 2).join(", ")}` : nextStep ? `Next step: ${nextStep}` : f.gist,
+      ),
       name: displayName,
       details: [[typeWords(f), f.organization !== displayName ? f.organization : ""], [shownNumber !== displayName ? shownNumber : ""]],
       flagItems: f.flags.map((x) => ({ label: FLAG_LABELS[x], level: flagLevel(x) })),
@@ -297,7 +346,9 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
       facts: factRows(f),
       missing: showMissing(f) ? f.missing : [],
       // Read transcript is the main way into a normal call; on a block-first call Block is the main action.
-      media: mediaButtons(ctx.viewUrl, media, blockFirst ? null : "transcript"),
+      media: mediaButtons(ctx.viewUrl, media, blockFirst || extraIsMain ? null : "transcript"),
+      extraPanels,
+      quiet: ctx.extras?.quiet ?? [],
       quietBlock: nextAction ? null : ctx.blockUrl,
     },
     ctx.assetOrigin,

@@ -257,9 +257,22 @@ const PANEL: Record<PanelTone, { bg: string; ink: string }> = {
   care: { bg: C.careSoft, ink: C.careInk },
 };
 
-export function panel(title: string, innerHtml: string, tone: PanelTone, action?: Button | null): string {
+/** Buttons side by side at equal width (or one at full width), as a bare table. */
+function buttonRow(items: Button[]): string {
+  const cells = items
+    .map((b, i) => `<td width="${Math.floor(100 / items.length)}%" valign="top" style="padding:0 ${i < items.length - 1 ? 5 : 0}px 0 ${i > 0 ? 5 : 0}px">${buttonHtml(b)}</td>`)
+    .join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed"><tr>${cells}</tr></table>`;
+}
+
+/**
+ * A panel with a short title. `action` is the action that belongs to it: one button at full width
+ * (Block on the next step), or a pair at equal width (Confirm and Decline on a proposed time).
+ */
+export function panel(title: string, innerHtml: string, tone: PanelTone, action?: Button | Button[] | null): string {
   const c = PANEL[tone];
-  const actionHtml = action ? `<div style="margin-top:12px">${buttonHtml(action)}</div>` : "";
+  const actions = action ? (Array.isArray(action) ? action : [action]) : [];
+  const actionHtml = actions.length > 0 ? `<div style="margin-top:12px">${actions.length === 1 && actions[0] ? buttonHtml(actions[0]) : buttonRow(actions)}</div>` : "";
   // The title carries the tone; the words stay in the main ink so a long next step reads calmly.
   const body = tone === "warn" ? c.ink : C.ink;
   return `<tr><td style="padding:16px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${c.bg}" style="background:${c.bg};border-radius:${RADIUS.control}px;padding:12px 14px 14px;font-family:${FONT};color:${body}"><div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:700;color:${c.ink}">${escapeHtml(title)}</div><div style="font-size:${TYPE.body}px;line-height:24px;color:${body};margin-top:4px">${innerHtml}</div>${actionHtml}</td></tr></table></td></tr>`;
@@ -286,15 +299,20 @@ export function factsTable(rows: Array<[string, string]>): string {
 /** Listen and Read transcript, side by side at equal width (or one at full width). */
 export function actionPair(items: Button[]): string {
   if (items.length === 0) return "";
-  const cells = items
-    .map((b, i) => `<td width="${Math.floor(100 / items.length)}%" valign="top" style="padding:0 ${i < items.length - 1 ? 5 : 0}px 0 ${i > 0 ? 5 : 0}px">${buttonHtml(b)}</td>`)
-    .join("");
-  return `<tr><td style="padding:16px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed"><tr>${cells}</tr></table></td></tr>`;
+  return `<tr><td style="padding:16px ${PAD}px 0">${buttonRow(items)}</td></tr>`;
 }
 
-/** A quiet text action (Block this number when it is not the main action), still a full tap target. */
-export function quietLink(label: string, href: string): string {
-  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT}"><a href="${escapeHtml(href)}" style="display:inline-block;min-height:${TAP - 20}px;padding:10px 0;font-size:${TYPE.label}px;line-height:24px;font-weight:700;color:${C.danger};text-decoration:underline">${escapeHtml(label)}</a></td></tr>`;
+/**
+ * A quiet text action, still a full tap target: Block this number when it is not the main action (red),
+ * or an optional step such as Save contact (blue).
+ */
+export function quietLink(label: string, href: string, tone: "danger" | "action" = "danger"): string {
+  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT}"><a href="${escapeHtml(href)}" style="display:inline-block;min-height:${TAP - 20}px;padding:10px 0;font-size:${TYPE.label}px;line-height:24px;font-weight:700;color:${tone === "danger" ? C.danger : C.action};text-decoration:underline">${escapeHtml(label)}</a></td></tr>`;
+}
+
+/** Several quiet links in a column with no gap between their tap targets; nothing when there are none. */
+export function quietLinks(links: Array<{ label: string; href: string; tone?: "danger" | "action" }>): string {
+  return links.map((l) => quietLink(l.label, l.href, l.tone)).join("\n");
 }
 
 /** Small notes at the bottom (a match by time, for example); nothing when there are none. */

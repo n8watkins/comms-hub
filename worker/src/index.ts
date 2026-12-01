@@ -3,9 +3,10 @@ import { handleBlocklistRoute } from "./blocklist";
 import { handleAudio, handleCallPage } from "./callpage";
 import { handleCallEvent, parseCallEvent } from "./events";
 import { handleDeepHealth } from "./health";
+import { GOOGLE_WEBHOOK_PATHS, defaultGoogle, handleGoogleRoute, handleGoogleWebhook, runScheduled, type GoogleFactory } from "./google/routes";
 import { handleInsight } from "./insights";
 import { BRAND_PATH, handleBrandAsset } from "./lines";
-import { AUDIO_PATH, CALL_PAGE_PATH, LINK_PATH } from "./links";
+import { AUDIO_PATH, CALL_PAGE_PATH, GOOGLE_PATH, LINK_PATH } from "./links";
 import { readLimitConfig } from "./limits";
 import { readRingConfig } from "./ring";
 import { parseInsightEvent } from "./summary";
@@ -16,6 +17,10 @@ const MAX_BODY_BYTES = 256 * 1024;
 export interface Deps {
   /** Builds the Telnyx API client; tests inject one backed by a fake fetch. */
   makeClient: (env: Env) => TelnyxClient;
+  /** Builds the Google client (null while Google is not connected); tests inject one backed by a fake fetch. */
+  makeGoogle?: GoogleFactory;
+  /** The fetch used to exchange the consent code; tests inject a fake. */
+  oauthFetch?: typeof fetch;
 }
 
 function log(event: string, data: Record<string, unknown> = {}): void {
@@ -108,8 +113,16 @@ async function handleInsightRoute(env: Env, raw: string, origin: string): Promis
   }
 }
 
-export function createWorker(deps: Deps): { fetch: (request: Request, env: Env, ctx?: Background) => Promise<Response> } {
+export function createWorker(deps: Deps): {
+  fetch: (request: Request, env: Env, ctx?: Background) => Promise<Response>;
+  scheduled: (controller: unknown, env: Env, ctx?: Background) => Promise<void>;
+} {
+  const makeGoogle = deps.makeGoogle ?? defaultGoogle;
   return {
+    // Cron trigger: refresh the contacts cache when it is old, and expire unanswered calendar holds.
+    async scheduled(_controller: unknown, env: Env): Promise<void> {
+      await runScheduled(env, { makeGoogle, log });
+    },
     async fetch(request: Request, env: Env, ctx?: Background): Promise<Response> {
       const { pathname, origin } = new URL(request.url);
 
@@ -138,7 +151,9 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env, 
         await Promise.all(pending);
         return response;
       }
-      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight") return text(404, "not found");
+      if (pathname.startsWith(`${GOOGLE_PATH}/`)) return handleGoogleRoute(request, env, makeGoogle, log, deps.oauthFetch);
+      const isGoogleWebhook = GOOGLE_WEBHOOK_PATHS.includes(pathname);
+      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight" && !isGoogleWebhook) return text(404, "not found");
       if (request.method !== "POST") return text(405, "method not allowed");
 
       const raw = await readBody(request);
@@ -148,6 +163,15 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env, 
       if (!auth.ok) {
         log("auth_failed", { route: pathname, reason: auth.reason });
         return text(401, "unauthorized");
+      }
+      if (isGoogleWebhook) {
+        const pending: Promise<unknown>[] = [];
+        const response = await handleGoogleWebhook(pathname, raw, env, makeGoogle, log, (work) => {
+          if (ctx) ctx.waitUntil(work);
+          else pending.push(work);
+        });
+        await Promise.all(pending);
+        return response;
       }
       return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw, origin, ctx) : handleInsightRoute(env, raw, origin);
     },

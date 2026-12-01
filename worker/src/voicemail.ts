@@ -2,13 +2,15 @@
 // listen (the call page) and the block link. Sent once per call, claimed in D1 like the other emails.
 
 import { claimVoicemailEmail, getCall, markVoicemailEmailed, releaseVoicemailEmail, type CallRow } from "./calls";
-import { actionPair, escapeHtml, formatLength, formatLocalTime, identity, noOrphan, outcomeFor, panel, quietLink, ringMeta, shell, strip } from "./emailkit";
-import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
+import { VOICEMAIL_LIST_REASON, escapeHtml, formatLength, formatLocalTime, noOrphan, outcomeFor, ringMeta, type NumberAction } from "./emailkit";
+import { EMAIL_LINK_TTL_SECONDS, buildCallLink, hubCallUrl } from "./links";
 import { assistantNameCapitalized, assistantName } from "./assistant";
+import { listState, numberActions } from "./blocklist";
 import { lineFor } from "./lines";
 import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
-import { fitWords, mediaButtons, type Email } from "./summaryemail";
+import { blockOnly, fitWords, mediaButtons, renderCallEmail, type Email } from "./summaryemail";
+import { contactDetails } from "./summaryfields";
 
 /** A recording shorter than this is silence or a hang-up: no email. */
 export const MIN_VOICEMAIL_SECONDS = 2;
@@ -17,6 +19,7 @@ export const MIN_VOICEMAIL_SECONDS = 2;
 export function voicemailReason(call: Pick<CallRow, "screening" | "fallback_reason">, assistantVar?: string): string {
   const reason = call.fallback_reason ?? "";
   const name = assistantName(assistantVar);
+  if (reason === VOICEMAIL_LIST_REASON) return `This number is on your voicemail list, so ${name} did not pick up.`;
   if (reason === "daily_limit") return `The daily spending limit was reached, so ${name} did not pick up.`;
   if (reason === "monthly_limit") return `The monthly spending limit was reached, so ${name} did not pick up.`;
   if (reason !== "") return `${assistantNameCapitalized(assistantVar)} could not start on this call, so it went to voicemail.`;
@@ -42,7 +45,12 @@ export interface VoicemailEmailContext {
   call: CallRow;
   recordingSecs: number | null;
   viewUrl: string | null;
-  blockUrl: string | null;
+  /** Block and Send to voicemail (or their undo); without it, `blockUrl` alone gives a Block action. */
+  actions?: NumberAction[];
+  /** @deprecated pass `actions`. */
+  blockUrl?: string | null;
+  /** The call in the Hub's call history; without it, "Open in call history" opens the call page. */
+  historyUrl?: string | null;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
   /** What the caller said, when there is a transcript of the voicemail. */
@@ -76,39 +84,41 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const saidText = words !== "" ? `"${words}"` : t?.status === "pending" ? VOICEMAIL_PENDING : "";
   // Listen is the main action on a voicemail; Read transcript only when there is one to read.
   const media = mediaButtons(ctx.viewUrl, { recording: true, transcript: words !== "" }, "recording");
+  // Why it was voicemail, when that says more than the outcome line already does.
+  const reason = call.fallback_reason || call.screening === "flagged" ? voicemailReason(call, ctx.assistantName) : "";
 
-  const rows = [
-    strip({ line, assetOrigin: ctx.assetOrigin, time, outcome, meta }),
-    identity(who, [[idName && number ? number : ""]]),
-    said ? panel("What they said", said, "neutral") : "",
-    actionPair(media),
-    ctx.blockUrl ? quietLink("Block this number", ctx.blockUrl) : "",
-  ]
-    .filter((r) => r !== "")
-    .join("\n");
-
-  const text = [
-    [`${line.name} line`, time].filter((x) => x !== "").join(", "),
-    outcome.text,
-    meta.filter((m) => m !== "").join(", "),
-    "",
-    who,
-    idName && number ? number : "",
-    "",
-    voicemailReason(call, ctx.assistantName),
-    saidText ? `\nWhat they said:\n${saidText}` : "",
-    "",
-    ...media.map((b) => `${b.label}: ${b.href}`),
-    ctx.blockUrl ? `Block this number: ${ctx.blockUrl}` : "",
-    "",
-  ]
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n");
-
-  const preheader = [`${line.name} line.`, `${outcome.text}.`, length ? `${length} message.` : "", words !== "" ? `"${fitWords(words, 120)}"` : ""]
+  const preheader = [`${line.name}.`, `${outcome.text}.`, length ? `${length} message.` : "", words !== "" ? `"${fitWords(words, 120)}"` : ""]
     .filter((p) => p !== "")
     .join(" ");
-  return { subject, text, html: shell(subject, preheader, rows) };
+  return renderCallEmail(
+    {
+      subject,
+      preheader,
+      line,
+      time,
+      outcome,
+      meta,
+      metaText: meta.filter((m) => m !== "").join(". "),
+      flags: [],
+      name: who,
+      details: [],
+      // The number is shown once: as the name when the caller ID has no name, otherwise as Callback.
+      contacts: idName ? contactDetails(null, call.from_number) : [],
+      about: reason,
+      said: said ? { title: "What they said", html: said, text: saidText } : null,
+      nextStep: "Listen to the message.",
+      nextTone: "neutral",
+      actions: ctx.actions ?? blockOnly(ctx.blockUrl),
+      extraPanels: [],
+      facts: [],
+      missing: [],
+      media,
+      historyUrl: ctx.historyUrl ?? ctx.viewUrl,
+      quiet: [],
+      notes: [],
+    },
+    ctx.assetOrigin,
+  );
 }
 
 export interface VoicemailDeps {
@@ -118,6 +128,8 @@ export interface VoicemailDeps {
   linkSecret: string;
   log: (event: string, data?: Record<string, unknown>) => void;
   assistantName?: string;
+  /** The HUB_URL var as set (may be missing or empty). */
+  hubUrl?: string;
   /** Pause between the two send attempts; tests pass an instant one. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -141,8 +153,17 @@ export async function emailVoicemail(deps: VoicemailDeps, sessionId: string, rec
       return "skipped";
     }
     const viewUrl = await buildCallLink(deps.origin, deps.linkSecret, "view", sessionId, EMAIL_LINK_TTL_SECONDS);
-    const blockUrl = call.from_number ? await buildLink(deps.origin, deps.linkSecret, "block", call.from_number, EMAIL_LINK_TTL_SECONDS) : null;
-    const email = composeVoicemailEmail({ call, recordingSecs, viewUrl, blockUrl, assistantName: deps.assistantName, assetOrigin: deps.origin });
+    const state = await listState(deps.db, call.from_number);
+    const actions = await numberActions(deps.origin, deps.linkSecret, call.from_number, state, EMAIL_LINK_TTL_SECONDS, deps.assistantName);
+    const email = composeVoicemailEmail({
+      call,
+      recordingSecs,
+      viewUrl,
+      actions,
+      historyUrl: hubCallUrl(deps.hubUrl, sessionId),
+      assistantName: deps.assistantName,
+      assetOrigin: deps.origin,
+    });
     try {
       await deps.send(email);
     } catch {

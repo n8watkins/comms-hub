@@ -1,12 +1,15 @@
-// Signed links for the block list.
+// Signed links for the two number lists: the block list and the voicemail list.
 //
-// A link carries an action ("block" or "unblock"), an E.164 number and an expiry (unix seconds), and
+// A link carries an action ("block", "unblock", "voicemail" or "unvoicemail"), an E.164 number and an
+// expiry (unix seconds), and
 // an HMAC-SHA256 signature over all three, made with the Worker secret LINK_SECRET:
 //   signature = base64url( HMAC_SHA256(LINK_SECRET, `${action}\n${number}\n${expiry}`) )
 // scripts/comms-block.mjs makes links the same way; test/links.test.ts pins both to one test vector.
 // The signature is checked with crypto.subtle.verify, which compares in constant time.
 
-export type LinkAction = "block" | "unblock";
+/** Block and unblock the number; put it on the voicemail list ("voicemail") or take it off ("unvoicemail"). */
+export type LinkAction = "block" | "unblock" | "voicemail" | "unvoicemail";
+const LINK_ACTIONS: readonly string[] = ["block", "unblock", "voicemail", "unvoicemail"];
 
 export const LINK_PATH = "/blocklist";
 /** The link in a summary email works for 30 days. */
@@ -24,7 +27,7 @@ export function isE164(value: string): boolean {
 }
 
 export function isAction(value: string | null): value is LinkAction {
-  return value === "block" || value === "unblock";
+  return value !== null && LINK_ACTIONS.includes(value);
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -204,4 +207,56 @@ export async function buildGoogleLink(
   const expiry = nowSeconds + ttlSeconds;
   const signature = toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, googleMessage(action, id, expiry))));
   return `${origin}${GOOGLE_PATH}/${action}/${id}/${expiry}/${signature}`;
+}
+
+// -- The lists page ---------------------------------------------------------------------------------
+//
+// One page shows both number lists (blocked, and straight to voicemail) with an undo for each number:
+// /lists/<expiry>/<signature>, signature = base64url( HMAC_SHA256(LINK_SECRET, `lists\nowner\n${expiry}`) ).
+// "lists" is never a block, call or google action, so these signatures are never valid for the others.
+
+export const LISTS_PATH = "/lists";
+const listsMessage = (expiry: number): Uint8Array => encoder.encode(`lists\nowner\n${expiry}`);
+
+export async function verifyListsLink(secret: string, expiry: number, signature: string, nowSeconds: number = Math.floor(Date.now() / 1000)): Promise<LinkCheck> {
+  const key = await hmacKey(secret);
+  const sig = fromBase64Url(signature);
+  if (!key || !sig || !Number.isSafeInteger(expiry)) return "invalid";
+  const valid = await crypto.subtle.verify("HMAC", key, sig, listsMessage(expiry));
+  if (!valid) return "invalid";
+  return nowSeconds > expiry ? "expired" : "ok";
+}
+
+/** A full link to the lists page, or null when LINK_SECRET is not usable. */
+export async function buildListsLink(origin: string, secret: string, ttlSeconds: number, nowSeconds: number = Math.floor(Date.now() / 1000)): Promise<string | null> {
+  const key = await hmacKey(secret);
+  if (!key) return null;
+  const expiry = nowSeconds + ttlSeconds;
+  const signature = toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, listsMessage(expiry))));
+  return `${origin}${LISTS_PATH}/${expiry}/${signature}`;
+}
+
+// -- The Hub ----------------------------------------------------------------------------------------
+//
+// HUB_URL (optional) is the address of the Hub web app, the owner's call history. When it is set, every
+// email and the call page link "Open in call history" to the call there (`<hub>/call/<session id>`);
+// when it is not, the emails link the signed call page instead and the call page shows no such link.
+
+/** The Hub's address without a trailing slash, or null when HUB_URL is empty or not an https URL. */
+export function hubBase(value: string | null | undefined): string | null {
+  const v = (value ?? "").trim().replace(/\/+$/, "");
+  if (!/^https:\/\/[^/\s?#]+(\/[^\s?#]*)?$/.test(v)) return null;
+  return v;
+}
+
+/** The call in the Hub's call history, or null when there is no Hub or the id is not a session id. */
+export function hubCallUrl(hub: string | null | undefined, sessionId: string | null | undefined): string | null {
+  const base = hubBase(hub);
+  return base && sessionId && isSessionId(sessionId) ? `${base}/call/${sessionId}` : null;
+}
+
+/** The Hub's page of both number lists, or null without a Hub. */
+export function hubListsUrl(hub: string | null | undefined): string | null {
+  const base = hubBase(hub);
+  return base ? `${base}/blocked` : null;
 }

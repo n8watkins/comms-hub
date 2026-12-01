@@ -6,7 +6,8 @@
 // a strict CSP, no-store, nothing indexed, no referrer, and every dynamic value escaped by the caller
 // through escapeHtml before it reaches these helpers.
 
-import { escapeHtml, type Tone } from "./emailkit";
+import { escapeHtml, type NumberAction, type Tone } from "./emailkit";
+import { BRAND_PATH, ICON_SIZE, LINES, DEFAULT_LINE, type Line } from "./lines";
 import { DARK, FONT_STACK, LIGHT, RADIUS, TAP, type Palette } from "./tokens";
 
 export function nonce(): string {
@@ -28,6 +29,47 @@ export const PAGE_HEADERS: Readonly<Record<string, string>> = {
   "x-robots-tag": "noindex, nofollow",
 };
 
+/**
+ * The brand at the top of every page: the line's icon and name. Pages follow the device theme, so the
+ * transparent mark shows in light and the tile in dark (see lines.ts).
+ */
+export function brandHtml(line: Line = LINES[DEFAULT_LINE]): string {
+  const icon = line.icon;
+  const set = (files: readonly [string, string, string]): string => files.map((f, i) => `${BRAND_PATH}/${f} ${i + 1}x`).join(", ");
+  const img = icon
+    ? `<picture><source media="(prefers-color-scheme: dark)" srcset="${set(icon.dark)}"><img src="${BRAND_PATH}/${icon.light[0]}" srcset="${set(icon.light)}" width="${ICON_SIZE}" height="${ICON_SIZE}" alt=""></picture>`
+    : "";
+  return `<span class="brand">${img}<span>${escapeHtml(line.name)}</span></span>`;
+}
+
+/** Styles shared by every page: the brand, and the number actions (Block, Send to voicemail). */
+export const SHARED_CSS = `
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:15px;line-height:24px;font-weight:700;color:var(--ink);white-space:nowrap}
+.brand img{display:block}
+.numacts{margin:14px 0 0;padding:14px 0 0;border-top:1px solid var(--line)}
+.numacts.bare{margin-top:10px;padding-top:0;border-top:0}
+.numacts .pills{display:flex;flex-wrap:wrap;gap:8px}
+.pill{display:inline-block;min-height:${TAP + 2}px;padding:11px 16px;border-radius:${RADIUS.control}px;border:2px solid var(--line);background:var(--card);color:var(--action);font-weight:700;font-size:15px;line-height:20px;text-decoration:none;white-space:nowrap}
+.pill.block{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--card))}
+.pill:focus-visible{outline:3px solid var(--action);outline-offset:2px}
+.numacts p{margin:10px 0 0;font-size:13px;line-height:19px;color:var(--ink2)}
+.numacts p+p{margin-top:0}
+.numacts p b{color:var(--ink);font-weight:600}
+.textlink{display:inline-block;min-height:${TAP}px;padding:10px 0;font-weight:700;font-size:14px;line-height:24px;color:var(--action)}
+.textlink:focus-visible{outline:3px solid var(--action);outline-offset:2px}
+`;
+
+/** The two number actions as on the emails: outlined pills that open the confirmation pages, then a line each. */
+export function numberActionsPage(actions: NumberAction[], listsUrl: string | null = null, divider = true): string {
+  if (actions.length === 0) return "";
+  const pills = actions.map((a) => `<a class="pill${a.kind === "block" ? " block" : ""}" href="${escapeHtml(a.href)}">${escapeHtml(a.label)}</a>`).join("");
+  const lines = actions
+    .map((a) => (a.explain.startsWith(a.label) ? `<p><b>${escapeHtml(a.label)}</b>${escapeHtml(a.explain.slice(a.label.length))}</p>` : `<p>${escapeHtml(a.explain)}</p>`))
+    .join("");
+  const lists = listsUrl ? `<a class="textlink" href="${escapeHtml(listsUrl)}">See your block and voicemail lists</a>` : "";
+  return `<div class="numacts${divider ? "" : " bare"}"><div class="pills">${pills}</div>${lines}${lists}</div>`;
+}
+
 const CSS = `
 :root{${tokenVars(LIGHT)};color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{${tokenVars(DARK)}}}
@@ -35,7 +77,19 @@ const CSS = `
 body{margin:0;background:var(--page);color:var(--ink);font:16px/1.5 ${FONT_STACK};-webkit-text-size-adjust:100%}
 main{max-width:36rem;margin:0 auto;padding:12px 8px 32px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:${RADIUS.card}px;padding:20px;margin:0 0 12px}
+.top{margin:0 0 14px}
+${SHARED_CSS}
 .kicker{margin:0 0 6px;font-size:13px;line-height:18px;font-weight:700;color:var(--ink2)}
+h2{margin:20px 0 0;font-size:17px;line-height:24px}
+.rows{list-style:none;margin:8px 0 0;padding:0}
+.count{margin-left:4px;font-weight:600;font-size:15px;color:var(--ink2)}
+.rows li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}
+.rows li:first-child{border-top:0}
+.rows .num{font-weight:700;font-size:16px;line-height:22px;white-space:nowrap}
+.rows .when{display:block;font-size:13px;line-height:18px;color:var(--ink2)}
+.rows form{margin:0;flex:none}
+.rows .btn{width:auto;min-height:${TAP}px;padding:10px 14px;font-size:14px}
+.empty{margin:8px 0 0;color:var(--ink2);font-size:15px}
 h1{font-size:22px;line-height:28px;margin:0;overflow-wrap:anywhere;text-wrap:balance}
 p{margin:12px 0 0;text-wrap:pretty}
 .outcome{padding:12px 14px;border-radius:${RADIUS.control}px;background:var(--soft)}
@@ -81,14 +135,14 @@ export function ownerPage(status: number, page: OwnerPage): Response {
 <meta name="color-scheme" content="light dark">
 <title>${escapeHtml(page.title)}</title>
 <style nonce="${n}">${CSS}</style></head>
-<body><main><article class="card">${page.body}</article></main>${page.script ? `<script nonce="${n}">${page.script}</script>` : ""}</body></html>`;
+<body><main><article class="card"><div class="top">${brandHtml()}</div>${page.body}</article></main>${page.script ? `<script nonce="${n}">${page.script}</script>` : ""}</body></html>`;
   const scriptSrc = page.script ? `; script-src 'nonce-${n}'` : "";
   return new Response(html, {
     status,
     headers: {
       "content-type": "text/html; charset=utf-8",
       ...PAGE_HEADERS,
-      "content-security-policy": `default-src 'none'; style-src 'nonce-${n}'${scriptSrc}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      "content-security-policy": `default-src 'none'; style-src 'nonce-${n}'${scriptSrc}; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
       ...page.headers,
     },
   });

@@ -183,13 +183,47 @@ export function normalizeSummary(summary: Record<string, unknown>): SummaryField
   };
 }
 
-function reachThem(f: SummaryFields): string {
-  const parts = [formatPhone(f.callback)];
-  if (f.emailGiven && !f.callback.toLowerCase().includes(f.emailGiven.toLowerCase())) parts.push(f.emailGiven);
-  return parts.filter((p) => p !== "").join(" or ");
+const E164 = /^\+[1-9]\d{6,14}$/;
+
+/** Phone numbers written in free text ("(555) 555-0199, or my cell"), as E.164; US numbers get +1. */
+export function phonesIn(text: string): string[] {
+  const out: string[] = [];
+  const us = /(?<![\d+])(?:\+?1[\s.-]?)?\(?(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})(?!\d)/g;
+  for (const m of text.matchAll(us)) out.push(`+1${m[1]}${m[2]}${m[3]}`);
+  for (const m of text.matchAll(/(?<!\d)\+([2-9]\d{6,14})(?!\d)/g)) out.push(`+${m[1]}`);
+  return [...new Set(out)];
 }
 
-/** The rows of the facts table, which depend on who called. "" means not given. */
+/** One labeled contact detail; `tel` is set when the value is a number that can be dialed. */
+export interface ContactDetail {
+  label: string;
+  value: string;
+  tel: string | null;
+}
+
+/**
+ * The caller's contact details, each once and labeled, for the top of an email or page:
+ * - Callback: the number the caller asked to be called back on, or else the number they called from.
+ * - Called from: the caller ID number, only when the caller gave a different callback number.
+ * - Email: the address the caller gave.
+ * A callback that is words without a number ("this number") adds nothing.
+ */
+export function contactDetails(f: SummaryFields | null, callerNumber: string | null | undefined): ContactDetail[] {
+  const callerId = callerNumber && E164.test(callerNumber) ? callerNumber : null;
+  const given = f ? (phonesIn(f.callback).find((n) => n !== callerId) ?? null) : null;
+  const row = (label: string, number: string): ContactDetail => ({ label, value: formatPhone(number), tel: number });
+  const out: ContactDetail[] = [];
+  if (given) {
+    out.push(row("Callback", given));
+    if (callerId) out.push(row("Called from", callerId));
+  } else if (callerId) {
+    out.push(row("Callback", callerId));
+  }
+  if (f?.emailGiven) out.push({ label: "Email", value: f.emailGiven, tel: null });
+  return out;
+}
+
+/** The rows of the facts table, which depend on who called. "" means not given. Contact details are separate (contactDetails). */
 export function factRows(f: SummaryFields): Array<[string, string]> {
   if (f.callerType === "recruiter") {
     return [
@@ -199,12 +233,10 @@ export function factRows(f: SummaryFields): Array<[string, string]> {
       ["Type", f.employmentType],
       ["Pay", f.payMentioned],
       ["Good times", f.goodTimes],
-      ["Reach them", reachThem(f)],
     ];
   }
   return [
     ["Wants", f.wants],
     ["Good times", f.goodTimes],
-    ["Reach them", reachThem(f)],
   ];
 }

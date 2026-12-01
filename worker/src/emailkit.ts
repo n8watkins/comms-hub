@@ -1,21 +1,24 @@
 // Building blocks for the owner's emails: table-based HTML with inline styles only (email clients
-// strip <style>), at most 560px wide, system fonts. The only image is the line icon, served by this
-// Worker; everything still reads with images off. Colors come from tokens.ts and are set on every
-// element, so a mail app's dark mode inverts them predictably.
+// strip <style>), at most 560px wide, system fonts. The only images are the brand icon and the button
+// icons, served by this Worker; everything still reads with images off. Colors come from tokens.ts and
+// are set on every element, so a mail app's dark mode recolors them predictably.
 //
 // Every value passed in here is untrusted text and is escaped by these helpers. The only links are the
-// ones the Worker itself signed.
+// ones the Worker itself signed, the Hub's call history, and tel: links to checked E.164 numbers.
 //
 // The layout every call email shares, top to bottom:
-//   1. Status strip: line chip and time, then one panel with what happened and its length and cost.
-//   2. Who called: name, then caller type and organization, then the number.
-//   3. Flags, when there are any.
-//   4. What it was about, then the next step with the action that goes with it.
-//   5. Facts that were given (never "not given" rows), then what is still missing when that helps.
-//   6. Listen and Read transcript, then the quiet Block link when blocking is not the main action.
+//   1. Brand row: the line's icon and name (n8builds.dev), and the local time.
+//   2. Flagged, when there are flags: the heading first, then a pill per flag.
+//   3. What happened, with its length and cost.
+//   4. Who called: name, caller type and organization, then the contact details once (Callback,
+//      Called from when different, Email).
+//   5. What it was about, then the next step. The two number actions (Block, Send to voicemail) sit
+//      inside the next step, looking the same on every email, with a plain line on what each does.
+//   6. Panels added by Google (a proposed time), the facts that were given, what is still missing.
+//   7. Listen and Read transcript with their icons, then "Open in call history", then quiet links.
 
 import { assistantNameCapitalized } from "./assistant";
-import { ICON_SIZE, iconUrl, type Line } from "./lines";
+import { BUTTON_ICON_SIZE, ICON_SIZE, iconUrl, type Line } from "./lines";
 import { TIME_ZONE } from "./limits";
 import { FONT_STACK, LIGHT as C, RADIUS, TAP, TYPE } from "./tokens";
 
@@ -24,7 +27,7 @@ export function escapeHtml(value: string): string {
 }
 
 const FONT = FONT_STACK;
-/** Left and right padding inside the card. 20 px keeps a 304 px column on a 360 px phone. */
+/** Left and right padding inside the card. 20 px keeps a 262 px column on a 320 px phone. */
 const PAD = 20;
 
 // -- Time, length and cost ----------------------------------------------------------------------
@@ -61,7 +64,8 @@ export function formatLength(seconds: number | null): string {
   return rest === 0 ? `${minutes} min` : `${minutes} min ${rest} s`;
 }
 
-export const dollars = (cents: number): string => (cents < 100 ? `${Math.round(cents)} cents` : `$${(cents / 100).toFixed(2)}`);
+/** Money is always dollars and cents: 17 cents is "$0.17", 250 cents is "$2.50". */
+export const dollars = (cents: number): string => `$${(Math.round(Number.isFinite(cents) ? cents : 0) / 100).toFixed(2)}`;
 
 /** Billed minutes: the length rounded up to a whole minute, at least one; null when the length is unknown. */
 export function billedMinutes(durationSecs: number | null): number | null {
@@ -69,7 +73,7 @@ export function billedMinutes(durationSecs: number | null): number | null {
   return Math.max(1, Math.ceil(durationSecs / 60));
 }
 
-/** "about 6 cents" for the status strip; "" when the length is unknown. */
+/** "about $0.06" for the status panel; "" when the length is unknown. */
 export function costShort(durationSecs: number | null, centsPerMinute: number): string {
   const minutes = billedMinutes(durationSecs);
   return minutes === null ? "" : `about ${dollars(minutes * centsPerMinute)}`;
@@ -97,6 +101,9 @@ export interface OutcomeInput {
   answeredBy?: string | null;
 }
 
+/** The fallback reason stored for a call from a number on the voicemail list. */
+export const VOICEMAIL_LIST_REASON = "voicemail_list";
+
 /**
  * How long the owner's phones rang before the call was answered or moved on (human-first routing), as
  * short parts for the meta line: "App rang 8 s", "Cell rang 20 s". Empty when no phone was rung.
@@ -120,6 +127,7 @@ export function outcomeFor(input: OutcomeInput): Outcome {
   const name = assistantNameCapitalized(input.assistantName);
   if (input.route === "voicemail") {
     const reason = input.fallbackReason ?? "";
+    if (reason === VOICEMAIL_LIST_REASON) return { text: "Voicemail: on your voicemail list", tone: "neutral" };
     if (reason === "daily_limit") return { text: "Voicemail: daily spending limit reached", tone: "warn" };
     if (reason === "monthly_limit") return { text: "Voicemail: monthly spending limit reached", tone: "warn" };
     if (reason !== "") return { text: `Voicemail: ${name} could not start`, tone: "warn" };
@@ -148,6 +156,16 @@ export function outcomeFor(input: OutcomeInput): Outcome {
   }
 }
 
+/**
+ * The plain sentence for a call where nobody spoke: who ended it and why, so the owner never wonders
+ * whether something went wrong.
+ */
+export function silentWords(endedBy: string, assistantVar?: string): string {
+  const name = assistantNameCapitalized(assistantVar);
+  if (endedBy === "caller_hung_up") return `${name} answered and greeted the caller, who hung up without saying anything.`;
+  return `${name} answered and greeted the caller, heard nothing back, and ended the call.`;
+}
+
 /** Keeps the last two words of a phrase together, so a wrap never leaves one word alone. */
 export function noOrphan(escaped: string): string {
   return escaped.replace(/ (\S+)$/, "&nbsp;$1");
@@ -171,22 +189,46 @@ const TONE_PANEL: Record<Tone, { bg: string; fg: string }> = {
 // -- Pieces -------------------------------------------------------------------------------------
 
 /**
- * The line chip: the line's color and name, with its icon when there is one. With images blocked the
- * icon cell keeps its size on the chip's own color, and the name still identifies the line.
+ * The brand: the line's icon (the tile, which reads on white and on Gmail's dark recoloring alike; see
+ * lines.ts) and its name in the normal ink. With images blocked the icon cell is empty and the name
+ * still identifies the line.
  */
-export function lineChip(line: Line, assetOrigin: string | null | undefined): string {
-  const src = line.icon ? iconUrl(assetOrigin, line.icon.x2) : null;
+export function brandMark(line: Line | null, assetOrigin: string | null | undefined): string {
+  const src = line?.icon ? iconUrl(assetOrigin, line.icon.email) : null;
   const icon = src
-    ? `<td width="${ICON_SIZE}" style="width:${ICON_SIZE}px;padding:0 8px 0 0"><img src="${escapeHtml(src)}" width="${ICON_SIZE}" height="${ICON_SIZE}" alt="" style="display:block;width:${ICON_SIZE}px;height:${ICON_SIZE}px;border:0;border-radius:5px"></td>`
+    ? `<td width="${ICON_SIZE}" valign="middle" style="width:${ICON_SIZE}px;padding:0 8px 0 0"><img src="${escapeHtml(src)}" width="${ICON_SIZE}" height="${ICON_SIZE}" alt="" style="display:block;width:${ICON_SIZE}px;height:${ICON_SIZE}px;border:0"></td>`
     : "";
-  const pad = src ? "4px 11px 4px 4px" : "4px 11px";
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate"><tr><td bgcolor="${line.chipBg}" style="background:${line.chipBg};border-radius:8px;padding:${pad}"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>${icon}<td style="font-family:${FONT};font-size:${TYPE.meta}px;line-height:20px;font-weight:700;color:${line.chipFg};white-space:nowrap">${escapeHtml(line.name)}</td></tr></table></td></tr></table>`;
+  const name = line ? line.name : "All lines";
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>${icon}<td valign="middle" style="font-family:${FONT};font-size:${TYPE.small}px;line-height:24px;font-weight:700;color:${C.ink};white-space:nowrap">${escapeHtml(name)}</td></tr></table>`;
 }
 
-/** A neutral chip for emails about every line at once (the spending limit). */
-function allLinesChip(): string {
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate"><tr><td bgcolor="${C.soft}" style="background:${C.soft};border:1px solid ${C.line};border-radius:8px;padding:3px 10px;font-family:${FONT};font-size:${TYPE.meta}px;line-height:20px;font-weight:700;color:${C.ink};white-space:nowrap">All lines</td></tr></table>`;
+export type FlagLevel = "block" | "care" | "info";
+
+export interface FlagItem {
+  label: string;
+  level: FlagLevel;
 }
+
+const FLAG_ORDER: FlagLevel[] = ["block", "care", "info"];
+
+/** Most serious first. */
+export function sortFlags<T extends { level: FlagLevel }>(items: T[]): T[] {
+  return [...items].sort((a, b) => FLAG_ORDER.indexOf(a.level) - FLAG_ORDER.indexOf(b.level));
+}
+
+/** The tone of the Flagged block: red when any flag is block-worthy, violet for care, amber otherwise. */
+export function flagTone(items: FlagItem[]): "danger" | "care" | "warn" {
+  if (items.some((f) => f.level === "block")) return "danger";
+  if (items.some((f) => f.level === "care")) return "care";
+  return "warn";
+}
+
+const FLAG_STYLE: Record<FlagLevel, string> = {
+  // Filled for flags that change what to do, outlined for the rest, so the level reads without color.
+  block: `background:${C.danger};color:${C.onDanger};border:1px solid ${C.danger}`,
+  care: `background:${C.care};color:${C.onCare};border:1px solid ${C.care}`,
+  info: `background:${C.card};color:${C.ink};border:1px solid #aab2c0`,
+};
 
 export interface StripInput {
   /** The line the call came in on; null for an email about every line. */
@@ -195,18 +237,32 @@ export interface StripInput {
   /** formatLocalTime output, or "". */
   time: string;
   outcome: Outcome;
-  /** Short facts under the outcome: "48 s call", "about 6 cents". */
+  /** Short facts under the outcome: "48 s call", "about $0.06". */
   meta: string[];
+  /** The call's flags; when there are any, "Flagged" comes before everything else under the brand. */
+  flags?: FlagItem[];
 }
 
-/** The top of every email: which line and when, then what happened with its length and cost. */
+/** "Flagged" as the heading of its own block, then every flag as a pill on the same footing. */
+export function flagBlock(items: FlagItem[]): string {
+  if (items.length === 0) return "";
+  const c = PANEL[flagTone(items)];
+  const pills = sortFlags(items)
+    .map((p) => `<span style="display:inline-block;margin:0 6px 6px 0;padding:3px 10px;border-radius:999px;${FLAG_STYLE[p.level]};font-size:${TYPE.meta}px;font-weight:700;line-height:18px;white-space:nowrap">${escapeHtml(p.label)}</span>`)
+    .join("");
+  return `<tr><td style="padding:14px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${c.bg}" style="background:${c.bg};border-radius:${RADIUS.control}px;padding:12px 14px 8px;font-family:${FONT}"><div style="font-size:18px;line-height:24px;font-weight:800;color:${c.ink}">Flagged</div><div style="margin-top:8px;line-height:0;font-size:0">${pills}</div></td></tr></table></td></tr>`;
+}
+
+/** The top of every email: the brand and time, then Flagged (if any), then what happened with its length and cost. */
 export function strip(s: StripInput): string {
   const tone = TONE_PANEL[s.outcome.tone];
   const weight = s.outcome.tone === "neutral" ? 600 : 700;
   const meta = s.meta.filter((m) => m !== "");
   const metaHtml = meta.length > 0 ? `<div style="font-size:${TYPE.meta}px;line-height:18px;color:${C.ink2};margin-top:2px">${joinNoWrap(meta)}</div>` : "";
-  return `<tr><td style="padding:${PAD}px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td valign="middle">${s.line ? lineChip(s.line, s.assetOrigin) : allLinesChip()}</td><td valign="middle" align="right" style="font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;color:${C.ink2};white-space:nowrap;padding-left:8px">${escapeHtml(s.time)}</td></tr></table></td></tr>
-<tr><td style="padding:12px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${tone.bg}" style="background:${tone.bg};border-radius:${RADIUS.control}px;padding:10px 14px;font-family:${FONT}"><div style="font-size:${TYPE.small + 1}px;line-height:22px;font-weight:${weight};color:${tone.fg}">${noOrphan(escapeHtml(s.outcome.text))}</div>${metaHtml}</td></tr></table></td></tr>`;
+  const flagged = flagBlock(s.flags ?? []);
+  return `<tr><td style="padding:${PAD}px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td valign="middle">${brandMark(s.line, s.assetOrigin)}</td><td valign="middle" align="right" style="font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;color:${C.ink2};white-space:nowrap;padding-left:8px">${escapeHtml(s.time)}</td></tr></table></td></tr>
+${flagged}
+<tr><td style="padding:${flagged ? 10 : 14}px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${tone.bg}" style="background:${tone.bg};border-radius:${RADIUS.control}px;padding:10px 14px;font-family:${FONT}"><div style="font-size:${TYPE.small + 1}px;line-height:22px;font-weight:${weight};color:${tone.fg}">${noOrphan(escapeHtml(s.outcome.text))}</div>${metaHtml}</td></tr></table></td></tr>`;
 }
 
 /** Who called: the name, then a line per detail (each line wraps only between its parts). */
@@ -218,29 +274,28 @@ export function identity(name: string, lines: string[][]): string {
   return `<tr><td style="padding:18px ${PAD}px 0;font-family:${FONT}"><div style="font-size:${TYPE.name}px;line-height:28px;font-weight:700;color:${C.ink};overflow-wrap:anywhere">${escapeHtml(name)}</div>${sub}</td></tr>`;
 }
 
-export type FlagLevel = "block" | "care" | "info";
-
-export interface FlagItem {
+/** A labeled contact detail. `tel` (E.164) makes the value a tap-to-call link. */
+export interface ContactRow {
   label: string;
-  level: FlagLevel;
+  value: string;
+  tel?: string | null;
 }
 
-const FLAG_STYLE: Record<FlagLevel, string> = {
-  // Filled for flags that change what to do, outlined for the rest, so the level reads without color.
-  block: `background:${C.danger};color:${C.onDanger};border:1px solid ${C.danger}`,
-  care: `background:${C.care};color:${C.onCare};border:1px solid ${C.care}`,
-  info: `background:${C.card};color:${C.ink};border:1px solid #aab2c0`,
-};
+const E164 = /^\+[1-9]\d{6,14}$/;
 
-/** "Flagged" on its own line, then every flag as a pill on the same footing, most serious first. */
-export function flags(items: FlagItem[]): string {
-  if (items.length === 0) return "";
-  const order: FlagLevel[] = ["block", "care", "info"];
-  const sorted = [...items].sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level));
-  const pills = sorted
-    .map((p) => `<span style="display:inline-block;margin:0 6px 6px 0;padding:3px 10px;border-radius:999px;${FLAG_STYLE[p.level]};font-size:${TYPE.meta}px;font-weight:700;line-height:18px;white-space:nowrap">${escapeHtml(p.label)}</span>`)
+/** The contact details, once, right under the name: Callback, Called from, Email. Nothing when there are none. */
+export function contactTable(rows: ContactRow[]): string {
+  const shown = rows.filter((r) => r.value !== "");
+  if (shown.length === 0) return "";
+  const body = shown
+    .map((r) => {
+      const value = r.tel && E164.test(r.tel)
+        ? `<a href="tel:${escapeHtml(r.tel)}" style="color:${C.action};text-decoration:none;font-weight:600;white-space:nowrap">${escapeHtml(r.value)}</a>`
+        : escapeHtml(r.value);
+      return `<tr><td valign="top" width="104" style="width:104px;padding:3px 12px 3px 0;font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2}">${escapeHtml(r.label)}</td><td valign="top" style="padding:3px 0;font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${value}</td></tr>`;
+    })
     .join("");
-  return `<tr><td style="padding:14px ${PAD}px 0;font-family:${FONT}"><div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:700;color:${C.ink2};margin:0 0 6px">Flagged</div><div style="line-height:0;font-size:0">${pills}</div></td></tr>`;
+  return `<tr><td style="padding:10px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${body}</table></td></tr>`;
 }
 
 export function paragraph(text: string): string {
@@ -250,11 +305,27 @@ export function paragraph(text: string): string {
 export interface Button {
   label: string;
   href: string;
-  /** "primary": filled blue. "danger": filled red, for Block. "secondary": outlined. */
+  /** "primary": filled blue. "danger": filled red. "secondary": outlined. */
   tone: "primary" | "danger" | "secondary";
+  /** An icon shown before the label (Listen, Read transcript); needs the Worker's origin. */
+  icon?: "listen" | "transcript";
 }
 
-function buttonHtml(b: Button): string {
+/** Where the button icons come from; set per email by the caller of `mediaButtons`. */
+export interface IconSource {
+  assetOrigin?: string | null;
+}
+
+function buttonIcon(b: Button, assetOrigin: string | null | undefined): string {
+  if (!b.icon) return "";
+  const file = `icon-${b.icon}-${b.tone === "secondary" ? "blue" : "white"}.png`;
+  const src = iconUrl(assetOrigin, file);
+  if (!src) return "";
+  // Inline with the text, nudged down so its middle sits on the text's middle.
+  return `<img src="${escapeHtml(src)}" width="${BUTTON_ICON_SIZE}" height="${BUTTON_ICON_SIZE}" alt="" style="display:inline-block;width:${BUTTON_ICON_SIZE}px;height:${BUTTON_ICON_SIZE}px;border:0;vertical-align:-4px;margin-right:8px">`;
+}
+
+function buttonHtml(b: Button, assetOrigin?: string | null): string {
   const look =
     b.tone === "primary"
       ? `background:${C.action};color:${C.onAction};border:2px solid ${C.action}`
@@ -262,10 +333,10 @@ function buttonHtml(b: Button): string {
         ? `background:${C.danger};color:${C.onDanger};border:2px solid ${C.danger}`
         : `background:${C.card};color:${C.action};border:2px solid #b9c6da`;
   // 12 + 20 + 12 + 2 x 2 = 48 px tall: a comfortable tap target in every tone.
-  return `<a href="${escapeHtml(b.href)}" style="display:block;${look};border-radius:${RADIUS.control}px;padding:12px 10px;font-family:${FONT};font-size:${TYPE.small}px;line-height:20px;font-weight:700;text-align:center;text-decoration:none;white-space:nowrap">${escapeHtml(b.label)}</a>`;
+  return `<a href="${escapeHtml(b.href)}" style="display:block;${look};border-radius:${RADIUS.control}px;padding:12px 10px;font-family:${FONT};font-size:${TYPE.small}px;line-height:20px;font-weight:700;text-align:center;text-decoration:none;white-space:nowrap">${buttonIcon(b, assetOrigin)}${escapeHtml(b.label)}</a>`;
 }
 
-/** A block with a short title: the next step (with its action), what is still missing, a voicemail. */
+/** A block with a short title: the next step (with its actions), what is still missing, a voicemail. */
 export type PanelTone = "neutral" | "warn" | "danger" | "care";
 
 const PANEL: Record<PanelTone, { bg: string; ink: string }> = {
@@ -276,24 +347,83 @@ const PANEL: Record<PanelTone, { bg: string; ink: string }> = {
 };
 
 /** Buttons side by side at equal width (or one at full width), as a bare table. */
-function buttonRow(items: Button[]): string {
+function buttonRow(items: Button[], assetOrigin?: string | null): string {
   const cells = items
-    .map((b, i) => `<td width="${Math.floor(100 / items.length)}%" valign="top" style="padding:0 ${i < items.length - 1 ? 5 : 0}px 0 ${i > 0 ? 5 : 0}px">${buttonHtml(b)}</td>`)
+    .map((b, i) => `<td width="${Math.floor(100 / items.length)}%" valign="top" style="padding:0 ${i < items.length - 1 ? 5 : 0}px 0 ${i > 0 ? 5 : 0}px">${buttonHtml(b, assetOrigin)}</td>`)
     .join("");
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed"><tr>${cells}</tr></table>`;
 }
 
 /**
- * A panel with a short title. `action` is the action that belongs to it: one button at full width
- * (Block on the next step), or a pair at equal width (Confirm and Decline on a proposed time).
+ * A panel with a short title. `action` is the action that belongs to it: one button at full width, or
+ * a pair at equal width (Confirm and Decline on a proposed time). `afterHtml` comes last inside the
+ * panel (the number actions inside the next step).
  */
-export function panel(title: string, innerHtml: string, tone: PanelTone, action?: Button | Button[] | null): string {
+export function panel(title: string, innerHtml: string, tone: PanelTone, action?: Button | Button[] | null, afterHtml = ""): string {
   const c = PANEL[tone];
   const actions = action ? (Array.isArray(action) ? action : [action]) : [];
   const actionHtml = actions.length > 0 ? `<div style="margin-top:12px">${actions.length === 1 && actions[0] ? buttonHtml(actions[0]) : buttonRow(actions)}</div>` : "";
   // The title carries the tone; the words stay in the main ink so a long next step reads calmly.
   const body = tone === "warn" ? c.ink : C.ink;
-  return `<tr><td style="padding:16px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${c.bg}" style="background:${c.bg};border-radius:${RADIUS.control}px;padding:12px 14px 14px;font-family:${FONT};color:${body}"><div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:700;color:${c.ink}">${escapeHtml(title)}</div><div style="font-size:${TYPE.body}px;line-height:24px;color:${body};margin-top:4px">${innerHtml}</div>${actionHtml}</td></tr></table></td></tr>`;
+  const inner = innerHtml ? `<div style="font-size:${TYPE.body}px;line-height:24px;color:${body};margin-top:4px">${innerHtml}</div>` : "";
+  return `<tr><td style="padding:16px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${c.bg}" style="background:${c.bg};border-radius:${RADIUS.control}px;padding:12px 14px 14px;font-family:${FONT};color:${body}"><div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:700;color:${c.ink}">${escapeHtml(title)}</div>${inner}${actionHtml}${afterHtml}</td></tr></table></td></tr>`;
+}
+
+// -- The two number actions -------------------------------------------------------------------------
+
+/** One of the two things the owner can do about a number, with the plain line saying what it does. */
+export interface NumberAction {
+  kind: "block" | "unblock" | "voicemail" | "unvoicemail";
+  label: string;
+  href: string;
+  /** A sentence that starts with the label: "Block rejects calls before anyone answers: no voicemail, no cost." */
+  explain: string;
+}
+
+export const BLOCK_EXPLAIN = "Block rejects calls before anyone answers: no voicemail, no cost.";
+
+/** The explanation with its leading label in the main ink, so each line is easy to match to its button. */
+function explainHtml(a: NumberAction): string {
+  const text = noOrphan(escapeHtml(a.explain));
+  const label = escapeHtml(a.label);
+  return text.startsWith(label) ? `<span style="color:${C.ink};font-weight:600">${label}</span>${text.slice(label.length)}` : text;
+}
+
+const NUMBER_ACTION_LOOK: Record<NumberAction["kind"], string> = {
+  block: `color:${C.danger};border:2px solid #e8b4ae`,
+  unblock: `color:${C.action};border:2px solid #b9c6da`,
+  voicemail: `color:${C.action};border:2px solid #b9c6da`,
+  unvoicemail: `color:${C.action};border:2px solid #b9c6da`,
+};
+
+/**
+ * Block and Send to voicemail (or their undo), as two outlined pills that keep their own width, then
+ * one plain line for each. The same look and place on every call email; the pills wrap onto two lines
+ * only on the narrowest phones.
+ */
+export function numberActionsHtml(actions: NumberAction[], divider = true): string {
+  if (actions.length === 0) return "";
+  // 11 + 20 + 11 + 2 x 2 = 46 px tall.
+  const pills = actions
+    .map(
+      (a) =>
+        `<a href="${escapeHtml(a.href)}" style="display:inline-block;margin:0 8px 8px 0;background:${C.card};${NUMBER_ACTION_LOOK[a.kind]};border-radius:${RADIUS.control}px;padding:11px 16px;font-family:${FONT};font-size:${TYPE.small}px;line-height:20px;font-weight:700;text-decoration:none;white-space:nowrap">${escapeHtml(a.label)}</a>`,
+    )
+    .join("");
+  const lines = actions.map(explainHtml).join("<br>");
+  const top = divider ? `margin-top:14px;padding-top:14px;border-top:1px solid ${C.line}` : "margin-top:10px";
+  return `<div style="${top}"><div style="font-size:0;line-height:0">${pills}</div><div style="margin-top:2px;font-family:${FONT};font-size:${TYPE.meta}px;line-height:19px;color:${C.ink2}">${lines}</div></div>`;
+}
+
+export function numberActionsText(actions: NumberAction[]): string[] {
+  return actions.flatMap((a) => [`${a.label}: ${a.href}`, `(${a.explain})`]);
+}
+
+/** The next step, with the number actions inside it; "This number" when there is no step to suggest. */
+export function nextStepPanel(text: string, actions: NumberAction[], tone: PanelTone = "neutral"): string {
+  if (!text && actions.length === 0) return "";
+  // Without words above them, the actions need no divider.
+  return panel(text ? "Next step" : "This number", text ? noOrphan(escapeHtml(text)) : "", tone, null, numberActionsHtml(actions, text !== ""));
 }
 
 /** Smaller secondary lines inside a panel, under its main text (details of a proposed time). */
@@ -321,33 +451,27 @@ export function factsTable(rows: Array<[string, string]>): string {
   return `<tr><td style="padding:12px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${body}</table></td></tr>`;
 }
 
-/** Listen and Read transcript, side by side at equal width (or one at full width). */
-export function actionPair(items: Button[]): string {
+/** Listen and Read transcript, side by side at equal width (or one at full width), with their icons. */
+export function actionPair(items: Button[], assetOrigin?: string | null): string {
   if (items.length === 0) return "";
-  return `<tr><td style="padding:16px ${PAD}px 0">${buttonRow(items)}</td></tr>`;
+  return `<tr><td style="padding:16px ${PAD}px 0">${buttonRow(items, assetOrigin)}</td></tr>`;
 }
 
-/**
- * A quiet text action, still a full tap target: Block this number when it is not the main action (red),
- * or an optional step such as Save contact (blue).
- */
-export function quietLink(label: string, href: string, tone: "danger" | "action" = "danger"): string {
-  return quietLinks([{ label, href, tone }]);
+/** A quiet text link, still a full tap target (10 + 24 + 10 = 44 px). */
+function quietAnchor(label: string, href: string, color: string): string {
+  return `<div><a href="${escapeHtml(href)}" style="display:inline-block;padding:10px 0;font-size:${TYPE.label}px;line-height:${TAP - 20}px;font-weight:700;color:${color};text-decoration:underline">${escapeHtml(label)}</a></div>`;
 }
 
-/**
- * Several quiet links stacked in one cell, each a full tap target (10 + 24 + 10 = 44 px) with no extra
- * gap between them; nothing when there are none.
- */
-export function quietLinks(links: Array<{ label: string; href: string; tone?: "danger" | "action" }>): string {
+/** "Open in call history": the Hub's page for this call, or the signed call page without a Hub. */
+export function historyLink(href: string | null): string {
+  if (!href) return "";
+  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT}">${quietAnchor("Open in call history", href, C.action)}</td></tr>`;
+}
+
+/** Optional steps such as Save contact, as quiet blue links; nothing when there are none. */
+export function quietLinks(links: Array<{ label: string; href: string }>): string {
   if (links.length === 0) return "";
-  const items = links
-    .map(
-      (l) =>
-        `<div><a href="${escapeHtml(l.href)}" style="display:inline-block;padding:10px 0;font-size:${TYPE.label}px;line-height:${TAP - 20}px;font-weight:700;color:${(l.tone ?? "danger") === "danger" ? C.danger : C.action};text-decoration:underline">${escapeHtml(l.label)}</a></div>`,
-    )
-    .join("");
-  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT}">${items}</td></tr>`;
+  return `<tr><td style="padding:0 ${PAD}px 0;font-family:${FONT}">${links.map((l) => quietAnchor(l.label, l.href, C.action)).join("")}</td></tr>`;
 }
 
 /** Small notes at the bottom (a match by time, for example); nothing when there are none. */

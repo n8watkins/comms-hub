@@ -1,12 +1,12 @@
 import { authenticateTelnyx } from "./auth";
-import { handleBlocklistRoute } from "./blocklist";
+import { handleBlocklistRoute, handleListsRoute } from "./blocklist";
 import { handleAudio, handleCallPage } from "./callpage";
 import { handleCallEvent, parseCallEvent } from "./events";
 import { handleDeepHealth } from "./health";
 import { GOOGLE_WEBHOOK_PATHS, defaultGoogle, googleJobs, handleGoogleRoute, handleGoogleWebhook, type GoogleFactory } from "./google/routes";
 import { handleInsight } from "./insights";
 import { BRAND_PATH, handleBrandAsset } from "./lines";
-import { AUDIO_PATH, CALL_PAGE_PATH, GOOGLE_PATH, LINK_PATH } from "./links";
+import { AUDIO_PATH, CALL_PAGE_PATH, GOOGLE_PATH, LINK_PATH, LISTS_PATH } from "./links";
 import { readLimitConfig } from "./limits";
 import { readRingConfig } from "./ring";
 import { runJobs, type ScheduledJob } from "./scheduled";
@@ -86,6 +86,7 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
         origin,
         linkSecret: env.LINK_SECRET,
         assistantName: env.ASSISTANT_NAME,
+        hubUrl: env.HUB_URL,
         ring: readRingConfig(env, log),
         background,
         log,
@@ -137,6 +138,7 @@ export function createWorker(deps: Deps): {
       }
       if (pathname === "/health/deep") return handleDeepHealth(request, env);
       if (pathname === LINK_PATH) return handleBlocklistRoute(request, env);
+      if (pathname.startsWith(`${LISTS_PATH}/`)) return handleListsRoute(request, env);
       if (pathname.startsWith(`${BRAND_PATH}/`)) return handleBrandAsset(request);
       if (pathname.startsWith(`${CALL_PAGE_PATH}/`) || pathname.startsWith(`${AUDIO_PATH}/`)) {
         const pending: Promise<unknown>[] = [];
@@ -146,6 +148,7 @@ export function createWorker(deps: Deps): {
           client: deps.makeClient(env),
           linkSecret: env.LINK_SECRET,
           assistantName: env.ASSISTANT_NAME,
+          hubUrl: env.HUB_URL,
           centsPerMinute: readLimitConfig(env).centsPerMinute,
           background: (work: Promise<unknown>) => {
             if (ctx) ctx.waitUntil(work);

@@ -7,7 +7,7 @@
 // second device or a repeated delivery acts once, and every repeat says plainly what already happened.
 
 import { escapeHtml, formatLocalTime } from "../emailkit";
-import { EMAIL_LINK_TTL_SECONDS, buildGoogleLink } from "../links";
+import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildGoogleLink, hubCallUrl } from "../links";
 import { formatPhone } from "../phone";
 import type { ExtraPanel } from "../summaryemail";
 import { confirmEvent, deleteEvent } from "./calendar";
@@ -278,17 +278,31 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
 
 export interface ExpiryDeps extends BookingDeps {
   sendMail: (email: HoldEmail) => Promise<void>;
+  /** This Worker's address (WORKER_URL), for the brand icon and the call page link; the cron job has no request. */
+  workerUrl?: string;
+  /** The Hub's address (HUB_URL), for "Open in call history". */
+  hubUrl?: string;
 }
 
-/** The number each held call came in on, for the line chip. Empty when D1 has no record of the call. */
-async function toNumbers(db: D1Database, holds: Booking[]): Promise<Map<string, string>> {
+/** The call each hold was made on: the number that was called (for the brand) and its session id. */
+async function heldCalls(db: D1Database, holds: Booking[]): Promise<Map<string, { to: string | null; session: string }>> {
   const ids = [...new Set(holds.map((b) => b.call_control_id).filter((id): id is string => id !== null))];
   if (ids.length === 0) return new Map();
   const rows = await db
-    .prepare(`SELECT call_control_id, to_number FROM calls WHERE call_control_id IN (${ids.map((_, i) => `?${i + 1}`).join(", ")})`)
+    .prepare(`SELECT call_control_id, to_number, call_session_id FROM calls WHERE call_control_id IN (${ids.map((_, i) => `?${i + 1}`).join(", ")})`)
     .bind(...ids)
-    .all<{ call_control_id: string; to_number: string | null }>();
-  return new Map(rows.results.flatMap((r) => (r.to_number ? [[r.call_control_id, r.to_number] as const] : [])));
+    .all<{ call_control_id: string; to_number: string | null; call_session_id: string }>();
+  return new Map(rows.results.map((r) => [r.call_control_id, { to: r.to_number, session: r.call_session_id }] as const));
+}
+
+/** WORKER_URL as an origin (https://host), or null when it is empty or not one. */
+export function workerOrigin(value: string | null | undefined): string | null {
+  try {
+    const url = new URL((value ?? "").trim());
+    return url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Deletes holds the owner did not decide on in time, and tells him in one short email. */
@@ -314,20 +328,24 @@ export async function expireHolds(deps: ExpiryDeps, nowMs = Date.now()): Promise
   }
   if (expired.length > 0) {
     try {
-      const lines = await toNumbers(deps.db, expired).catch(() => new Map<string, string>());
-      await deps.sendMail(
-        composeHoldExpiredEmail(
-          expired.map((b) => ({
-            kind: b.kind,
-            guestName: b.guest_name,
-            startsAt: b.starts_at,
-            reason: b.reason,
-            callerNumber: b.caller_number,
-            toNumber: b.call_control_id ? (lines.get(b.call_control_id) ?? null) : null,
-          })),
-          new Date(nowMs),
-        ),
-      );
+      const calls = await heldCalls(deps.db, expired).catch(() => new Map<string, { to: string | null; session: string }>());
+      const origin = workerOrigin(deps.workerUrl);
+      const holds = [];
+      for (const b of expired) {
+        const call = b.call_control_id ? calls.get(b.call_control_id) : undefined;
+        const historyUrl =
+          hubCallUrl(deps.hubUrl, call?.session) ?? (origin && call ? await buildCallLink(origin, deps.linkSecret, "view", call.session, EMAIL_LINK_TTL_SECONDS) : null);
+        holds.push({
+          kind: b.kind,
+          guestName: b.guest_name,
+          startsAt: b.starts_at,
+          reason: b.reason,
+          callerNumber: b.caller_number,
+          toNumber: call?.to ?? null,
+          historyUrl,
+        });
+      }
+      await deps.sendMail(composeHoldExpiredEmail(holds, new Date(nowMs), origin));
     } catch (error) {
       deps.log("hold_expire_email_failed", { message: String(error) });
     }

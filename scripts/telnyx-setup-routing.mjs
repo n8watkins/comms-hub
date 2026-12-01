@@ -109,6 +109,7 @@ const insightBody = {
   ].join(" "),
   json_schema: {
     type: "object",
+    additionalProperties: false,
     properties: {
       caller_name: { type: "string", description: "Who the caller said they are." },
       company: { type: "string", description: "Their company or organization." },

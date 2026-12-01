@@ -2,6 +2,8 @@
 
 import type { CallMatch } from "./calls";
 import { box, buttons, escapeHtml, factsTable, formatLength, formatLocalTime, heading, paragraph, pill, shell, smallPrint, topRow, type PillColors } from "./emailkit";
+import { assistantName } from "./assistant";
+import { formatPhone } from "./phone";
 import { clean } from "./summary";
 import { TYPE_LABELS, factRows, normalizeSummary, type CallerType, type SummaryFields } from "./summaryfields";
 
@@ -29,6 +31,8 @@ export interface SummaryEmailContext {
   /** The signed link to the call page (transcript and audio), or null. */
   viewUrl: string | null;
   centsPerMinute: number;
+  /** The ASSISTANT_NAME var as set (may be missing or empty). */
+  assistantName?: string;
 }
 
 export const SUBJECT_MAX = 70;
@@ -88,14 +92,15 @@ export function isSilent(f: SummaryFields): boolean {
 function composeSilentEmail(ctx: SummaryEmailContext, displayName: string): Email {
   const call = ctx.match?.call ?? null;
   const number = call?.from_number ?? "";
-  const subject = `No message: silent call from ${number || displayName}`;
-  const meta = [formatLocalTime(call?.started_at ?? call?.received_at ?? null), formatLength(call?.duration_secs ?? null), "answered by Juno"]
+  const shownNumber = formatPhone(number);
+  const subject = `No message: silent call from ${shownNumber || displayName}`;
+  const meta = [formatLocalTime(call?.started_at ?? call?.received_at ?? null), formatLength(call?.duration_secs ?? null), `answered by ${assistantName(ctx.assistantName)}`]
     .filter((p) => p !== "")
     .join(" · ");
   const small = [costLine(call?.duration_secs ?? null, ctx.centsPerMinute), "N8 Builds line"].filter((l) => l !== "");
   const rows = [
     topRow(pill("No message", TYPE_COLORS.other), meta),
-    heading(number || displayName, ""),
+    heading(shownNumber || displayName, ""),
     paragraph("The caller did not say anything."),
     box("Next step", "Nothing to do.", "next"),
     buttons([
@@ -108,7 +113,7 @@ function composeSilentEmail(ctx: SummaryEmailContext, displayName: string): Emai
     "NO MESSAGE",
     meta,
     "",
-    number || displayName,
+    shownNumber || displayName,
     "",
     "The caller did not say anything.",
     "",
@@ -130,15 +135,15 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
   const f = normalizeSummary(summary);
   const call = ctx.match?.call ?? null;
   const number = call?.from_number ?? "";
-  const displayName = f.callerName || clean(call?.caller_name, 100) || number || "Unknown caller";
+  const displayName = f.callerName || clean(call?.caller_name, 100) || formatPhone(number) || "Unknown caller";
   if (isSilent(f)) return composeSilentEmail(ctx, displayName);
   const subject = subjectFor(f, displayName);
   const label = TYPE_LABELS[f.callerType];
 
-  const meta = [formatLocalTime(call?.started_at ?? call?.received_at ?? null), formatLength(call?.duration_secs ?? null), "answered by Juno"]
+  const meta = [formatLocalTime(call?.started_at ?? call?.received_at ?? null), formatLength(call?.duration_secs ?? null), `answered by ${assistantName(ctx.assistantName)}`]
     .filter((p) => p !== "")
     .join(" · ");
-  const sub = [f.organization, number].filter((p) => p !== "").join(" · ");
+  const sub = [f.organization, formatPhone(number)].filter((p) => p !== "").join(" · ");
   const rows = factRows(f);
   const notices: string[] = [];
   if (!call) notices.push("This summary could not be matched to a call record.");

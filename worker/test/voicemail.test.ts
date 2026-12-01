@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
+import { voicemailReason } from "../src/voicemail";
 import { callEvent, FakeTelnyx, INITIATED, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type SentEmail, type TestKeys } from "./helpers";
 
 let keys: TestKeys;
@@ -44,6 +45,17 @@ async function flaggedCall(initiated: Record<string, unknown> = {}) {
   await send(callEvent("call.initiated", { ...INITIATED, call_screening_result: "spam_likely", ...initiated }));
 }
 
+describe("voicemail reason wording", () => {
+  it("uses the configured name and falls back to the assistant", () => {
+    const failed = { screening: "clear" as const, fallback_reason: "assistant_start_failed:x" };
+    expect(voicemailReason(failed, "Nova")).toBe("Nova could not start on this call, so it went to voicemail.");
+    expect(voicemailReason(failed, "")).toBe("The assistant could not start on this call, so it went to voicemail.");
+    expect(voicemailReason({ screening: "flagged", fallback_reason: null }, undefined)).toBe(
+      "Telnyx flagged the call as suspected spam, so the assistant did not pick up.",
+    );
+  });
+});
+
 describe("voicemail email", () => {
   it("emails the owner once with who, when, length, why, and the two links", async () => {
     await flaggedCall();
@@ -52,9 +64,10 @@ describe("voicemail email", () => {
     const mail = sent[0]!;
     expect(mail.to).toBe("owner@example.test");
     expect(mail.subject).toBe("Voicemail: Alex Example (30 s)");
-    expect(mail.text).toContain("+15555550100");
+    expect(mail.text).toContain("(555) 555-0100");
+    expect(mail.text).not.toContain("+15555550100");
     expect(mail.text).toContain("30 s message");
-    expect(mail.text).toContain("Telnyx flagged the call as suspected spam, so Juno did not pick up.");
+    expect(mail.text).toContain("Telnyx flagged the call as suspected spam, so Hazel did not pick up.");
     // Dec 1 2026 10:00 UTC is 2:00 AM Pacific.
     expect(mail.text).toMatch(/Tue, Dec 1, 2:00 AM PST/);
     expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+/);
@@ -105,12 +118,12 @@ describe("voicemail email", () => {
     await send(callEvent("call.initiated", INITIATED));
     await send(callEvent("call.conversation.start_failed", { reason: "boom", client_state: btoa(JSON.stringify({ c: "v3:cc-1", s: "ai" })) }));
     await send(saved());
-    expect(sent[0]?.text).toContain("Juno could not start on this call, so it went to voicemail.");
+    expect(sent[0]?.text).toContain("Hazel could not start on this call, so it went to voicemail.");
 
     sent.length = 0;
     await env.DB.prepare("UPDATE calls SET fallback_reason = 'monthly_limit', voicemail_emailed_at = NULL, voicemail_claimed_at = NULL").run();
     await send(saved({}, "again"));
-    expect(sent[0]?.text).toContain("The monthly spending limit was reached, so Juno did not pick up.");
+    expect(sent[0]?.text).toContain("The monthly spending limit was reached, so Hazel did not pick up.");
   });
 
   it("does not fail the event when the email cannot be sent, and a later event sends it", async () => {

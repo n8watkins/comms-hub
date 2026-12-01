@@ -3,7 +3,7 @@
 
 -- The conversation transcript of an assistant call, from `call.conversation.ended`.
 -- One row per message, keyed by the call session id and the message's position.
--- role is stored as Telnyx sends it (the page shows "assistant" as Juno and "user" as the caller).
+-- role is stored as Telnyx sends it (the page shows "assistant" as Hazel and "user" as the caller).
 -- sent_at is the message's own timestamp as UTC ISO-8601 when it had a readable one.
 CREATE TABLE transcript_messages (
   call_session_id  TEXT NOT NULL,

@@ -5,6 +5,7 @@
 // are accepted: the current one (organization, gist, wants, ...) and the one stored before it
 // (company, reason, ...), so calls already in the database still read well.
 
+import { formatPhone } from "./phone";
 import { clean } from "./summary";
 
 export const CALLER_TYPES = ["recruiter", "client", "meetup_contact", "collaborator", "personal", "sales", "robocall_or_scam", "other"] as const;
@@ -89,7 +90,7 @@ export function normalizeSummary(summary: Record<string, unknown>): SummaryField
 }
 
 function reachThem(f: SummaryFields): string {
-  const parts = [f.callback];
+  const parts = [formatPhone(f.callback)];
   if (f.emailGiven && !f.callback.toLowerCase().includes(f.emailGiven.toLowerCase())) parts.push(f.emailGiven);
   return parts.filter((p) => p !== "").join(" or ");
 }

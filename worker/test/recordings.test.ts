@@ -153,7 +153,7 @@ describe("recording copy", () => {
 
 describe("transcript", () => {
   const messages = [
-    { role: "assistant", content: "Hello, this is Juno.", timestamp: "2026-12-01T10:00:02.000Z" },
+    { role: "assistant", content: "Hello, this is Hazel.", timestamp: "2026-12-01T10:00:02.000Z" },
     { role: "user", content: "Hi, it is Alex.", timestamp: "2026-12-01T10:00:09.000Z" },
     { role: "tool", content: "" },
     { content: "no role" },
@@ -164,10 +164,19 @@ describe("transcript", () => {
     await send(callEvent("call.conversation.ended", { conversation_id: "conv-1", reason: "hangup", messages }));
     const stored = await getTranscript(env.DB, "sess-1");
     expect(stored).toEqual([
-      { role: "assistant", content: "Hello, this is Juno.", sentAt: "2026-12-01T10:00:02.000Z" },
+      { role: "assistant", content: "Hello, this is Hazel.", sentAt: "2026-12-01T10:00:02.000Z" },
       { role: "user", content: "Hi, it is Alex.", sentAt: "2026-12-01T10:00:09.000Z" },
       { role: "unknown", content: "no role", sentAt: null },
     ]);
+  });
+
+  it("stores the transcript and then hangs up the call, but keeps the transcript when the call is handed on", async () => {
+    await send(callEvent("call.initiated", INITIATED));
+    await send(callEvent("call.conversation.ended", { conversation_id: "conv-1", reason: "timeout", messages }, "e1"));
+    expect(await getTranscript(env.DB, "sess-1")).toHaveLength(3);
+    expect(telnyx.actions().filter((a) => a === "hangup")).toHaveLength(1);
+    await send(callEvent("call.conversation.ended", { conversation_id: "conv-1", reason: "transfer", messages }, "e2"));
+    expect(telnyx.actions().filter((a) => a === "hangup")).toHaveLength(1);
   });
 
   it("is safe to repeat", async () => {

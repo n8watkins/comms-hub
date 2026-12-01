@@ -52,7 +52,7 @@ async function seedAll() {
     )
     .run();
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO transcript_messages VALUES ('sess-1', 0, 'assistant', 'Hello, this is Juno.', '2026-12-01T10:00:02.000Z')"),
+    env.DB.prepare("INSERT INTO transcript_messages VALUES ('sess-1', 0, 'assistant', 'Hello, this is Hazel.', '2026-12-01T10:00:02.000Z')"),
     env.DB.prepare("INSERT INTO transcript_messages VALUES ('sess-1', 1, 'user', 'Hi <script>alert(1)</script>', '2026-12-01T10:01:05.000Z')"),
   ]);
 }
@@ -91,16 +91,16 @@ describe("GET /calls/...", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("<h1>Alex &lt;i&gt;Example&lt;/i&gt;</h1>");
-    expect(html).toContain("Example Recruiting · +15555550100");
+    expect(html).toContain("Example Recruiting · (555) 555-0100");
     expect(html).toContain("Tue, Dec 1, 2:00 AM PST");
     expect(html).toContain("2 min 5 s");
-    expect(html).toContain("Answered by Juno");
+    expect(html).toContain("Answered by Hazel");
     expect(html).toContain("Platform engineer");
     expect(html).toContain("[link removed]");
     expect(html).toContain("Pay");
     expect(html).toContain("Reply by email");
-    // Transcript: Juno and Caller, relative times from the start of the call.
-    expect(html).toContain('<span class="who">Juno · 0:02</span>Hello, this is Juno.');
+    // Transcript: Hazel and Caller, relative times from the start of the call.
+    expect(html).toContain('<span class="who">Hazel · 0:02</span>Hello, this is Hazel.');
     expect(html).toContain('<span class="who">Caller · 1:05</span>Hi &lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).not.toContain("<script>");
     expect(html).toMatch(/<audio controls preload="metadata" src="https:\/\/hub\.example\.test\/audio\/sess-1\/\d+\/[\w-]+">/);
@@ -163,7 +163,9 @@ describe("GET /calls/...", () => {
     const expired = await view("sess-1", 10, Math.floor(Date.now() / 1000) - 100);
     const missingCall = await view("no-such-call");
     const parts = good.split("/");
-    const tampered = `${parts.slice(0, -1).join("/")}/${parts.at(-1)!.replace(/.$/, (c) => (c === "A" ? "B" : "A"))}`;
+    // Change the first character: the last base64 character can carry unused bits, so changing it
+    // sometimes decodes to the same signature and the test would flake.
+    const tampered = `${parts.slice(0, -1).join("/")}/${parts.at(-1)!.replace(/^./, (c) => (c === "A" ? "B" : "A"))}`;
     const audioWithViewSig = good.replace("/calls/", "/audio/");
     const others = [expired, missingCall, tampered, audioWithViewSig, `${ORIGIN}${CALL_PAGE_PATH}/`, `${ORIGIN}${CALL_PAGE_PATH}/sess-1/abc/def`, `${ORIGIN}${CALL_PAGE_PATH}/sess-1/1/2/3`];
     const bodies = new Set<string>();

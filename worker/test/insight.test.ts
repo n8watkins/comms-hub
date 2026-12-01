@@ -76,7 +76,7 @@ describe("POST /telnyx/insight", () => {
     expect(mail.to).toBe("owner@example.test");
     expect(mail.from.email).toBe("calls@example.test");
     expect(mail.subject).toContain("Alex Example");
-    expect(mail.text).toContain("+15555550100");
+    expect(mail.text).toContain("(555) 555-0100");
     expect(mail.text).toContain("Example Recruiting");
     expect(mail.text).toContain("Reach them: alex@example.test or +15555550142");
     expect(mail.text).toContain("Reply by email this week");
@@ -124,7 +124,7 @@ describe("POST /telnyx/insight", () => {
     await addCall("vm", "+15555550122", new Date(Date.now() - 30_000).toISOString(), "voicemail");
     await addCall("sess-2", "+15555550133", new Date(Date.now() - 90_000).toISOString());
     await post(body());
-    expect(sent[0]?.text).toContain("+15555550133");
+    expect(sent[0]?.text).toContain("(555) 555-0133");
     expect(sent[0]?.text).toContain("Matched to this call by time. Check it is the right one.");
   });
 

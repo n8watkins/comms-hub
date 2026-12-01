@@ -43,6 +43,7 @@ const ctx = (extra = {}) => ({
   blockUrl: "https://hub.example.test/blocklist?action=block&number=%2B15555550142&exp=1&sig=x",
   viewUrl: "https://hub.example.test/calls/sess-1/1/x",
   centsPerMinute: 5.7,
+  assistantName: "Hazel",
   ...extra,
 });
 
@@ -81,7 +82,7 @@ describe("subject", () => {
   it("falls back to the caller id name, then the number", () => {
     expect(composeSummaryEmail({ ...recruiter, caller_name: "not given", organization: "", gist: "" }, ctx()).subject).toBe("Recruiter: Id Name");
     expect(composeSummaryEmail({ gist: "Asked about a quote." }, { ...ctx(), match: { call: { ...call, caller_name: null }, how: "id" } }).subject).toBe(
-      "Call: +15555550142 Asked about a quote",
+      "Call: (555) 555-0142 Asked about a quote",
     );
   });
 });
@@ -93,7 +94,7 @@ describe("body", () => {
     expect(mail.html).not.toContain(">Wants</td>");
     expect(mail.html.match(/font-style:italic">not given/g)).toHaveLength(2);
     expect(mail.html).toContain("Senior platform engineer");
-    expect(mail.html).toContain("+15555550142 or alex@example.test");
+    expect(mail.html).toContain("(555) 555-0142 or alex@example.test");
     expect(mail.html).toContain("Still missing");
     expect(mail.html).toContain("Hiring company</td>");
     expect(mail.html).toContain("Next step");
@@ -112,7 +113,7 @@ describe("body", () => {
 
   it("shows time in Pacific, length, who answered, cost and the buttons", () => {
     const mail = composeSummaryEmail(recruiter, ctx());
-    expect(mail.html).toContain("Tue, Dec 1, 2:14 PM PST · 2 min 5 s · answered by Juno");
+    expect(mail.html).toContain("Tue, Dec 1, 2:14 PM PST · 2 min 5 s · answered by Hazel");
     expect(mail.html).toContain("Estimated cost: 17 cents (3 billed minutes)");
     expect(mail.html).toContain("N8 Builds line");
     expect(mail.html).toMatch(/<a href="https:\/\/hub\.example\.test\/calls\/sess-1\/1\/x"[^>]*>Full transcript<\/a>/);
@@ -156,12 +157,21 @@ describe("body", () => {
   });
 });
 
+describe("assistant name", () => {
+  it("comes from the setting, with a neutral fallback", () => {
+    expect(composeSummaryEmail(recruiter, ctx({ assistantName: "Nova" })).html).toContain("answered by Nova");
+    const none = composeSummaryEmail(recruiter, ctx({ assistantName: "" }));
+    expect(none.html).toContain("answered by the assistant");
+    expect(none.text).not.toContain("Hazel");
+  });
+});
+
 describe("silent call", () => {
   const silent = { caller_name: "not given", caller_type: "other", organization: "not given", gist: "not given", wants: "not given", callback: "not given", suggested_next_step: "Nothing to do", missing: ["Everything"], is_spam: false };
 
   it("reads sensibly when the caller said nothing", () => {
     const mail = composeSummaryEmail(silent, ctx());
-    expect(mail.subject).toBe("No message: silent call from +15555550142");
+    expect(mail.subject).toBe("No message: silent call from (555) 555-0142");
     expect(mail.html).toContain("The caller did not say anything.");
     expect(mail.html).toContain("Nothing to do.");
     expect(mail.html).not.toContain("Still missing");

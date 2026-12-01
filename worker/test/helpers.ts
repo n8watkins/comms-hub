@@ -52,6 +52,7 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     EMAIL_FROM: "calls@example.test",
     LINK_SECRET: TEST_LINK_SECRET,
     HEALTH_TOKEN: TEST_HEALTH_TOKEN,
+    ASSISTANT_NAME: "Hazel",
     ASSISTANT_CENTS_PER_MINUTE: "5.7",
     DAILY_LIMIT_CENTS: "300",
     MONTHLY_LIMIT_CENTS: "2500",

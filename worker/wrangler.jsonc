@@ -26,6 +26,8 @@
   // from its own call history; Telnyx's invoice is the truth. Amounts are US cents, per call day or
   // month in the America/Los_Angeles time zone. Values are strings because wrangler vars are text.
   "vars": {
+    // What the emails and the call page call the assistant. Change it here when the assistant is renamed.
+    "ASSISTANT_NAME": "Hazel",
     "ASSISTANT_CENTS_PER_MINUTE": "5.7",
     "DAILY_LIMIT_CENTS": "300",
     "MONTHLY_LIMIT_CENTS": "2500"

@@ -72,6 +72,7 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
         bucket: env.RECORDINGS,
         origin,
         linkSecret: env.LINK_SECRET,
+        assistantName: env.ASSISTANT_NAME,
         background,
         log,
       },
@@ -121,6 +122,7 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env, 
           bucket: env.RECORDINGS,
           client: deps.makeClient(env),
           linkSecret: env.LINK_SECRET,
+          assistantName: env.ASSISTANT_NAME,
           background: (work: Promise<unknown>) => {
             if (ctx) ctx.waitUntil(work);
             else pending.push(work);

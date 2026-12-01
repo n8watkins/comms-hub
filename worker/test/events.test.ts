@@ -114,6 +114,7 @@ describe("flagged call", () => {
 
     await send(callEvent("call.answered", { client_state: stateOf("answer") }));
     const speak = telnyx.last("speak");
+    expect(VOICEMAIL_GREETING).toBe("You've reached Nathan Watkins. Please leave a message after the tone.");
     expect(speak?.body).toMatchObject({ payload: VOICEMAIL_GREETING, payload_type: "text", voice: VOICEMAIL_VOICE });
     expect(speak?.body.command_id).toBe("speak-sess-1");
 

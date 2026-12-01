@@ -8,7 +8,7 @@ It is the first piece of the Comms Hub call-handling layer.
 The professional number points at a Telnyx Voice API (Call Control) application.
 Telnyx sends every call event to this Worker as signed JSON, and the Worker answers by issuing Call Control commands.
 If Telnyx's spam screening flagged the call, the Worker answers, speaks a short voicemail greeting, records a message of at most two minutes with a beep, and hangs up.
-Every other call is answered with the AI assistant (Juno) attached.
+Every other call is answered with the AI assistant (Hazel) attached.
 If the assistant cannot start, the call falls back to the same voicemail, so the caller is never left in silence.
 Each call is written to a D1 table with its caller, time, screening result, route, final status, duration, recording and end reason.
 After each assistant call, Telnyx posts a summary (an "insight"), and the Worker emails it to the owner once.
@@ -78,6 +78,7 @@ A limit of `0` is honored and sends every call to voicemail.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `ASSISTANT_NAME` | `Hazel` | What the emails and the call page call the assistant ("answered by Hazel", the transcript label). Empty or missing reads "the assistant". |
 | `ASSISTANT_CENTS_PER_MINUTE` | `5.7` | Estimated cost of one assistant minute. |
 | `DAILY_LIMIT_CENTS` | `300` | Daily limit. |
 | `MONTHLY_LIMIT_CENTS` | `2500` | Monthly limit. |
@@ -106,7 +107,7 @@ It lives in `../failover` and has its own README.
 After an assistant call, Telnyx posts the insight (see `../scripts/telnyx-setup-routing.mjs` for its schema).
 The email is table-based HTML with inline styles and a plain-text alternative.
 It has no images and loads nothing from outside.
-It reads, top to bottom: a colored pill with the caller type, the local time, the call length and "answered by Juno"; the caller's name, then organization and number; the gist; a highlighted "Next step"; a facts table; a "Still missing" box (left out when empty); the buttons "Full transcript" and "Block this number"; and small print with the estimated cost and "N8 Builds line".
+It reads, top to bottom: a colored pill with the caller type, the local time, the call length and "answered by Hazel"; the caller's name, then organization and number; the gist; a highlighted "Next step"; a facts table; a "Still missing" box (left out when empty); the buttons "Full transcript" and "Block this number"; and small print with the estimated cost and "N8 Builds line".
 The subject is `<Caller type>: <Name> (<Organization>) <very short gist>`, cut at a word boundary to about 70 characters.
 It starts with "Possible spam: " only when the summary says `is_spam` is true.
 A call where the caller said nothing gets "No message: silent call from <number>" and "Nothing to do".
@@ -121,7 +122,7 @@ Every field is untrusted text: links are removed, text is cut to a safe length a
 ### Voicemail email
 
 When `call.recording.saved` arrives for a call on the voicemail route, the Worker emails the owner once.
-It has the caller's number and caller id name, the local time, the length of the message, why the caller got voicemail in plain words (suspected spam, Juno could not start, daily or monthly limit reached), a "Listen" link to the call page and the "Block this number" link.
+It has the caller's number and caller id name, the local time, the length of the message, why the caller got voicemail in plain words (suspected spam, Hazel could not start, daily or monthly limit reached), a "Listen" link to the call page and the "Block this number" link.
 Nothing is sent when the recording is shorter than two seconds, or when a voicemail call ends without a recording.
 The email is claimed in D1 first (`calls.voicemail_claimed_at`, then `voicemail_emailed_at`), so repeated or overlapping events send exactly one.
 The send runs after the event was answered (`ctx.waitUntil`), with one retry.
@@ -130,7 +131,7 @@ The event itself is still answered 200, because a 5xx would also send it to the 
 
 ### Call page
 
-`GET /calls/<session id>/<expiry>/<signature>` shows one call: who called, when (Pacific), length, route and why, the summary fields, the whole transcript as a conversation (Juno and Caller, with times relative to the start of the call), an audio player when a recording exists, and a Block or Unblock button.
+`GET /calls/<session id>/<expiry>/<signature>` shows one call: who called, when (Pacific), length, route and why, the summary fields, the whole transcript as a conversation (Hazel and Caller, with times relative to the start of the call), an audio player when a recording exists, and a Block or Unblock button.
 The block button is the existing signed confirmation page (`/blocklist`), so opening it changes nothing by itself.
 The link is signed like the block links: HMAC-SHA256 with `LINK_SECRET` over `view`, the call session id and the expiry.
 Links in emails last 30 days.
@@ -146,7 +147,7 @@ The bucket is never public.
 
 `call.conversation.ended` carries `messages` (role, content, timestamp).
 They are stored in `transcript_messages`, one row per message, keyed by the call session id and the message's position, so a repeat changes nothing.
-Roles are shown as Juno (`assistant`) and Caller (`user`).
+Roles are shown as Hazel (`assistant`) and Caller (`user`).
 System and tool messages are not shown.
 
 ### Recordings in R2
@@ -263,7 +264,7 @@ A deploy fails while one of them is missing.
 The variables `ASSISTANT_CENTS_PER_MINUTE`, `DAILY_LIMIT_CENTS` and `MONTHLY_LIMIT_CENTS` are plain values in `wrangler.jsonc` (see the spending limit above).
 
 Bindings: `DB` (D1), `EMAIL` (Cloudflare Email Sending) and `RECORDINGS` (R2 bucket `comms-hub-recordings`, see Retention).
-No new secret and no new variable are needed: the links use `LINK_SECRET`, and the cost line uses `ASSISTANT_CENTS_PER_MINUTE`.
+No new secret is needed: the links use `LINK_SECRET`, the cost line uses `ASSISTANT_CENTS_PER_MINUTE`, and the assistant's name is the plain variable `ASSISTANT_NAME`.
 All Telnyx API calls live in `src/telnyx.ts`.
 Commands and lookups time out after five seconds, and a recording download after thirty.
 A recording larger than 50 MB is not copied.
@@ -368,12 +369,12 @@ The order matters, because the new code needs the new tables, the bucket and the
 
 ### Test the emails and the call page with real calls
 
-- Voicemail: call from another phone while Juno is switched off (set the `ASSISTANT_ID` secret to a made-up id, as in the voicemail test above, or call from a number Telnyx flags as spam).
+- Voicemail: call from another phone while Hazel is switched off (set the `ASSISTANT_ID` secret to a made-up id, as in the voicemail test above, or call from a number Telnyx flags as spam).
   Leave a message of a few seconds and hang up.
   One email must arrive within seconds, with the number, the local time, the length, the reason and the buttons.
   Press "Listen": the page must show the player, and the audio must play and seek.
   Hang up without saying anything after the beep: the recording is short or missing, and no email may arrive.
-- Summary: call, talk to Juno as a recruiter would (name, company, role, pay, a callback number), and hang up.
+- Summary: call, talk to Hazel as a recruiter would (name, company, role, pay, a callback number), and hang up.
   The email must show the pill, the gist, the next step, the facts and what is missing, and the subject must be about 70 characters at most.
   Call and say nothing: the email must say "No message".
   Call as a vague human (a short, unclear message): the email must not say "Possible spam".

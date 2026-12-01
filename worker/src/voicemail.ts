@@ -4,6 +4,8 @@
 import { claimVoicemailEmail, getCall, markVoicemailEmailed, releaseVoicemailEmail, type CallRow } from "./calls";
 import { buttons, formatLength, formatLocalTime, heading, paragraph, pill, shell, smallPrint, topRow } from "./emailkit";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
+import { assistantNameCapitalized, assistantName } from "./assistant";
+import { formatPhone } from "./phone";
 import { clean } from "./summary";
 import type { Email } from "./summaryemail";
 
@@ -11,12 +13,13 @@ import type { Email } from "./summaryemail";
 export const MIN_VOICEMAIL_SECONDS = 2;
 
 /** Why the caller got voicemail, in plain words. */
-export function voicemailReason(call: Pick<CallRow, "screening" | "fallback_reason">): string {
+export function voicemailReason(call: Pick<CallRow, "screening" | "fallback_reason">, assistantVar?: string): string {
   const reason = call.fallback_reason ?? "";
-  if (reason === "daily_limit") return "The daily spending limit was reached, so Juno did not pick up.";
-  if (reason === "monthly_limit") return "The monthly spending limit was reached, so Juno did not pick up.";
-  if (reason !== "") return "Juno could not start on this call, so it went to voicemail.";
-  if (call.screening === "flagged") return "Telnyx flagged the call as suspected spam, so Juno did not pick up.";
+  const name = assistantName(assistantVar);
+  if (reason === "daily_limit") return `The daily spending limit was reached, so ${name} did not pick up.`;
+  if (reason === "monthly_limit") return `The monthly spending limit was reached, so ${name} did not pick up.`;
+  if (reason !== "") return `${assistantNameCapitalized(assistantVar)} could not start on this call, so it went to voicemail.`;
+  if (call.screening === "flagged") return `Telnyx flagged the call as suspected spam, so ${name} did not pick up.`;
   return "The call went to voicemail.";
 }
 
@@ -25,16 +28,18 @@ export interface VoicemailEmailContext {
   recordingSecs: number | null;
   viewUrl: string | null;
   blockUrl: string | null;
+  /** The ASSISTANT_NAME var as set (may be missing or empty). */
+  assistantName?: string;
 }
 
 export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const { call } = ctx;
-  const number = call.from_number ?? "";
+  const number = formatPhone(call.from_number);
   const idName = clean(call.caller_name, 100);
   const who = idName || number || "Unknown caller";
   const length = formatLength(ctx.recordingSecs);
   const when = formatLocalTime(call.started_at ?? call.received_at);
-  const reason = voicemailReason(call);
+  const reason = voicemailReason(call, ctx.assistantName);
   const subject = clean(`Voicemail: ${who}${length ? ` (${length})` : ""}`, 70);
   const sub = idName && number ? number : "";
   const meta = [when, length ? `${length} message` : ""].filter((p) => p !== "").join(" · ");
@@ -78,6 +83,7 @@ export interface VoicemailDeps {
   origin: string;
   linkSecret: string;
   log: (event: string, data?: Record<string, unknown>) => void;
+  assistantName?: string;
   /** Pause between the two send attempts; tests pass an instant one. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -102,7 +108,7 @@ export async function emailVoicemail(deps: VoicemailDeps, sessionId: string, rec
     }
     const viewUrl = await buildCallLink(deps.origin, deps.linkSecret, "view", sessionId, EMAIL_LINK_TTL_SECONDS);
     const blockUrl = call.from_number ? await buildLink(deps.origin, deps.linkSecret, "block", call.from_number, EMAIL_LINK_TTL_SECONDS) : null;
-    const email = composeVoicemailEmail({ call, recordingSecs, viewUrl, blockUrl });
+    const email = composeVoicemailEmail({ call, recordingSecs, viewUrl, blockUrl, assistantName: deps.assistantName });
     try {
       await deps.send(email);
     } catch {

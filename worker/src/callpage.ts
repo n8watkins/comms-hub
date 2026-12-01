@@ -21,11 +21,15 @@ import {
 } from "./links";
 import { isBlocked } from "./blocklist";
 import { copyRecording, getRecording, needsRetry, type RecordingDeps, type RecordingRow } from "./recordings";
+import { assistantName, assistantNameCapitalized } from "./assistant";
+import { formatPhone } from "./phone";
 import { clean } from "./summary";
 import { TYPE_LABELS, factRows, normalizeSummary, type SummaryFields } from "./summaryfields";
 
 export interface CallPageDeps extends RecordingDeps {
   linkSecret: string;
+  /** The ASSISTANT_NAME var as set (may be missing or empty). */
+  assistantName?: string;
   /** Runs work after the response (`ctx.waitUntil`). It must never throw. */
   background: (work: Promise<unknown>) => void;
 }
@@ -76,8 +80,8 @@ function nonce(): string {
 }
 
 const CSS = `
-:root{--bg:#f3f4f6;--card:#fff;--ink:#111827;--muted:#6b7280;--line:#e5e7eb;--accent:#1d4ed8;--next-bg:#fff6d6;--next-edge:#e0a800;--next-ink:#3d2f00;--miss-bg:#fdeceb;--miss-edge:#d9534f;--miss-ink:#6e1a14;--juno:#eef2ff;--caller:#f3f4f6;--danger:#b42318}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--card:#141a24;--ink:#e5e7eb;--muted:#9aa3b2;--line:#263041;--accent:#8ab4ff;--next-bg:#3a3010;--next-edge:#e0a800;--next-ink:#fde9a8;--miss-bg:#3a1714;--miss-edge:#e5645c;--miss-ink:#fbc9c4;--juno:#1c2740;--caller:#1b2230;--danger:#ff8a80}}
+:root{--bg:#f3f4f6;--card:#fff;--ink:#111827;--muted:#6b7280;--line:#e5e7eb;--accent:#1d4ed8;--next-bg:#fff6d6;--next-edge:#e0a800;--next-ink:#3d2f00;--miss-bg:#fdeceb;--miss-edge:#d9534f;--miss-ink:#6e1a14;--assistant:#eef2ff;--caller:#f3f4f6;--danger:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--card:#141a24;--ink:#e5e7eb;--muted:#9aa3b2;--line:#263041;--accent:#8ab4ff;--next-bg:#3a3010;--next-edge:#e0a800;--next-ink:#fde9a8;--miss-bg:#3a1714;--miss-edge:#e5645c;--miss-ink:#fbc9c4;--assistant:#1c2740;--caller:#1b2230;--danger:#ff8a80}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 main{max-width:40rem;margin:0 auto;padding:16px}
@@ -99,23 +103,24 @@ dd{overflow-wrap:anywhere}
 .none{color:var(--muted);font-style:italic}
 audio{width:100%;margin:4px 0 0}
 .msg{margin:0 0 10px;padding:10px 12px;border-radius:12px;overflow-wrap:anywhere;white-space:pre-wrap}
-.msg.juno{background:var(--juno)}
+.msg.assistant{background:var(--assistant)}
 .msg.caller{background:var(--caller)}
 .who{display:block;font-size:.8rem;font-weight:700;color:var(--muted);margin:0 0 2px}
 .btn{display:block;text-align:center;font-weight:700;text-decoration:none;padding:13px 16px;border-radius:10px;border:2px solid var(--danger);color:var(--danger);min-height:48px}
 `;
 
-const ROUTE_LABELS: Record<string, string> = {
-  assistant: "Answered by Juno",
-  voicemail: "Voicemail",
-  blocked: "Blocked, never answered",
-};
+function routeLabel(route: string | null, assistant: string | undefined): string {
+  if (route === "assistant") return `Answered by ${assistantName(assistant)}`;
+  if (route === "voicemail") return "Voicemail";
+  if (route === "blocked") return "Blocked, never answered";
+  return "Call";
+}
 
-function fallbackWords(call: CallRow): string {
+function fallbackWords(call: CallRow, assistant: string | undefined): string {
   const reason = call.fallback_reason ?? "";
   if (reason === "daily_limit") return "The daily spending limit was reached.";
   if (reason === "monthly_limit") return "The monthly spending limit was reached.";
-  if (reason !== "") return "Juno could not start on this call.";
+  if (reason !== "") return `${assistantNameCapitalized(assistant)} could not start on this call.`;
   if (call.route === "voicemail" && call.screening === "flagged") return "Telnyx flagged the call as suspected spam.";
   return "";
 }
@@ -125,7 +130,7 @@ function relative(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-function transcriptHtml(call: CallRow, messages: TranscriptMessage[]): string {
+function transcriptHtml(call: CallRow, messages: TranscriptMessage[], assistant: string | undefined): string {
   const shown = messages.filter((m) => m.role !== "system" && m.role !== "tool");
   if (shown.length === 0) {
     return `<p class="none">No transcript was saved for this call.</p>`;
@@ -136,11 +141,11 @@ function transcriptHtml(call: CallRow, messages: TranscriptMessage[]): string {
   const origin = !Number.isNaN(startedMs) && first !== undefined && first >= startedMs ? startedMs : (first ?? NaN);
   return shown
     .map((m) => {
-      const juno = m.role === "assistant";
-      const name = juno ? "Juno" : m.role === "user" ? "Caller" : clean(m.role, 20) || "Other";
+      const isAssistant = m.role === "assistant";
+      const name = isAssistant ? assistantNameCapitalized(assistant) : m.role === "user" ? "Caller" : clean(m.role, 20) || "Other";
       const at = m.sentAt ? Date.parse(m.sentAt) : NaN;
       const time = Number.isNaN(at) || Number.isNaN(origin) ? "" : ` · ${relative((at - origin) / 1000)}`;
-      return `<p class="msg ${juno ? "juno" : "caller"}"><span class="who">${escapeHtml(name)}${time}</span>${escapeHtml(m.content)}</p>`;
+      return `<p class="msg ${isAssistant ? "assistant" : "caller"}"><span class="who">${escapeHtml(name)}${time}</span>${escapeHtml(m.content)}</p>`;
     })
     .join("");
 }
@@ -211,14 +216,14 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
   const action = blocked ? "unblock" : "block";
   const blockUrl = call.from_number ? await buildLink(origin, deps.linkSecret, action, call.from_number, PAGE_LINK_TTL_SECONDS) : null;
 
-  const number = call.from_number ?? "";
+  const number = formatPhone(call.from_number);
   const idName = clean(call.caller_name, 100);
   const name = summary?.callerName || idName || number || "Unknown caller";
   const sub = [summary?.organization, number].filter((p): p is string => typeof p === "string" && p !== "").join(" · ");
   const length = formatLength(call.duration_secs ?? call.recording_secs);
   const meta = [formatLocalTime(call.started_at ?? call.received_at), length].filter((p) => p !== "").join(" · ");
-  const route = ROUTE_LABELS[call.route ?? ""] ?? "Call";
-  const why = fallbackWords(call);
+  const route = routeLabel(call.route, deps.assistantName);
+  const why = fallbackWords(call, deps.assistantName);
   const label = summary ? TYPE_LABELS[summary.callerType] : "";
 
   const n = nonce();
@@ -239,7 +244,7 @@ ${sub ? `<p class="sub">${escapeHtml(sub)}</p>` : ""}
 </section>
 ${summary ? `<section><h2>Summary</h2>${summaryHtml(summary)}</section>` : ""}
 <section><h2>Recording</h2>${audioHtml(recording, audioUrl)}</section>
-<section><h2>Transcript</h2>${transcriptHtml(call, messages)}</section>
+<section><h2>Transcript</h2>${transcriptHtml(call, messages, deps.assistantName)}</section>
 ${blockUrl ? `<section><a class="btn" href="${escapeHtml(blockUrl)}">${blocked ? "Unblock this number" : "Block this number"}</a></section>` : ""}
 </main></body></html>`;
 

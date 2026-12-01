@@ -12,7 +12,7 @@ export const CLAIM_TTL_MS = 2 * 60 * 1000;
 export type InsightOutcome = "emailed" | "duplicate" | "no-results";
 
 export async function handleInsight(
-  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_LIMIT_CENTS" | "MONTHLY_LIMIT_CENTS">,
+  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET" | "ASSISTANT_NAME" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_LIMIT_CENTS" | "MONTHLY_LIMIT_CENTS">,
   event: InsightEvent,
   /** This Worker's own origin, used for the "Block this number" link in the email. */
   origin: string,
@@ -66,6 +66,7 @@ export async function handleInsight(
     blockUrl,
     viewUrl,
     centsPerMinute: readLimitConfig(env).centsPerMinute,
+    assistantName: env.ASSISTANT_NAME,
   });
   try {
     await env.EMAIL.send({

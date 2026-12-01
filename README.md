@@ -57,7 +57,7 @@ Use one HubSpot user login with access to independent CRM accounts where support
 | Professional mailbox | Google Workspace Starter | Deferred until real correspondence justifies it; no second seat by default |
 | Integration / hosting | Existing Cloudflare Workers paid plan | Prefer event-driven Workers, Queues, D1, KV and R2 where useful |
 | Personal messaging | Signal | Separate; optional selective integration with existing personal messaging workflow later |
-| Native mobile platform | Decided by the owner's phone: Android installs directly at no cost; iPhone needs an Apple developer account and a Mac build | Open |
+| Native mobile platform | Android only for now; the app installs directly on the owner's phone at no cost | Owner decision 2026-11-30; an iPhone version would need a paid Apple developer account and a Mac build |
 
 ### Design principle: ringing comes first
 

@@ -1,0 +1,30 @@
+{
+  "_comment": "FAKE Firebase config so the app builds without the real one. Push will not work with it. Put the real file next to this one as google-services.json (gitignored). See android/README.md.",
+  "project_info": {
+    "project_number": "000000000000",
+    "project_id": "example-not-a-real-project",
+    "storage_bucket": "example-not-a-real-project.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+        "android_client_info": {
+          "package_name": "dev.n8builds.commshub"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "EXAMPLE-NOT-A-REAL-KEY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

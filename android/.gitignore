@@ -1,0 +1,24 @@
+# Gradle and Android build output
+.gradle/
+.kotlin/
+build/
+captures/
+*.apk
+*.aab
+*.hprof
+
+# Machine-specific settings (SDK path)
+local.properties
+
+# IDE files
+.idea/
+*.iml
+.cxx/
+.externalNativeBuild/
+
+# The real Firebase config identifies the owner's Firebase project: never commit it.
+app/google-services.json
+
+# Signing keys
+*.jks
+*.keystore

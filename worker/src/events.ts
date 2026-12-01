@@ -291,7 +291,17 @@ async function onConversation(deps: EventDeps, event: CallEvent, sessionId: stri
       endReason: ended ? str(p.reason) : null,
     }),
   );
+  // On a Call Control application the leg stays connected (and billed) after the assistant stops,
+  // for example on its silence timeout. Seen live on 2026-11-30: the caller sat in silence for 55
+  // seconds. So the Worker ends the call itself, unless the assistant handed the call to someone else.
+  const callControlId = str(p.call_control_id);
+  if (ended && callControlId && !CONVERSATION_CONTINUES.has(str(p.reason) ?? "")) {
+    await hangUp(deps, callControlId, sessionId);
+  }
 }
+
+/** Reasons for a conversation ending that mean the call goes on without the assistant. */
+const CONVERSATION_CONTINUES = new Set(["handoff", "transfer"]);
 
 async function onStartFailed(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
   const p = event.payload;

@@ -144,7 +144,8 @@ describe("meetings", () => {
     expect(marks).toHaveLength(2);
     await user.click(marks[1] as HTMLElement);
     expect(window.location.pathname).toBe("/meetings");
-    const waiting = screen.getByRole("region", { name: "To confirm" });
+    const waiting = screen.getByRole("region", { name: /^To confirm/ });
+    expect(waiting).toHaveTextContent(/The first hold ends in \d+ h/);
     const coming = screen.getByRole("region", { name: "Coming up" });
     expect(within(waiting).getByText("Call with Priya Sample")).toBeInTheDocument();
     expect(within(waiting).getByText("In person with Jordan Placeholder")).toBeInTheDocument();

@@ -202,12 +202,13 @@ export function MeetingsScreen() {
           <section className="meeting-group" aria-labelledby="m-wait">
             <h2 id="m-wait" className="group-title">
               <Icon name="calendar" size={16} /> To confirm
+              {/* On the heading's line, so both columns' first cards start level on a desktop. */}
+              {soonest ? (
+                <span className="group-title-note">
+                  {pending.length === 1 ? "The hold ends" : "The first hold ends"} {untilWords(soonest)}
+                </span>
+              ) : null}
             </h2>
-            {soonest ? (
-              <p className="quiet meeting-sub">
-                {pending.length === 1 ? "The hold ends" : "The first hold ends"} {untilWords(soonest)}.
-              </p>
-            ) : null}
             {waiting.length === 0 ? (
               <p className="quiet meeting-none">Nothing waits for you.</p>
             ) : (

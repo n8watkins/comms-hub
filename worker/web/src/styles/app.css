@@ -2267,6 +2267,10 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 .booking.gone .booking-state-label svg {
   color: var(--ink-3);
 }
+.group-title-note {
+  margin-left: auto;
+  font-weight: 500;
+}
 .booking-state-line {
   font-size: 13px;
   color: var(--ink-2);

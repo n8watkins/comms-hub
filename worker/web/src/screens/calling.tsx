@@ -195,14 +195,19 @@ function CallBarFor({ call }: { call: ActiveCall }) {
   const ended = call.phase === "ended";
   return (
     <section className="callbar" aria-label="Current call" aria-live="polite">
-      <div style={{ minWidth: 0 }}>
+      <div className="callbar-info">
         <div className="who">{title}</div>
         <div className="state num">
-          {calling.simulated ? "Preview, simulated. " : ""}
           {stateWords(call, now)}
           {call.muted && live ? ", muted" : ""}
+          {calling.simulated ? " (simulated)" : ""}
         </div>
       </div>
+      {!ended ? (
+        <button type="button" className="icon-btn hang" aria-label="Hang up" onClick={() => engine.hangup()}>
+          <Icon name="hangup" />
+        </button>
+      ) : null}
       <div className="controls">
         {!ended ? (
           <>
@@ -219,9 +224,6 @@ function CallBarFor({ call }: { call: ActiveCall }) {
             ) : null}
             <button type="button" className="icon-btn" aria-pressed={panel === "devices"} aria-label="Microphone and speaker" onClick={() => setPanel(panel === "devices" ? "none" : "devices")}>
               <Icon name="speaker" />
-            </button>
-            <button type="button" className="icon-btn hang" aria-label="Hang up" onClick={() => engine.hangup()}>
-              <Icon name="hangup" />
             </button>
           </>
         ) : null}

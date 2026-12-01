@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
-const nodeGlobals = { process: "readonly", Buffer: "readonly", console: "readonly", fetch: "readonly", URL: "readonly", setTimeout: "readonly" };
+const nodeGlobals = { AbortSignal: "readonly", process: "readonly", Buffer: "readonly", console: "readonly", fetch: "readonly", URL: "readonly", setTimeout: "readonly" };
 const browserGlobals = { setTimeout: "readonly", window: "readonly", document: "readonly", localStorage: "readonly", self: "readonly", caches: "readonly", fetch: "readonly", Response: "readonly", URL: "readonly" };
 
 export default tseslint.config(

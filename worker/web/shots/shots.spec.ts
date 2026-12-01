@@ -57,7 +57,7 @@ const STATES: State[] = [
     name: "16-blocked-invalid",
     route: "/blocked",
     act: async (p) => {
-      await p.getByLabel("Number").fill("555-01");
+      await p.getByLabel("Number", { exact: true }).fill("555-01");
       await p.getByRole("button", { name: "Block number" }).click();
     },
   },

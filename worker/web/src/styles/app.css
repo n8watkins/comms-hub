@@ -261,7 +261,7 @@ a {
   padding-bottom: calc(72px + env(safe-area-inset-bottom));
 }
 .app.has-callbar .main {
-  padding-bottom: calc(72px + 76px + env(safe-area-inset-bottom));
+  padding-bottom: calc(72px + 128px + env(safe-area-inset-bottom));
 }
 
 .tabbar {
@@ -404,7 +404,7 @@ a {
     height: calc(100dvh - var(--ribbon, 0px));
   }
   .app.has-callbar .main {
-    padding-bottom: 96px;
+    padding-bottom: 150px;
   }
   .pane-list .chips {
     flex-wrap: wrap;
@@ -1229,19 +1229,22 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 /* Short phones (360 by 640 and smaller): a tighter keypad so the call button stays above the tabs. */
 @media (max-height: 740px) and (max-width: 1023px) {
   .keypad-wrap {
-    gap: 8px;
+    gap: 6px;
     padding-top: 0;
   }
   .dial-display {
-    min-height: 48px;
+    min-height: 40px;
+  }
+  .dial-hint:empty {
+    display: none;
   }
   .keys {
-    gap: 8px 22px;
+    gap: 6px 22px;
   }
   .key,
   .call-btn {
-    width: 58px;
-    height: 58px;
+    width: 54px;
+    height: 54px;
   }
   .key .digit {
     font-size: 23px;
@@ -1271,7 +1274,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
-  padding: 8px 8px 8px 16px;
+  padding: 10px 10px 6px 16px;
   border-radius: 18px;
   background: var(--call-bar);
   color: var(--call-bar-ink);
@@ -1295,9 +1298,24 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   font-size: 13px;
   opacity: 0.8;
 }
+.callbar-info {
+  min-width: 0;
+}
+.callbar .hang {
+  width: 52px;
+  height: 44px;
+  border-radius: 14px;
+}
 .callbar .controls {
+  grid-column: 1 / -1;
   display: flex;
+  justify-content: space-around;
   gap: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--call-bar-ink) 16%, transparent);
+  padding-top: 4px;
+}
+.callbar .controls:empty {
+  display: none;
 }
 .callbar .icon-btn {
   color: var(--call-bar-ink);

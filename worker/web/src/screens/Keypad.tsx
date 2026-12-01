@@ -22,7 +22,7 @@ export function LineNotice() {
             </button>
           }
         >
-          Calling from the browser is not set up yet. Your calls, voicemail and block list work as usual.
+          Calling from the browser is not set up yet. Everything else works as usual.
         </Notice>
       );
     case "offline":

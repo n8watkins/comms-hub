@@ -3,7 +3,7 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 // Silences the "missing secrets" notice; the real values below are fake test values.
-for (const name of ["TELNYX_PUBLIC_KEY", "TELNYX_API_KEY", "ASSISTANT_ID", "EMAIL_TO", "EMAIL_FROM"]) {
+for (const name of ["TELNYX_PUBLIC_KEY", "TELNYX_API_KEY", "ASSISTANT_ID", "EMAIL_TO", "EMAIL_FROM", "LINK_SECRET", "HEALTH_TOKEN"]) {
   process.env[name] ??= "test";
 }
 
@@ -22,6 +22,8 @@ export default defineConfig(async () => {
             EMAIL_TO: "owner@example.test",
             EMAIL_FROM: "calls@example.test",
             TELNYX_PUBLIC_KEY: "",
+            LINK_SECRET: "test-link-secret-0123456789",
+            HEALTH_TOKEN: "test-health-token",
           },
         },
       }),

@@ -1,11 +1,16 @@
 // Points one phone number at the Comms Hub call Worker and sets up the call summary.
-// Run with: pass-env run -- node scripts/telnyx-setup-routing.mjs <Worker base URL> <last 4 digits of the number>
+// Run with: pass-env run -- node scripts/telnyx-setup-routing.mjs <Worker base URL> <last 4 digits of the number> [failover Worker base URL]
 // Example base URL: https://comms-hub-calls.<your-subdomain>.workers.dev (https only, no trailing path).
+// The optional third argument is the safety-net Worker (https://comms-hub-failover.<your-subdomain>.workers.dev).
+// When given, its /telnyx/events becomes the application's failover webhook (webhook_event_failover_url):
+// Telnyx sends an event there when the primary URL does not resolve or does not answer 200 OK.
+// When left out, the failover webhook already on the application is not touched.
 // Needs TELNYX_API_KEY. Safe to run again: everything is found by name and updated, never duplicated.
 //
 // What it does, in order:
 //   1. Creates or updates the Voice API (Call Control) application "N8 Builds Calls": webhook API version 2,
-//      every event sent to the Worker's /telnyx/events (Telnyx signs them; the Worker checks the signature).
+//      every event sent to the Worker's /telnyx/events (Telnyx signs them; the Worker checks the signature),
+//      and, if a failover URL was given, the failover webhook.
 //   2. Creates or updates the insight "N8 Builds Call Summary" (a JSON schema for the owner's summary email).
 //   3. Creates or updates the insight group "N8 Builds Call Summaries" whose webhook is the Worker's /telnyx/insight,
 //      and puts the insight in it.
@@ -22,18 +27,21 @@ const GROUP_NAME = "N8 Builds Call Summaries";
 const ASSISTANT_NAME = "N8 Builds Receptionist";
 
 const key = process.env.TELNYX_API_KEY;
-const [rawBase, last4] = process.argv.slice(2);
+const [rawBase, last4, rawFailover] = process.argv.slice(2);
 
-let workerBase;
-try {
-  const url = new URL(rawBase ?? "");
-  if (url.protocol !== "https:" || url.search || url.hash || url.pathname.replace(/\/+$/, "") !== "") throw new Error();
-  workerBase = url.origin;
-} catch {
-  workerBase = null;
+function httpsOrigin(raw) {
+  try {
+    const url = new URL(raw ?? "");
+    if (url.protocol !== "https:" || url.search || url.hash || url.pathname.replace(/\/+$/, "") !== "") return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
 }
-if (!key || !workerBase || !/^\d{4}$/.test(last4 ?? "")) {
-  console.error("Usage: pass-env run -- node scripts/telnyx-setup-routing.mjs <https Worker base URL> <last4>");
+const workerBase = httpsOrigin(rawBase);
+const failoverBase = rawFailover === undefined ? undefined : httpsOrigin(rawFailover);
+if (!key || !workerBase || !/^\d{4}$/.test(last4 ?? "") || failoverBase === null) {
+  console.error("Usage: pass-env run -- node scripts/telnyx-setup-routing.mjs <https Worker base URL> <last4> [https failover Worker base URL]");
   console.error("Needs TELNYX_API_KEY in the environment (see .env.pass).");
   process.exit(1);
 }
@@ -73,6 +81,7 @@ function check(label, ok, detail = "") {
 }
 
 const eventsUrl = `${workerBase}/telnyx/events`;
+const failoverUrl = failoverBase ? `${failoverBase}/telnyx/events` : null;
 // Telnyx signs insight webhooks with its Ed25519 key, just like call events.
 const insightUrl = `${workerBase}/telnyx/insight`;
 
@@ -82,6 +91,7 @@ const appBody = {
   active: true,
   webhook_event_url: eventsUrl,
   webhook_api_version: "2",
+  ...(failoverUrl ? { webhook_event_failover_url: failoverUrl } : {}),
 };
 const apps = asList(await call("GET", "/call_control_applications?page[size]=250"));
 const existingApp = apps.find((a) => a.application_name === APP_NAME);
@@ -198,6 +208,11 @@ if (String(number.connection_id) !== String(appId)) {
 console.log("Read back:");
 const appAfter = await call("GET", `/call_control_applications/${appId}`);
 check("Application webhook URL", appAfter.webhook_event_url === eventsUrl, appAfter.webhook_event_url ?? "missing");
+if (failoverUrl) {
+  check("Application failover webhook URL", appAfter.webhook_event_failover_url === failoverUrl, appAfter.webhook_event_failover_url || "missing");
+} else {
+  console.log(`  (failover webhook not changed, it is: ${appAfter.webhook_event_failover_url || "not set"})`);
+}
 check("Application webhook API version", String(appAfter.webhook_api_version) === "2", String(appAfter.webhook_api_version));
 check("Application active", appAfter.active !== false);
 

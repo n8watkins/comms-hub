@@ -79,8 +79,13 @@ describe("POST /telnyx/insight", () => {
     expect(mail.text).toContain("Company: Example Recruiting");
     expect(mail.text).toContain("How to reach them: alex@example.test or +15555550142");
     expect(mail.text).toContain("Suggested next step: Reply by email this week");
-    expect(mail.text + mail.html).not.toMatch(/https?:\/\//);
+    // Links from the caller's words are stripped; the only link left is our own signed block link.
+    const links = (mail.text + mail.html).match(/https?:\/\/[^\s"<]+/g) ?? [];
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link).toMatch(/^https:\/\/hub\.example\.test\/blocklist\?action=block&(amp;)?number=%2B15555550100&/);
     expect(mail.text).toContain("[link removed]");
+    expect(mail.text).toContain("Block this number: https://hub.example.test/blocklist?");
+    expect(mail.html).toContain(">Block this number</a>");
     const stored = await env.DB.prepare("SELECT * FROM insights WHERE conversation_id = 'conv-1'").first<Record<string, unknown>>();
     expect(stored).toMatchObject({ call_session_id: "sess-1", matched_by: "id", insight_group_id: "g1" });
     expect(stored?.emailed_at).toBeTruthy();

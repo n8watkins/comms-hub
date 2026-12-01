@@ -1,0 +1,52 @@
+// GET /health/deep: an authenticated check that the Worker can really do its job.
+// The safety-net Worker (failover/) calls it every five minutes. The answer holds one boolean per
+// check and never a secret value. The bearer token is HEALTH_TOKEN.
+
+import { limitConfigValid } from "./limits";
+
+const encoder = new TextEncoder();
+
+const REQUIRED_SECRETS = ["TELNYX_PUBLIC_KEY", "TELNYX_API_KEY", "ASSISTANT_ID", "EMAIL_TO", "EMAIL_FROM", "LINK_SECRET", "HEALTH_TOKEN"] as const;
+
+/** Compares two strings in constant time by comparing their SHA-256 digests. */
+async function sameSecret(a: string, b: string): Promise<boolean> {
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(a)),
+    crypto.subtle.digest("SHA-256", encoder.encode(b)),
+  ]);
+  return crypto.subtle.timingSafeEqual(da, db);
+}
+
+async function isAuthorized(request: Request, token: string): Promise<boolean> {
+  if (token.length === 0) return false;
+  const header = request.headers.get("authorization") ?? "";
+  const match = /^Bearer (.+)$/.exec(header);
+  return match !== null && (await sameSecret(match[1] ?? "", token));
+}
+
+async function tryQuery(db: D1Database, sql: string): Promise<boolean> {
+  try {
+    await db.prepare(sql).first();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function handleDeepHealth(request: Request, env: Env): Promise<Response> {
+  const headers = { "content-type": "application/json", "cache-control": "no-store" };
+  if (request.method !== "GET") return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405, headers });
+  if (!(await isAuthorized(request, env.HEALTH_TOKEN))) {
+    return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers });
+  }
+  const checks: Record<string, boolean> = {
+    d1: await tryQuery(env.DB, "SELECT 1"),
+    // The guardrail tables exist only after migration 0002 was applied.
+    migrations: (await tryQuery(env.DB, "SELECT 1 FROM blocked_numbers LIMIT 1")) && (await tryQuery(env.DB, "SELECT 1 FROM limit_alerts LIMIT 1")),
+    email_binding: typeof (env.EMAIL as { send?: unknown } | undefined)?.send === "function",
+    limits_config: limitConfigValid(env),
+  };
+  for (const name of REQUIRED_SECRETS) checks[name] = typeof env[name] === "string" && env[name].length > 0;
+  const ok = Object.values(checks).every(Boolean);
+  return new Response(JSON.stringify({ ok, checks }), { status: ok ? 200 : 503, headers });
+}

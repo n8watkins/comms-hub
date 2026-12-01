@@ -4,7 +4,7 @@
 // session id and each column keeps its first value (identity, screening, route) or its latest
 // non-empty value (status details, recording), with `status` only moving forward.
 
-export type Route = "assistant" | "voicemail";
+export type Route = "assistant" | "voicemail" | "blocked";
 export type ScreeningLabel = "flagged" | "clear";
 export type CallStatus = "initiated" | "answered" | "completed";
 

@@ -33,7 +33,7 @@ export async function makeKeys(): Promise<TestKeys> {
   };
 }
 
-export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: () => boolean } = {}): Env {
+export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: () => boolean } = {}, vars: Partial<Env> = {}): Env {
   const EMAIL = {
     send: (message: SentEmail) => {
       if (opts.failSend?.()) return Promise.reject(new Error("email down"));
@@ -49,8 +49,17 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     ASSISTANT_ID: "assistant-test-0000",
     EMAIL_TO: "owner@example.test",
     EMAIL_FROM: "calls@example.test",
+    LINK_SECRET: TEST_LINK_SECRET,
+    HEALTH_TOKEN: TEST_HEALTH_TOKEN,
+    ASSISTANT_CENTS_PER_MINUTE: "5.7",
+    DAILY_LIMIT_CENTS: "300",
+    MONTHLY_LIMIT_CENTS: "2500",
+    ...vars,
   };
 }
+
+export const TEST_LINK_SECRET = "test-link-secret-0123456789";
+export const TEST_HEALTH_TOKEN = "test-health-token";
 
 export interface RecordedCommand {
   action: string;
@@ -115,6 +124,8 @@ export async function resetDb(): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM insights"),
     env.DB.prepare("DELETE FROM events"),
+    env.DB.prepare("DELETE FROM blocked_numbers"),
+    env.DB.prepare("DELETE FROM limit_alerts"),
     env.DB.prepare("DELETE FROM calls"),
   ]);
 }

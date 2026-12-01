@@ -1,6 +1,10 @@
 import { authenticateTelnyx } from "./auth";
+import { handleBlocklistRoute } from "./blocklist";
 import { handleCallEvent, parseCallEvent } from "./events";
+import { handleDeepHealth } from "./health";
 import { handleInsight } from "./insights";
+import { LINK_PATH } from "./links";
+import { readLimitConfig } from "./limits";
 import { parseInsightEvent } from "./summary";
 import { createTelnyxClient, type TelnyxClient } from "./telnyx";
 
@@ -39,7 +43,16 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string): Promise<Res
   if (!event) return text(400, "unrecognised payload");
   try {
     const outcome = await handleCallEvent(
-      { db: env.DB, client: deps.makeClient(env), assistantId: env.ASSISTANT_ID, log },
+      {
+        db: env.DB,
+        client: deps.makeClient(env),
+        assistantId: env.ASSISTANT_ID,
+        limits: readLimitConfig(env),
+        sendMail: async (email) => {
+          await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text });
+        },
+        log,
+      },
       event,
     );
     log("event", { type: event.type, id: event.id, outcome });
@@ -51,14 +64,14 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string): Promise<Res
   }
 }
 
-async function handleInsightRoute(env: Env, raw: string): Promise<Response> {
+async function handleInsightRoute(env: Env, raw: string, origin: string): Promise<Response> {
   const body = parseJson(raw);
   if (body === undefined) return text(400, "invalid json");
   const event = parseInsightEvent(body);
   if (event === "ignore") return text(200, "ignored");
   if (event === null) return text(400, "unrecognised payload");
   try {
-    const outcome = await handleInsight(env, event);
+    const outcome = await handleInsight(env, event, origin);
     log("insight", { conversationId: event.conversationId, outcome });
     return text(200, outcome);
   } catch (error) {
@@ -71,11 +84,13 @@ async function handleInsightRoute(env: Env, raw: string): Promise<Response> {
 export function createWorker(deps: Deps): { fetch: (request: Request, env: Env) => Promise<Response> } {
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
-      const { pathname } = new URL(request.url);
+      const { pathname, origin } = new URL(request.url);
 
       if (pathname === "/health") {
         return request.method === "GET" || request.method === "HEAD" ? text(200, "ok") : text(405, "method not allowed");
       }
+      if (pathname === "/health/deep") return handleDeepHealth(request, env);
+      if (pathname === LINK_PATH) return handleBlocklistRoute(request, env);
       if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight") return text(404, "not found");
       if (request.method !== "POST") return text(405, "method not allowed");
 
@@ -87,7 +102,7 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env) 
         log("auth_failed", { route: pathname, reason: auth.reason });
         return text(401, "unauthorized");
       }
-      return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw) : handleInsightRoute(env, raw);
+      return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw) : handleInsightRoute(env, raw, origin);
     },
   };
 }

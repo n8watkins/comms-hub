@@ -1,0 +1,96 @@
+// Signed links for the block list.
+//
+// A link carries an action ("block" or "unblock"), an E.164 number and an expiry (unix seconds), and
+// an HMAC-SHA256 signature over all three, made with the Worker secret LINK_SECRET:
+//   signature = base64url( HMAC_SHA256(LINK_SECRET, `${action}\n${number}\n${expiry}`) )
+// scripts/comms-block.mjs makes links the same way; test/links.test.ts pins both to one test vector.
+// The signature is checked with crypto.subtle.verify, which compares in constant time.
+
+export type LinkAction = "block" | "unblock";
+
+export const LINK_PATH = "/blocklist";
+/** The link in a summary email works for 30 days. */
+export const EMAIL_LINK_TTL_SECONDS = 30 * 24 * 60 * 60;
+/** The "undo" link on a result page works for a day. */
+export const PAGE_LINK_TTL_SECONDS = 24 * 60 * 60;
+/** A secret shorter than this is treated as not configured. */
+const MIN_SECRET_LENGTH = 16;
+
+const E164 = /^\+[1-9]\d{6,14}$/;
+const encoder = new TextEncoder();
+
+export function isE164(value: string): boolean {
+  return E164.test(value);
+}
+
+export function isAction(value: string | null): value is LinkAction {
+  return value === "block" || value === "unblock";
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(value: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  try {
+    const bin = atob(padded);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function hmacKey(secret: string): Promise<CryptoKey | null> {
+  if (secret.length < MIN_SECRET_LENGTH) return null;
+  return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+}
+
+const message = (action: LinkAction, number: string, expiry: number): Uint8Array =>
+  encoder.encode(`${action}\n${number}\n${expiry}`);
+
+export async function signLink(secret: string, action: LinkAction, number: string, expiry: number): Promise<string | null> {
+  const key = await hmacKey(secret);
+  if (!key) return null;
+  return toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, message(action, number, expiry))));
+}
+
+export type LinkCheck = "ok" | "expired" | "invalid";
+
+export async function verifyLink(
+  secret: string,
+  action: LinkAction,
+  number: string,
+  expiry: number,
+  signature: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): Promise<LinkCheck> {
+  const key = await hmacKey(secret);
+  const sig = fromBase64Url(signature);
+  if (!key || !sig || !isE164(number)) return "invalid";
+  const valid = await crypto.subtle.verify("HMAC", key, sig, message(action, number, expiry));
+  if (!valid) return "invalid";
+  return nowSeconds > expiry ? "expired" : "ok";
+}
+
+/** A full link for `action` on `number`, or null when LINK_SECRET is not usable. */
+export async function buildLink(
+  origin: string,
+  secret: string,
+  action: LinkAction,
+  number: string,
+  ttlSeconds: number,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): Promise<string | null> {
+  if (!isE164(number)) return null;
+  const expiry = nowSeconds + ttlSeconds;
+  const signature = await signLink(secret, action, number, expiry);
+  if (!signature) return null;
+  const query = new URLSearchParams({ action, number, exp: String(expiry), sig: signature });
+  return `${origin}${LINK_PATH}?${query.toString()}`;
+}

@@ -8,7 +8,16 @@
 //   call.conversation.start_failed, or a failing assistant answer -> same voicemail path, so the caller is
 //                      never left in silence.
 // The route is carried in `client_state` (base64 JSON), so the flow works even when D1 is down.
+//
+// Guardrails, checked in this order on `call.initiated`:
+//   1. blocked number   -> `reject` the unanswered call (never answered, so it costs nothing).
+//   2. spam flag        -> voicemail.
+//   3. spending limit   -> voicemail with fallback_reason daily_limit / monthly_limit, and one email per period.
+//   4. otherwise        -> the assistant.
+// D1 trouble in 1 or 3 fails open: the call is handled as if no guardrail applied.
 
+import { isBlocked } from "./blocklist";
+import { announceLimits, checkLimits, type AlertEmail, type LimitConfig, type LimitStatus } from "./limits";
 import {
   hasSeenEvent,
   markEventSeen,
@@ -27,7 +36,9 @@ export const VOICEMAIL_GREETING =
 export const VOICEMAIL_VOICE = "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877";
 export const VOICEMAIL_MAX_SECONDS = 120;
 
-type Step = "ai" | "greeting" | "record";
+// "apology" belongs to the failover Worker (failover/), which speaks it when this Worker is down;
+// if this Worker receives the end of that message, it hangs up.
+type Step = "ai" | "greeting" | "record" | "apology";
 
 interface State {
   /** The call control id, because `call.recording.saved` does not carry one. */
@@ -44,7 +55,7 @@ export function decodeState(value: unknown): State | null {
   if (typeof value !== "string" || value.length === 0) return null;
   try {
     const parsed = JSON.parse(atob(value)) as Partial<State>;
-    if (typeof parsed.c === "string" && (parsed.s === "ai" || parsed.s === "greeting" || parsed.s === "record")) {
+    if (typeof parsed.c === "string" && (parsed.s === "ai" || parsed.s === "greeting" || parsed.s === "record" || parsed.s === "apology")) {
       return { c: parsed.c, s: parsed.s };
     }
   } catch {
@@ -75,6 +86,9 @@ export interface EventDeps {
   db: D1Database;
   client: TelnyxClient;
   assistantId: string;
+  limits: LimitConfig;
+  /** Sends an owner email (spending-limit notices). */
+  sendMail: (email: AlertEmail) => Promise<void>;
   log: (event: string, data?: Record<string, unknown>) => void;
 }
 
@@ -150,6 +164,58 @@ async function hangUp(deps: EventDeps, callControlId: string, sessionId: string)
   }
 }
 
+/** True for a number on the block list. A D1 failure fails open (not blocked) and is logged. */
+async function blockedNumber(deps: EventDeps, from: string | null): Promise<boolean> {
+  if (!from) return false;
+  try {
+    return await isBlocked(deps.db, from);
+  } catch (error) {
+    deps.log("db_error", { op: "block_check", message: String(error) });
+    return false;
+  }
+}
+
+/** The spending status, or null when it cannot be read (fail open: the call goes to the assistant). */
+async function spendingStatus(deps: EventDeps): Promise<LimitStatus | null> {
+  try {
+    return await checkLimits(deps.db, deps.limits);
+  } catch (error) {
+    deps.log("db_error", { op: "limit_check", message: String(error) });
+    return null;
+  }
+}
+
+/**
+ * Rejects a blocked caller without answering. A failure is logged but never raised: raising would
+ * make Telnyx try the failover webhook, which would answer the call and cost money.
+ */
+async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: string | null, callControlId: string): Promise<void> {
+  const p = event.payload;
+  deps.log("initiated", { sessionId, route: "blocked", payloadKeys: payloadKeys(p) });
+  if (sessionId) {
+    const screening = detectSpamFlag(p);
+    await bestEffort(deps, "blocked", () =>
+      upsertCall(deps.db, sessionId, {
+        callControlId,
+        callLegId: str(p.call_leg_id),
+        from: str(p.from),
+        to: str(p.to),
+        direction: "incoming",
+        startedAt: str(p.start_time) ?? event.occurredAt,
+        screening: screening.flagged ? "flagged" : "clear",
+        screeningSignal: screening.signal,
+        route: "blocked",
+        status: "initiated",
+      }),
+    );
+  }
+  try {
+    await deps.client.command(callControlId, "reject", { cause: "CALL_REJECTED" }, `reject-${sessionId ?? callControlId}`);
+  } catch (error) {
+    deps.log("reject_failed", { sessionId, message: String(error) });
+  }
+}
+
 // -- Event handlers ---------------------------------------------------------------------------
 
 async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
@@ -160,6 +226,10 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     deps.log("initiated_without_call_control_id", { sessionId });
     return;
   }
+  if (await blockedNumber(deps, str(p.from))) {
+    await rejectBlocked(deps, event, sessionId, callControlId);
+    return;
+  }
   const screening = detectSpamFlag(p);
   let route: Route = screening.flagged ? "voicemail" : "assistant";
   // Never send a caller to nowhere: without an assistant id, take a message instead.
@@ -168,6 +238,15 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     deps.log("config_error", { missing: "ASSISTANT_ID" });
     route = "voicemail";
     fallbackReason = "no_assistant_configured";
+  }
+  // Spending limit: only matters for a call that would otherwise reach the assistant.
+  let limitStatus: LimitStatus | null = null;
+  if (route === "assistant") {
+    limitStatus = await spendingStatus(deps);
+    if (limitStatus?.reason) {
+      route = "voicemail";
+      fallbackReason = limitStatus.reason;
+    }
   }
   deps.log("initiated", { sessionId, route, flagged: screening.flagged, signal: screening.signal, payloadKeys: payloadKeys(p) });
 
@@ -193,6 +272,7 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
   const key = sessionId ?? callControlId;
   if (route === "voicemail") {
     await answerPlain(deps, callControlId, key, "greeting");
+    if (limitStatus?.reason) await announceLimits(deps.db, limitStatus, deps.sendMail, deps.log);
     return;
   }
   try {
@@ -226,8 +306,12 @@ async function onAnswered(deps: EventDeps, event: CallEvent, sessionId: string |
 async function onSpeakEnded(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
   const p = event.payload;
   const state = decodeState(p.client_state);
-  if (state?.s !== "greeting") return;
   if (p.status === "call_hangup") return;
+  if (state?.s === "apology") {
+    await hangUp(deps, str(p.call_control_id) ?? state.c, sessionId ?? state.c);
+    return;
+  }
+  if (state?.s !== "greeting") return;
   const callControlId = str(p.call_control_id) ?? state.c;
   await startRecording(deps, callControlId, sessionId ?? callControlId);
 }

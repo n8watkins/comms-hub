@@ -14,12 +14,13 @@ import {
   formatLength,
   formatLocalTime,
   identity,
+  minorLines,
   noOrphan,
   outcomeFor,
   panel,
   ringMeta,
   paragraph,
-  quietLink,
+  quietLinks,
   shell,
   strip,
   type Button,
@@ -28,7 +29,7 @@ import {
   type PanelTone,
 } from "./emailkit";
 import { lineFor, type Line } from "./lines";
-import { formatPhone } from "./phone";
+import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
 import { FLAG_LABELS, TYPE_LABELS, factRows, flagPrefix, isBlockFirst, nextStepFor, normalizeSummary, type Flag, type SummaryFields } from "./summaryfields";
 
@@ -103,10 +104,11 @@ export interface SummaryExtras {
   quiet: QuietAction[];
 }
 
+/** Headline in bold, the next line (the time) in the body size, the rest as smaller secondary lines. */
 function extraPanelHtml(p: ExtraPanel): string {
-  const [head = "", ...rest] = p.lines;
-  const inner = [head ? `<strong>${noOrphan(escapeHtml(head))}</strong>` : "", ...rest.map((l) => noOrphan(escapeHtml(l)))].filter((x) => x !== "").join("<br>");
-  return panel(p.title, inner, p.tone, p.actions);
+  const [head = "", second = "", ...rest] = p.lines;
+  const inner = [head ? `<strong>${noOrphan(escapeHtml(head))}</strong>` : "", second ? noOrphan(escapeHtml(second)) : ""].filter((x) => x !== "").join("<br>");
+  return panel(p.title, inner + minorLines(rest), p.tone, p.actions);
 }
 
 function extraPanelText(p: ExtraPanel): string {
@@ -215,8 +217,11 @@ function render(p: Parts, assetOrigin: string | null | undefined): Email {
     factsTable(p.facts),
     p.missing.length > 0 ? panel("Still missing", p.missing.map((m) => `&bull;&nbsp;${escapeHtml(m)}`).join("<br>"), "warn") : "",
     actionPair(p.media),
-    ...p.quiet.map((q) => quietLink(q.label, q.href, "action")),
-    p.quietBlock ? quietLink("Block this number", p.quietBlock) : "",
+    // Optional steps (Save contact) first, then Block when it is not the main action.
+    quietLinks([
+      ...p.quiet.map((q) => ({ label: q.label, href: q.href, tone: "action" as const })),
+      ...(p.quietBlock ? [{ label: "Block this number", href: p.quietBlock }] : []),
+    ]),
     footnote(p.notes),
   ]
     .filter((r) => r !== "")
@@ -269,7 +274,7 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
   const number = call?.from_number ?? "";
   const shownNumber = formatPhone(number);
   const silent = isSilent(f);
-  const displayName = (silent ? "" : f.callerName || clean(call?.caller_name, 100)) || shownNumber || "Unknown caller";
+  const displayName = (silent ? "" : f.callerName || formatCallerName(clean(call?.caller_name, 100))) || shownNumber || "Unknown caller";
   const line = ctx.line ?? lineFor(call?.to_number);
   const media = ctx.media ?? { recording: false, transcript: true };
   const duration = call?.duration_secs ?? null;

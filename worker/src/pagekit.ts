@@ -47,6 +47,8 @@ p{margin:12px 0 0;text-wrap:pretty}
 .panel h2{margin:0 0 4px;font-size:13px;line-height:18px;font-weight:700;color:var(--ink2)}
 .panel p{margin:0;font-size:15px;line-height:22px}
 .panel p.head{font-size:16px;line-height:24px;font-weight:700}
+.panel p.minor{font-size:14px;line-height:21px;color:var(--ink2)}
+.panel p.minor:nth-child(3){margin-top:6px}
 .note{color:var(--ink2);font-size:15px;line-height:22px}
 .nw{white-space:nowrap}
 form{margin:16px 0 0}
@@ -55,8 +57,8 @@ form{margin:16px 0 0}
 .btn.secondary{border-color:var(--line);background:var(--card);color:var(--action)}
 .btn:focus-visible{outline:3px solid var(--action);outline-offset:2px}
 .btn+.btn,form+form{margin-top:10px}
-textarea{display:block;width:100%;margin:12px 0 0;min-height:7rem;padding:10px 12px;border:1px solid var(--line);border-radius:${RADIUS.control}px;background:var(--soft);color:var(--ink);font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;resize:vertical}
-pre{margin:12px 0 0;padding:10px 12px;border-radius:${RADIUS.control}px;background:var(--soft);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+textarea{display:block;width:100%;margin:12px 0 0;min-height:5.5rem;padding:10px 12px;border:1px solid var(--line);border-radius:${RADIUS.control}px;background:var(--soft);color:var(--ink);font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;resize:vertical}
+pre{margin:12px 0 0;padding:10px 12px;border-radius:${RADIUS.control}px;background:var(--soft);font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:break-word}
 `;
 
 export interface OwnerPage {
@@ -100,10 +102,13 @@ export function outcome(title: string, tone: Tone): string {
   return `<div class="outcome${tone === "neutral" ? "" : ` ${tone}`}"><h1>${escapeHtml(title)}</h1></div>`;
 }
 
-/** A panel of plain lines; the first is the headline. Values are escaped here. */
-export function detailsPanel(lines: string[], title = ""): string {
-  const [head = "", ...rest] = lines.filter((l) => l !== "");
-  return `<div class="panel">${title ? `<h2>${escapeHtml(title)}</h2>` : ""}<p class="head">${escapeHtml(head)}</p>${rest.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}</div>`;
+/**
+ * A panel of plain lines, as in the emails: the first is the headline, the second (the time) is in the
+ * body size, the rest are smaller secondary lines. Values are escaped here.
+ */
+export function detailsPanel(lines: string[]): string {
+  const [head = "", second = "", ...rest] = lines.filter((l) => l !== "");
+  return `<div class="panel"><p class="head">${escapeHtml(head)}</p>${second ? `<p>${escapeHtml(second)}</p>` : ""}${rest.map((l) => `<p class="minor">${escapeHtml(l)}</p>`).join("")}</div>`;
 }
 
 /** A plain paragraph in secondary ink. */

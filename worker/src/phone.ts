@@ -10,3 +10,13 @@ export function formatPhone(raw: string | null | undefined): string {
   const m = /^\+1([2-9]\d{2})([2-9]\d{2})(\d{4})$/.exec(raw.trim());
   return m ? `(${m[1]}) ${m[2]}-${m[3]}` : raw;
 }
+
+/**
+ * A caller ID name as it reads to the owner. Carriers send most names in capitals ("JORDAN SAMPLE");
+ * a name with no lowercase letter is shown in title case ("Jordan Sample"). Anything else, and the
+ * stored value, stay as sent. The input must already be cleaned (see `clean` in summary.ts).
+ */
+export function formatCallerName(cleaned: string): string {
+  if (!/\p{Lu}/u.test(cleaned) || /\p{Ll}/u.test(cleaned)) return cleaned;
+  return cleaned.toLowerCase().replace(/(^|[\s\-'.])(\p{Ll})/gu, (_match, sep: string, ch: string) => sep + ch.toUpperCase());
+}

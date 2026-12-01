@@ -6,7 +6,7 @@ import { actionPair, escapeHtml, formatLength, formatLocalTime, identity, noOrph
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
 import { assistantNameCapitalized, assistantName } from "./assistant";
 import { lineFor } from "./lines";
-import { formatPhone } from "./phone";
+import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
 import { fitWords, mediaButtons, type Email } from "./summaryemail";
 
@@ -54,7 +54,7 @@ export interface VoicemailEmailContext {
 export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const { call } = ctx;
   const number = formatPhone(call.from_number);
-  const idName = clean(call.caller_name, 100);
+  const idName = formatCallerName(clean(call.caller_name, 100));
   const who = idName || number || "Unknown caller";
   const length = formatLength(ctx.recordingSecs);
   const subject = clean(`Voicemail: ${who}${length ? ` (${length})` : ""}`, 70);

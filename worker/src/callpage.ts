@@ -27,7 +27,7 @@ import { copyRecording, getRecording, needsRetry, type RecordingDeps, type Recor
 import { assistantNameCapitalized } from "./assistant";
 import { BRAND_PATH, ICON_SIZE, LINES, lineFor, type Line } from "./lines";
 import { DEFAULT_CENTS_PER_MINUTE } from "./limits";
-import { formatPhone } from "./phone";
+import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
 import { flagLevel, isSilent, showMissing, typeWords, type CallMedia } from "./summaryemail";
 import { FLAG_LABELS, factRows, isBlockFirst, nextStepFor, normalizeSummary, type SummaryFields } from "./summaryfields";
@@ -222,7 +222,7 @@ export function renderCallPage(input: CallPageInput): string {
   const isVoicemail = call.route === "voicemail";
   const line = lineFor(call.to_number);
   const number = formatPhone(call.from_number);
-  const idName = clean(call.caller_name, 100);
+  const idName = formatCallerName(clean(call.caller_name, 100));
   const silent = summary !== null && isSilent(summary);
   const name = (silent ? "" : summary?.callerName || idName) || number || "Unknown caller";
   const duration = isVoicemail ? call.recording_secs : (call.duration_secs ?? call.recording_secs);
@@ -255,7 +255,11 @@ export function renderCallPage(input: CallPageInput): string {
           .join("")}</ul></div>`
       : "";
   // A silent call has nothing to summarize: "No one spoke" above says it.
-  const about = silent ? "" : (summary?.gist ?? "");
+  const about = silent
+    ? ""
+    : call.route === "human" && summary === null
+      ? `You took this call yourself, so there is no summary or transcript from ${assistantNameCapitalized(input.assistantName)}.`
+      : (summary?.gist ?? "");
   const care = !silent && summary !== null && summary.flags.some((x) => flagLevel(x) === "care");
   const nextHtml = nextStep
     ? `<div class="panel${blockFirst ? " danger" : care ? " care" : ""}"><h2>Next step</h2><p>${escapeHtml(nextStep)}</p>${blockFirst && input.blockUrl ? `<a class="btn" href="${escapeHtml(input.blockUrl)}">Block this number</a>` : ""}</div>`

@@ -110,11 +110,11 @@ function tokenPage(token: string, missingScopes: string[]): Response {
   const body = `${kicker(PAGE_LABEL)}${outcome(partial ? "Google is partly connected" : "Google is connected", partial ? "warn" : "ok")}
 ${warning}
 <p><strong>This token is shown once. Copy it now.</strong></p>
-<textarea id="token" readonly rows="5" aria-label="Refresh token">${escapeHtml(token)}</textarea>
+<textarea id="token" readonly rows="3" aria-label="Refresh token">${escapeHtml(token)}</textarea>
 <p><button class="btn" id="copy" type="button">Copy token</button></p>
 <p class="note">Then, on the computer, store it and give it to the Worker:</p>
-<pre>pass-env set comms-hub/GOOGLE_REFRESH_TOKEN
-cd worker &amp;&amp; pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN</pre>
+<pre>pass-env set comms-hub/GOOGLE_REFRESH_TOKEN</pre>
+<pre>cd worker &amp;&amp; pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN</pre>
 <p class="note">The first command asks for the token (paste it). If you lose it, open the connect link again for a new one.</p>`;
   return ownerPage(200, { title: "Google connected", body, script: COPY_SCRIPT, headers: { "set-cookie": clearCookie } });
 }

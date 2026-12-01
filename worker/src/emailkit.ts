@@ -296,6 +296,13 @@ export function panel(title: string, innerHtml: string, tone: PanelTone, action?
   return `<tr><td style="padding:16px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${c.bg}" style="background:${c.bg};border-radius:${RADIUS.control}px;padding:12px 14px 14px;font-family:${FONT};color:${body}"><div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:700;color:${c.ink}">${escapeHtml(title)}</div><div style="font-size:${TYPE.body}px;line-height:24px;color:${body};margin-top:4px">${innerHtml}</div>${actionHtml}</td></tr></table></td></tr>`;
 }
 
+/** Smaller secondary lines inside a panel, under its main text (details of a proposed time). */
+export function minorLines(lines: string[]): string {
+  const shown = lines.filter((l) => l !== "");
+  if (shown.length === 0) return "";
+  return `<div style="margin-top:6px;font-size:${TYPE.small}px;line-height:22px;color:${C.ink2}">${shown.map((l) => noOrphan(escapeHtml(l))).join("<br>")}</div>`;
+}
+
 /** @deprecated name kept for other lanes: `box` is `panel` with the old tones. */
 export function box(title: string, innerHtml: string, tone: "next" | "missing"): string {
   return panel(title, innerHtml, tone === "next" ? "neutral" : "warn");
@@ -325,12 +332,22 @@ export function actionPair(items: Button[]): string {
  * or an optional step such as Save contact (blue).
  */
 export function quietLink(label: string, href: string, tone: "danger" | "action" = "danger"): string {
-  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT}"><a href="${escapeHtml(href)}" style="display:inline-block;min-height:${TAP - 20}px;padding:10px 0;font-size:${TYPE.label}px;line-height:24px;font-weight:700;color:${tone === "danger" ? C.danger : C.action};text-decoration:underline">${escapeHtml(label)}</a></td></tr>`;
+  return quietLinks([{ label, href, tone }]);
 }
 
-/** Several quiet links in a column with no gap between their tap targets; nothing when there are none. */
+/**
+ * Several quiet links stacked in one cell, each a full tap target (10 + 24 + 10 = 44 px) with no extra
+ * gap between them; nothing when there are none.
+ */
 export function quietLinks(links: Array<{ label: string; href: string; tone?: "danger" | "action" }>): string {
-  return links.map((l) => quietLink(l.label, l.href, l.tone)).join("\n");
+  if (links.length === 0) return "";
+  const items = links
+    .map(
+      (l) =>
+        `<div><a href="${escapeHtml(l.href)}" style="display:inline-block;padding:10px 0;font-size:${TYPE.label}px;line-height:${TAP - 20}px;font-weight:700;color:${(l.tone ?? "danger") === "danger" ? C.danger : C.action};text-decoration:underline">${escapeHtml(l.label)}</a></div>`,
+    )
+    .join("");
+  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT}">${items}</td></tr>`;
 }
 
 /** Small notes at the bottom (a match by time, for example); nothing when there are none. */

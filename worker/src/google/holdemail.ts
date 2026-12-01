@@ -3,7 +3,7 @@
 // one main action. The cron job has no request, so there is no origin: the line chip is text only and
 // the only links are tel: links to call the person back.
 
-import { escapeHtml, footnote, formatLocalTime, identity, noOrphan, panel, paragraph, shell, strip, type Button } from "../emailkit";
+import { escapeHtml, footnote, formatLocalTime, identity, minorLines, noOrphan, panel, paragraph, shell, strip, type Button } from "../emailkit";
 import { lineFor, type Line } from "../lines";
 import { formatPhone } from "../phone";
 
@@ -45,8 +45,8 @@ export function composeHoldExpiredEmail(holds: ExpiredHold[], now: Date = new Da
   const intro = `You did not confirm or decline ${one ? "this proposed time" : "these proposed times"} in time, so ${one ? "the hold was" : "the holds were"} removed from your calendar. Nobody was told.`;
   const panels = holds.map((h) => {
     const lines = [`${kindLabel(h.kind)} with ${h.guestName}`, h.startsAt ? formatLocalTime(h.startsAt) : "", h.reason ? `About: ${h.reason}` : ""].filter((l) => l !== "");
-    const [head = "", ...rest] = lines;
-    const inner = [`<strong>${noOrphan(escapeHtml(head))}</strong>`, ...rest.map((l) => noOrphan(escapeHtml(l)))].join("<br>");
+    const [head = "", second = "", ...rest] = lines;
+    const inner = [`<strong>${noOrphan(escapeHtml(head))}</strong>`, second ? noOrphan(escapeHtml(second)) : ""].filter((x) => x !== "").join("<br>") + minorLines(rest);
     return { h, lines, html: panel("Was proposed", inner, "neutral", callBack(h, holds.length === 1)) };
   });
 

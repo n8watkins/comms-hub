@@ -6,7 +6,7 @@ import type { CallDetail as Detail } from "../api/types";
 import { useResource } from "../app/data";
 import { useCalling, useHub } from "../app/hub";
 import { durationWords, formatDuration, formatPhone, fullTime, pacificNote } from "../lib/format";
-import { callerSubtitle, callerTitle, capitalize, kindLabel, whyWords } from "../lib/words";
+import { callerSubtitle, callerTitle, capitalize, kindLabel, tidyName, whyWords } from "../lib/words";
 import { AudioPlayer } from "../ui/AudioPlayer";
 import { Empty, Flags, KindGlyph } from "../ui/bits";
 import { Icon } from "../ui/icons";
@@ -164,7 +164,7 @@ export function CallDetailPane({ id }: { id: string }) {
         <Icon name="check" size={18} /> Unblock
       </button>
     ) : (
-      <button type="button" className={`btn btn-danger`} onClick={() => block.block(call.from ?? "", call.name ?? null)} disabled={block.busy}>
+      <button type="button" className={`btn btn-danger`} onClick={() => block.block(call.from ?? "", call.name ? tidyName(call.name) : null)} disabled={block.busy}>
         <Icon name="blocked" size={18} /> {call.summary?.blockFirst ? "Block this number" : "Block"}
       </button>
     )

@@ -12,7 +12,9 @@ export class DemoEngine extends EngineBase implements CallingEngine {
   }
 
   start(): Promise<void> {
-    this.update({ line: "ready", message: null });
+    // `?demo=nocalling` shows the app as it looks before calling is set up.
+    const demo = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("demo");
+    this.update(demo === "nocalling" ? { line: "not_configured", message: null, simulated: false } : { line: "ready", message: null });
     return Promise.resolve();
   }
 

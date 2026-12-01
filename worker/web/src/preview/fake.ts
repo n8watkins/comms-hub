@@ -39,14 +39,21 @@ const state = {
 
 const wait = <T>(value: T, ms = 260): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
 
-/** Set by the screenshot runner to hold the list in its loading state. */
-const params = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
-const slow = params.get("demo") === "loading";
+/**
+ * States the screenshot runner asks for with `?demo=` in the address: `loading` holds the list in its
+ * loading state, `empty` shows empty lists, `signedout` an ended session, `error` a failing server.
+ */
+const demo = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("demo");
 
 export const fakeApi: Api = {
-  session: () => wait(data.session, 120),
+  session: () => (demo === "signedout" ? Promise.reject(new ApiError(401, "signed_out", "Your sign-in has ended.")) : wait(data.session, 120)),
   status: () => wait(state.status),
-  calls: (filter) => (slow ? new Promise(() => undefined) : wait({ calls: state.calls[filter], nextCursor: null })),
+  calls: (filter) =>
+    demo === "loading"
+      ? new Promise(() => undefined)
+      : demo === "error"
+        ? Promise.reject(new ApiError(503, "unavailable", "The server could not be reached."))
+        : wait({ calls: demo === "empty" ? [] : state.calls[filter], nextCursor: null }),
   call: (id) => {
     const call = state.details[id];
     if (!call) return Promise.reject(new ApiError(404, "not_found", "There is nothing here."));

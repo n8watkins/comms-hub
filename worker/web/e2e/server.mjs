@@ -77,15 +77,22 @@ const dev = spawn(
     ...fake("LINK_SECRET", "e2e-link-secret-0123456789"),
     ...fake("HEALTH_TOKEN", "e2e-health-token"),
   ],
-  { cwd: workerDir, env, stdio: ["ignore", "inherit", "inherit"] },
+  // Its own process group, so stopping it also stops wrangler's workerd child.
+  { cwd: workerDir, env, stdio: ["ignore", "inherit", "inherit"], detached: true },
 );
 
 const stop = () => {
-  dev.kill("SIGTERM");
+  try {
+    if (dev.pid) process.kill(-dev.pid, "SIGTERM");
+  } catch {
+    // Already gone.
+  }
   jwksServer.close();
 };
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
+process.on("SIGHUP", stop);
+process.on("exit", stop);
 dev.on("exit", (code) => {
   jwksServer.close();
   process.exit(code ?? 0);

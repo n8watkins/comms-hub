@@ -13,7 +13,8 @@ import { openCall } from "./Calls";
 import { useCalling, useHub } from "../app/hub";
 import { durationWords, formatDuration, formatPhone, fullTime, pacificNote } from "../lib/format";
 import { COPY_BLOCKED, copyText, selectText } from "../lib/copy";
-import { callerSubParts, callerTitle, capitalize, kindWithType, tidyName, whyWords } from "../lib/words";
+import { callerSubParts, callerTitle, capitalize, flagsOf, kindWithType, shownKind, tidyName, whyWords } from "../lib/words";
+import { Verification, VoicemailText } from "./Voicemail";
 import { AudioPlayer } from "../ui/AudioPlayer";
 import { Empty, Flags, KindGlyph } from "../ui/bits";
 import { Icon } from "../ui/icons";
@@ -262,7 +263,7 @@ export function CallDetailPane({ id }: { id: string }) {
     <article className="detail" aria-labelledby="call-title" aria-busy={detail ? undefined : true}>
       <header className="detail-head">
         <span className="eyebrow">
-          <KindGlyph kind={call.kind} size={24} />
+          <KindGlyph kind={shownKind(call)} size={24} />
           {kindWithType(call, assistant)}
         </span>
         <h1 id="call-title">{title}</h1>
@@ -286,7 +287,8 @@ export function CallDetailPane({ id }: { id: string }) {
           {pacific ? <span> ({pacific})</span> : null}
           {length ? <span> for {durationWords(length)}</span> : null}
         </p>
-        <Flags flags={call.flags} />
+        <Verification call={call} />
+        <Flags flags={flagsOf(call)} />
       </header>
 
       <div className="actions">
@@ -394,6 +396,7 @@ function DetailBody({ call, title }: { call: Detail; title: string }) {
           ) : (
             <p className="why">There is no recording for this call.</p>
           )}
+          {call.kind === "voicemail" ? <VoicemailText call={call} /> : null}
         </section>
       ) : null}
 

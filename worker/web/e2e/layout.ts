@@ -89,12 +89,20 @@ export async function checkSinglePane(page: Page, content: string): Promise<void
   near(box.right, right, `${content} right`);
 }
 
-/** Settings: the list of sections, and then a section's first group, on the gutter. */
+/**
+ * Settings: the list of sections laid out like the call list (each row's icon and chevron on the
+ * gutter, no card around it), and then a section's first group on the gutter.
+ */
 export async function checkSettings(page: Page, lineHref: string): Promise<void> {
   const right = width(page) - GUTTER;
-  const list = await boxOf(page, ".settings-nav ul");
-  near(list.left, GUTTER, "sections list left");
-  near(list.right, right, "sections list right");
+  near((await edges(page, ".topbar .title")).left, GUTTER, "title left");
+  near((await boxOf(page, ".settings-row .kind-glyph")).left, GUTTER, "first section icon left");
+  near((await boxOf(page, ".settings-row .nav-chevron")).right, right, "first section chevron right");
+  const card = await page.locator(".settings-nav").evaluate((el) => {
+    const s = getComputedStyle(el.querySelector("ul") as HTMLElement);
+    return `${s.borderTopWidth} ${s.backgroundColor}`;
+  });
+  expect(card.startsWith("0px"), `the sections list has no card around it (${card})`).toBe(true);
   await page.locator(`.settings-nav a[href="${lineHref}"]`).click();
   const group = await boxOf(page, ".settings-panel .group-body");
   near(group.left, GUTTER, "settings group left");

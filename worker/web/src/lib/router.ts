@@ -16,6 +16,7 @@ export type View =
   | { name: "calls"; filter: CallFilter }
   | { name: "call"; id: string }
   | { name: "voicemail" }
+  | { name: "meetings" }
   | { name: "blocked"; list: ScreenList }
   | { name: "keypad"; number: string }
   /** `section` null is the list of sections on a phone; a desktop shows the first section beside it. */
@@ -47,6 +48,7 @@ export function parseRoute(path: string, query: URLSearchParams): Route {
     view = { name: "calls", filter: f && FILTERS.includes(f as CallFilter) ? (f as CallFilter) : "all" };
   } else if (call?.[1]) view = { name: "call", id: call[1] };
   else if (clean === "/voicemail") view = { name: "voicemail" };
+  else if (clean === "/meetings") view = { name: "meetings" };
   else if (clean === "/blocked") view = { name: "blocked", list: query.get("list") === "voicemail" ? "voicemail" : "blocked" };
   else if (clean === "/keypad") view = { name: "keypad", number: query.get("number") ?? "" };
   else if (section && (section[1] === undefined || isSection(section[1]))) view = { name: "settings", section: section[1] ?? null };
@@ -66,6 +68,9 @@ export function pathFor(view: View): string {
       break;
     case "voicemail":
       path = "/voicemail";
+      break;
+    case "meetings":
+      path = "/meetings";
       break;
     case "blocked":
       path = "/blocked";
@@ -96,7 +101,7 @@ export function parseHashName(hash: string): View {
   if (filter && FILTERS.includes(filter as CallFilter)) return { name: "calls", filter: filter as CallFilter };
   const call = /^call-([A-Za-z0-9][A-Za-z0-9-]{0,99})$/.exec(name)?.[1];
   if (call) return { name: "call", id: call };
-  if (name === "voicemail") return { name };
+  if (name === "voicemail" || name === "meetings") return { name };
   if (name === "blocked") return { name, list: "blocked" };
   if (name === "blocked-voicemail") return { name: "blocked", list: "voicemail" };
   if (name === "keypad") return { name: "keypad", number: "" };
@@ -119,6 +124,7 @@ export function hashNameFor(view: View): string {
     case "settings":
       return view.section ? `#hub-settings-${view.section}` : "#hub-settings";
     case "voicemail":
+    case "meetings":
     case "keypad":
       return `#${view.name}`;
     case "notFound":

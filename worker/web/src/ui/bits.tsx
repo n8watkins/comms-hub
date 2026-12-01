@@ -1,21 +1,24 @@
 // Small shared pieces: empty states, skeletons, notices, toasts, kind glyphs and flags.
 
 import type { ReactNode } from "react";
-import type { CallKind, FlagItem } from "../api/types";
+import type { FlagItem } from "../api/types";
 import { useHub } from "../app/hub";
+import type { ShownKind } from "../lib/words";
 import { Icon, type IconName } from "./icons";
 
-export const KIND_ICON: Record<CallKind, IconName> = {
+export const KIND_ICON: Record<ShownKind, IconName> = {
   assistant: "assistant",
   human: "human",
   voicemail: "voicemail",
   missed: "missed",
   blocked: "blocked",
+  silent: "silent",
 };
 
-export function KindGlyph({ kind, size = 44 }: { kind: CallKind; size?: number }) {
+/** A call's kind: its own icon in its own color on a neutral tile (tokens.css, the kind colors). */
+export function KindGlyph({ kind, size = 44 }: { kind: ShownKind; size?: number }) {
   return (
-    <span className="kind-glyph" aria-hidden="true" style={size !== 44 ? { width: size, height: size, borderRadius: size / 3 } : undefined}>
+    <span className={`kind-glyph kind-${kind}`} aria-hidden="true" style={size !== 44 ? { width: size, height: size, borderRadius: size / 3 } : undefined}>
       <Icon name={KIND_ICON[kind]} size={Math.round(size * 0.48)} />
     </span>
   );

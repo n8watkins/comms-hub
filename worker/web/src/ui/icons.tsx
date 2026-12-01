@@ -38,7 +38,14 @@ export type IconName =
   | "contact"
   | "contactAdd"
   | "search"
-  | "voicemailOnly";
+  | "voicemailOnly"
+  | "silent"
+  | "dollar"
+  | "server"
+  | "bell"
+  | "sun"
+  | "clock"
+  | "shield";
 
 const PATHS: Record<IconName, ReactNode> = {
   calls: (
@@ -194,6 +201,49 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="10.5" cy="10.5" r="6" />
       <path d="m15 15 5 5" />
+    </>
+  ),
+  silent: (
+    <>
+      <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
+      <path d="M8.5 11h.01M12 11h.01M15.5 11h.01" strokeWidth={2.5} />
+    </>
+  ),
+  dollar: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M14.8 9.2c-.5-.9-1.6-1.4-2.8-1.4-1.6 0-2.8.9-2.8 2.1 0 2.8 5.8 1.5 5.8 4.3 0 1.2-1.3 2.1-3 2.1-1.3 0-2.4-.5-2.9-1.5M12 6.3v1.5M12 16.6v1.3" />
+    </>
+  ),
+  server: (
+    <>
+      <rect x="4" y="4.5" width="16" height="6.5" rx="1.8" />
+      <rect x="4" y="13" width="16" height="6.5" rx="1.8" />
+      <path d="M8 7.75h.01M8 16.25h.01" strokeWidth={2.5} />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5l1.5-1.5Z" />
+      <path d="M10.2 20.5a2 2 0 0 0 3.6 0" />
+    </>
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="3.8" />
+      <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 3.5 5 6.2v5.4c0 4.2 2.9 7.6 7 8.9 4.1-1.3 7-4.7 7-8.9V6.2l-7-2.7Z" />
+      <path d="m9 12 2.2 2.2L15.5 10" />
     </>
   ),
   voicemailOnly: (

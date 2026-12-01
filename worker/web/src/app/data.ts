@@ -323,7 +323,7 @@ export function usePrefetch(enabled: boolean, callIds: readonly string[]): void 
       store.prefetch(listKey("voicemail"), () => api.calls("voicemail"), { persist: true });
       store.prefetch("blocked", () => api.blocked());
       store.prefetch("voicemail-list", () => api.voicemailList());
-      store.prefetch("bookings", () => api.pendingBookings());
+      store.prefetch("bookings", () => api.bookings());
       store.prefetch("status", () => api.status());
       store.prefetch("devices", () => api.devices());
       // Then every call's details, a few at a time.

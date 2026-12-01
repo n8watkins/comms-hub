@@ -35,6 +35,14 @@ export interface CallListItem {
   booking?: Booking | null;
   /** False until the owner opens the call. Missing means "seen", so an older Worker shows no unread marks. */
   seen?: boolean;
+  /**
+   * The carrier's STIR/SHAKEN verdict on the caller's number (calls.caller_attestation, migration 0008):
+   * "A", "B" or "C", or null when the carrier sent nothing. Missing on a Worker that does not send it.
+   */
+  callerAttestation?: string | null;
+  callerAttestationValidated?: boolean | null;
+  /** The text of the voicemail message (voicemail_transcript); null until it is made. */
+  voicemailTranscript?: string | null;
 }
 
 /** A Google contact as the app shows it. The email address stays on the server. */

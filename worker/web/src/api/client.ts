@@ -31,8 +31,8 @@ export interface Api {
   callingToken(): Promise<CallingToken>;
   // -- Planned endpoints. Until the Worker has them, reads answer `null` ("not available on this
   //    server") and the app hides what depends on them; writes fail with a plain sentence.
-  /** Meeting holds still waiting for the owner's decision, soonest first. */
-  pendingBookings(): Promise<Booking[] | null>;
+  /** Meetings: holds still waiting for the owner's decision and confirmed meetings still to come, soonest first. */
+  bookings(): Promise<Booking[] | null>;
   decideBooking(id: string, decision: "confirm" | "decline"): Promise<Booking>;
   /** Saves the caller of a call to Google Contacts from that call's suggestion. */
   saveContact(callId: string): Promise<ContactInfo>;
@@ -135,7 +135,7 @@ export const httpApi: Api = {
     await request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
   callingToken: () => request<CallingToken>("/api/calling/token", { method: "POST" }),
-  pendingBookings: () => planned(async () => (await request<{ bookings: Booking[] }>("/api/bookings?status=pending")).bookings),
+  bookings: () => planned(async () => (await request<{ bookings: Booking[] }>("/api/bookings?upcoming=1")).bookings),
   decideBooking: (id, decision) =>
     plannedWrite(async () => (await request<{ booking: Booking }>(`/api/bookings/${encodeURIComponent(id)}/${decision}`, { method: "POST" })).booking),
   saveContact: (callId) =>

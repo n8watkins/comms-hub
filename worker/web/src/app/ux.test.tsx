@@ -132,16 +132,28 @@ describe("contacts", () => {
   });
 });
 
-describe("meeting holds", () => {
-  it("lists the holds that wait at the top of the calls, and confirms one there", async () => {
+describe("meetings", () => {
+  it("keeps meetings out of the call list and on their own page, reached from a mark with the count", async () => {
     const user = userEvent.setup();
     renderApp();
-    const holds = await screen.findByRole("region", { name: /2 meetings to confirm/ });
-    expect(within(holds).getByRole("link", { name: "Call with Priya Sample" })).toBeInTheDocument();
-    expect(within(holds).getByText("In person with Jordan Placeholder")).toBeInTheDocument();
-    await user.click(within(holds).getByRole("button", { name: "Confirm Call with Priya Sample" }));
+    await listShown();
+    expect(screen.queryByText(/meetings? to confirm/i)).not.toBeInTheDocument();
+    // The top bar's mark on a phone, the rail link on a desktop: both say how many wait.
+    const marks = await screen.findAllByRole("link", { name: "Meetings, 2 to confirm" });
+    expect(marks).toHaveLength(2);
+    await user.click(marks[1] as HTMLElement);
+    expect(window.location.pathname).toBe("/meetings");
+    const waiting = screen.getByRole("region", { name: "To confirm" });
+    const coming = screen.getByRole("region", { name: "Coming up" });
+    expect(within(waiting).getByText("Call with Priya Sample")).toBeInTheDocument();
+    expect(within(waiting).getByText("In person with Jordan Placeholder")).toBeInTheDocument();
+    expect(within(coming).getByText("Call with Marco Example")).toBeInTheDocument();
+    await user.click(within(waiting).getByRole("button", { name: "Confirm and invite: Call with Priya Sample" }));
     expect(await screen.findByText("Confirmed. Google sent Priya Sample the invitation.")).toBeInTheDocument();
-    expect(await screen.findByRole("region", { name: /1 meeting to confirm/ })).toBeInTheDocument();
+    expect(await within(screen.getByRole("region", { name: "Coming up" })).findByText("Call with Priya Sample")).toBeInTheDocument();
+    expect((await screen.findAllByRole("link", { name: "Meetings, 1 to confirm" })).length).toBe(2);
+    await user.click(within(screen.getByRole("region", { name: "Coming up" })).getAllByRole("link", { name: "Open the call" })[0] as HTMLElement);
+    expect(window.location.pathname).toMatch(/^\/call\//);
   });
 
   it("asks before declining a hold on the call, and Keep it changes nothing", async () => {
@@ -150,9 +162,9 @@ describe("meeting holds", () => {
     renderApp();
     const card = await screen.findByRole("region", { name: "Meeting Hazel proposed" });
     expect(within(card).getByText(/No email address yet/)).toBeInTheDocument();
-    await user.click(within(card).getByRole("button", { name: "Decline" }));
+    await user.click(within(card).getByRole("button", { name: /^Decline:/ }));
     await user.click(within(card).getByRole("button", { name: "Keep it" }));
-    await user.click(within(card).getByRole("button", { name: "Decline" }));
+    await user.click(within(card).getByRole("button", { name: /^Decline:/ }));
     await user.click(within(card).getByRole("button", { name: "Decline hold" }));
     expect(await screen.findByText("Declined. The hold for Jordan Placeholder is off your calendar.")).toBeInTheDocument();
     expect(await within(card).findByText("Declined. The hold is off your calendar.")).toBeInTheDocument();
@@ -167,10 +179,54 @@ describe("meeting holds", () => {
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("hides the holds when the server has no bookings yet", async () => {
-    renderApp({ ...fakeApi, pendingBookings: () => Promise.resolve(null) });
+  it("hides the meetings mark when the server reports no meetings", async () => {
+    renderApp({ ...fakeApi, bookings: () => Promise.resolve(null) });
     await listShown();
-    expect(screen.queryByRole("region", { name: /to confirm/ })).not.toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.queryByRole("link", { name: /^Meetings/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("every call is complete", () => {
+  it("shows a voicemail's number, contact, verification, flags, reason, recording and transcript", async () => {
+    window.history.replaceState(null, "", "/voicemail");
+    renderApp();
+    const dana = await screen.findByRole("article", { name: /Dana Fictive/ });
+    expect(within(dana).getByText("(310) 555-0117")).toBeInTheDocument();
+    expect(within(dana).getByText("Partly verified")).toBeInTheDocument();
+    expect(within(dana).getByText(/daily spending limit was reached/)).toBeInTheDocument();
+    expect(within(dana).getByRole("button", { name: /Play voicemail from Dana Fictive/ })).toBeInTheDocument();
+    expect(within(dana).getByText(/calling about the quote you sent last week/)).toBeInTheDocument();
+    // A spam caller still shows who it is: the number, the carrier's spam label and the words.
+    const spam = screen.getByRole("article", { name: /Spam Likely/ });
+    expect(within(spam).getByText("(702) 555-0188")).toBeInTheDocument();
+    expect(within(spam).getByText("Suspected spam")).toBeInTheDocument();
+    expect(within(spam).getByText("No verification sent")).toBeInTheDocument();
+    expect(within(spam).getByText(/Press one now/)).toBeInTheDocument();
+    // A message not transcribed yet says so plainly.
+    const other = screen.getByRole("article", { name: /L Demowski/ });
+    expect(within(other).getByText("Transcript not available yet.")).toBeInTheDocument();
+  });
+
+  it("shows the carrier's verification and the spam label on a call", async () => {
+    window.history.replaceState(null, "", "/call/demo-0003-sales");
+    renderApp();
+    const article = await screen.findByRole("article");
+    expect(await within(article).findByText("Not verified")).toBeInTheDocument();
+    expect(within(article).getByText("Suspected spam")).toBeInTheDocument();
+  });
+
+  it("gives each kind of call its own icon color, and only the icon", async () => {
+    renderApp();
+    await listShown();
+    const glyph = (name: RegExp) => (screen.getAllByRole("link", { name })[0] as HTMLElement).querySelector(".kind-glyph") as HTMLElement;
+    expect(glyph(/^Priya Sample/)).toHaveClass("kind-assistant");
+    expect(glyph(/^Marco Example, in your contacts, You answered/)).toHaveClass("kind-human");
+    expect(glyph(/^Dana Fictive/)).toHaveClass("kind-voicemail");
+    expect(glyph(/^\(619\) 555-0108/)).toHaveClass("kind-missed");
+    expect(glyph(/^Spam Likely, Blocked/)).toHaveClass("kind-blocked");
+    expect(glyph(/^\(323\) 555-0127/)).toHaveClass("kind-silent");
+    expect(screen.getAllByRole("link", { name: /^\(323\) 555-0127/ })[0]).toHaveTextContent("Hazel answered, nobody spoke");
   });
 });
 

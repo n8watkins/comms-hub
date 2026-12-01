@@ -1,7 +1,34 @@
 // The app's words for the call history, in one place so they read the same everywhere.
 
-import type { CallDetail, CallKind, CallListItem } from "../api/types";
+import type { CallDetail, CallKind, CallListItem, FlagItem } from "../api/types";
 import { formatPhone } from "./format";
+
+/**
+ * How a call is drawn: its kind, with a silent call (the assistant answered and nobody spoke) told
+ * apart from the calls the assistant took a message on. Each has its own icon and icon color.
+ */
+export type ShownKind = CallKind | "silent";
+
+export function shownKind(call: Pick<CallListItem, "kind" | "flags">): ShownKind {
+  return call.kind === "assistant" && call.flags.some((f) => f.code === "silent") ? "silent" : call.kind;
+}
+
+/** The call's flags, with the carrier's spam label added when the assistant did not flag it already. */
+export function flagsOf(call: Pick<CallListItem, "flags" | "isSpam">): FlagItem[] {
+  return call.isSpam && !call.flags.some((f) => f.code === "robocall" || f.code === "spam") ? [{ code: "spam", label: "Suspected spam" }, ...call.flags] : call.flags;
+}
+
+/**
+ * The carrier's caller verification (STIR/SHAKEN) in words, as the Worker's emails write it
+ * (summaryfields.ts carrierWords); null when the Worker does not send it.
+ */
+export function carrierWords(call: Pick<CallListItem, "callerAttestation" | "callerAttestationValidated">): string | null {
+  if (call.callerAttestation === undefined) return null;
+  const a = typeof call.callerAttestation === "string" ? call.callerAttestation.trim().toUpperCase() : "";
+  if (a !== "A" && a !== "B" && a !== "C") return "No verification sent";
+  if (call.callerAttestationValidated === false || a === "C") return "Not verified";
+  return a === "A" ? "Number verified by carrier" : "Partly verified";
+}
 
 export function kindLabel(kind: CallKind, assistant: string): string {
   switch (kind) {
@@ -22,7 +49,8 @@ export function kindLabel(kind: CallKind, assistant: string): string {
  * The kind with the caller type, "Hazel answered, recruiter". The catch-all type ("other", labeled
  * "Call") says nothing, so it is left out: "Hazel answered".
  */
-export function kindWithType(call: Pick<CallListItem, "kind" | "callerType" | "callerTypeLabel">, assistant: string): string {
+export function kindWithType(call: Pick<CallListItem, "kind" | "callerType" | "callerTypeLabel"> & { flags?: FlagItem[] }, assistant: string): string {
+  if (call.kind === "assistant" && call.flags?.some((f) => f.code === "silent")) return `${capitalize(assistant)} answered, nobody spoke`;
   const kind = kindLabel(call.kind, assistant);
   if (call.kind !== "assistant" || !call.callerTypeLabel || call.callerType === "other") return kind;
   return `${kind}, ${call.callerTypeLabel.toLowerCase()}`;

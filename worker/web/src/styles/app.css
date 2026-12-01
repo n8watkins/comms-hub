@@ -405,11 +405,11 @@ dd > .line-dot {
   display: none;
 }
 
-/* Phone: the detail view replaces the list. */
-.app[data-view="call"] .pane-list {
+/* Phone: the open call or settings section replaces its list. */
+.app.show-detail .pane-list {
   display: none;
 }
-.app[data-view="call"] .pane-detail {
+.app.show-detail .pane-detail {
   display: block;
 }
 
@@ -503,12 +503,12 @@ dd > .line-dot {
     border-right: 1px solid var(--line);
     background: var(--surface);
   }
-  .app[data-view="call"] .pane-list,
+  .app.show-detail .pane-list,
   .pane-list {
     display: block;
   }
   .pane-detail,
-  .app[data-view="call"] .pane-detail {
+  .app.show-detail .pane-detail {
     display: block;
   }
   .pane-detail .detail-back {
@@ -674,9 +674,6 @@ li + li > .call-row::before {
 .call-row[aria-current="page"] {
   background: var(--accent-soft);
 }
-.call-row[aria-current="page"] .kind-glyph {
-  color: var(--accent);
-}
 .call-row[aria-current="page"]::before,
 li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   border-top-color: transparent;
@@ -698,6 +695,25 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   background: var(--card);
   box-shadow: inset 0 0 0 1px var(--line);
   color: var(--ink-2);
+}
+/* Only the icon takes the kind's color; the tile, the row and its borders stay neutral. */
+.kind-glyph.kind-assistant {
+  color: var(--kind-assistant);
+}
+.kind-glyph.kind-human {
+  color: var(--kind-human);
+}
+.kind-glyph.kind-voicemail {
+  color: var(--kind-voicemail);
+}
+.kind-glyph.kind-missed {
+  color: var(--kind-missed);
+}
+.kind-glyph.kind-silent {
+  color: var(--kind-silent);
+}
+.kind-glyph.kind-blocked {
+  color: var(--danger);
 }
 
 .row-main {
@@ -772,8 +788,20 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   background: var(--accent);
   flex: none;
 }
-.row-meta .unseen-dot {
+.row-marks {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
   margin-top: 6px;
+  min-height: 15px;
+}
+.row-marks:empty {
+  display: none;
+}
+.flag-mark {
+  display: inline-grid;
+  color: var(--danger);
 }
 .row-gist {
   margin-top: 3px;
@@ -1257,7 +1285,60 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   white-space: nowrap;
 }
 .vm-why {
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.vm-top {
+  margin-bottom: 2px;
+}
+.vm-item .player {
+  margin-top: 10px;
+}
+.vm-who {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.vm-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
   margin-top: 8px;
+}
+.vm-facts .flags {
+  margin-top: 0;
+}
+/* The carrier's verification of the caller's number. */
+.verify {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.verify.good svg {
+  color: var(--kind-human);
+}
+.vm-text {
+  display: grid;
+  gap: 2px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vm-text-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+.vm-text.none {
   font-size: 13px;
   color: var(--ink-3);
 }
@@ -1591,21 +1672,6 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     margin: 0 calc(-1 * var(--gutter-r)) 0 0;
     padding: 2px var(--gutter-r) 2px 0;
     scroll-padding-inline: 0 var(--gutter-r);
-  }
-  .holds {
-    padding: 8px 10px 10px;
-  }
-  .holds h2 {
-    margin-bottom: 6px;
-  }
-  .holds-sub {
-    display: inline;
-    margin-left: 8px;
-  }
-  .holds-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 6px;
   }
   .day {
     padding-top: 10px;
@@ -1947,110 +2013,42 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 
 /* -- Settings (a page) ------------------------------------------------------------------------- */
 
-/* Phone: the list of sections, or one section (with Back in the top bar). Desktop: the list and the open
-   section side by side, inside the page's own column. Both use the one gutter. */
-.settings-page {
-  padding: 4px var(--gutter-r) 40px var(--gutter-l);
-}
-.settings-nav h1 {
-  font-size: 26px;
-  font-weight: 780;
-  letter-spacing: -0.025em;
-  margin-bottom: 12px;
-}
-.settings-nav ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-radius: 14px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  overflow: hidden;
-}
-.settings-nav li + li a {
-  border-top: 1px solid var(--line);
-}
-.settings-nav a {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
+/* The sections use the call list's own pane, rows and dividers (see App.tsx): no card or border of
+   their own. A section row is one line high, centered on its icon, with a chevron on a phone. */
+.settings-row {
   align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  padding: 8px 12px;
-  color: var(--ink);
-  text-decoration: none;
 }
-.nav-icon {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line);
+.settings-row .row-sub {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.settings-row .kind-glyph {
   color: var(--ink-2);
 }
-.nav-text {
-  display: grid;
-  min-width: 0;
+.settings-row[aria-current="page"] .kind-glyph {
+  color: var(--accent);
 }
-.nav-label {
-  font-weight: 650;
-}
-.nav-hint {
-  font-size: 13px;
-  color: var(--ink-3);
-  overflow-wrap: anywhere;
+.settings-row .row-meta {
+  padding-top: 0;
 }
 .nav-chevron {
   color: var(--ink-3);
 }
-@media (hover: hover) {
-  .settings-nav a:hover {
-    background: color-mix(in srgb, var(--ink) 4%, transparent);
-  }
-}
 @media (max-width: 1023px) {
-  .settings-nav h1 {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
+  /* On a phone nothing is selected in the list: it is a menu of pages. */
+  .settings-row[aria-current="page"] {
+    background: transparent;
   }
-  .settings-page:not(.has-section) .settings-panel,
-  .settings-page.has-section .settings-nav {
-    display: none;
+  .settings-row[aria-current="page"] .kind-glyph {
+    color: var(--ink-2);
+  }
+  .settings-nav {
+    padding-top: 4px;
   }
 }
 @media (min-width: 1024px) {
-  .settings-page {
-    display: grid;
-    grid-template-columns: 260px minmax(0, 1fr);
-    gap: 32px;
-    align-items: start;
-    max-width: 1040px;
-    margin: 0 auto;
-    padding: 28px 40px 56px;
-  }
-  .settings-nav {
-    position: sticky;
-    top: 28px;
-  }
-  .settings-nav a[aria-current="page"] {
-    background: var(--accent-soft);
-  }
-  .settings-nav a[aria-current="page"] .nav-icon {
-    color: var(--accent);
-  }
   .nav-chevron {
     display: none;
-  }
-  .settings-nav a {
-    grid-template-columns: 32px minmax(0, 1fr);
-  }
-  .settings-panel {
-    padding-top: 50px;
   }
 }
 .settings-panel > section > .btn {
@@ -2060,6 +2058,9 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   margin-bottom: 20px;
 }
 .group-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   font-size: 13px;
   font-weight: 700;
   color: var(--ink-3);
@@ -2119,46 +2120,63 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 
 /* -- Meetings (bookings) ----------------------------------------------------------------------- */
 
-.holds {
-  margin: 4px var(--gutter-r) 6px var(--gutter-l);
-  padding: 12px;
-  border-radius: 14px;
-  background: var(--accent-soft);
-}
-.holds h2 {
-  font-size: 15px;
-  font-weight: 750;
-  margin: 0 2px 8px;
-}
-.holds-sub {
-  display: block;
-  font-size: 13px;
-  font-weight: 500;
+/* The way to Meetings in the phone's top bar: a calendar with the number of holds to confirm. */
+.meetings-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   color: var(--ink-2);
 }
-.holds-list {
+.meetings-btn[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.meetings-btn .badge {
+  top: 3px;
+  left: auto;
+  right: 1px;
+}
+/* The Meetings page: two groups of cards, waiting holds first. */
+.meeting-group {
+  margin-top: 18px;
+}
+.meeting-sub {
+  margin: -4px 0 10px;
+  font-size: 14px;
+}
+.meeting-none {
+  font-size: 14px;
+}
+.meeting-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: grid;
-  gap: 6px;
+  gap: 10px;
+}
+.meeting-list > li.card {
+  margin: 0;
+}
+.booking-call {
+  justify-self: start;
+  margin-top: 4px;
+  padding: 10px 0;
+  margin-bottom: -10px;
+  font-weight: 650;
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .booking-call:hover {
+    text-decoration: underline;
+  }
 }
 .booking {
   display: grid;
   gap: 12px;
-}
-.booking.compact {
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 8px 8px 10px;
-  border-radius: 12px;
-  background: var(--card);
-}
-.booking.compact .booking-title {
-  font-size: 14px;
-}
-.btn-small {
-  min-height: 40px;
-  padding: 0 14px;
-  font-size: 14px;
 }
 .booking-main {
   display: grid;
@@ -2175,10 +2193,6 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   background: var(--accent-soft);
   color: var(--accent);
 }
-.holds .booking-icon {
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
 .booking-text {
   display: grid;
   gap: 2px;
@@ -2191,15 +2205,6 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   color: var(--ink);
   text-decoration: none;
   overflow-wrap: anywhere;
-}
-/* In the list the title opens the call: a link in the accent, underlined only under a pointer. */
-a.booking-title {
-  color: var(--accent);
-}
-@media (hover: hover) {
-  a.booking-title:hover {
-    text-decoration: underline;
-  }
 }
 .booking-when {
   font-weight: 600;
@@ -2248,15 +2253,6 @@ a.booking-title {
   flex: none;
   margin-top: 2px;
   color: var(--danger);
-}
-.booking-done {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--accent);
 }
 .rows > li.gone .primary {
   color: var(--ink-3);

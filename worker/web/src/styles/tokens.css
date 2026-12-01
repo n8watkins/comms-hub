@@ -1,11 +1,11 @@
 /* Design tokens. Every color in the app comes from here, in a light and a dark set.
-   Three roles and nothing else:
    - neutrals (bg, surface, card, line, ink 1 to 3): everything at rest. The neutrals lean to the navy of
      the n8builds.dev monogram, so the brand mark sits in the app without a frame.
    - one accent, the monogram's blue: what is new, selected or the main action (Answer, Call, Confirm).
    - one danger: what is flagged, destructive or failing (Decline, Hang up, Block, flags, errors).
-   A kind of call is told apart by its icon and its words, never by a color of its own.
-   The contrast of every text token on every surface is checked in src/styles/tokens.test.ts. */
+   - one small set of icon colors, one per kind of call (the owner asked for them after round 4). They
+     color only the kind icon, never a row, card or border. A blocked call's icon uses the danger color.
+   The contrast of every token on every surface it is used on is checked in src/styles/tokens.test.ts. */
 
 @font-face {
   font-family: "Recursive Hub";
@@ -44,6 +44,13 @@
   --call-bar: #0b1a33;
   --call-bar-ink: #eef3f9;
 
+  /* Kind icons: Hazel took it, you answered, voicemail, missed, silent. */
+  --kind-assistant: #6b46d6;
+  --kind-human: #167445;
+  --kind-voicemail: #0c707a;
+  --kind-missed: #a85400;
+  --kind-silent: #5f6b80;
+
   --shadow-pop: 0 1px 2px rgb(11 26 51 / 0.08), 0 12px 32px rgb(11 26 51 / 0.14);
   --scrim: rgb(6 14 28 / 0.45);
 }
@@ -68,6 +75,11 @@
     --danger-fill: #d4372b;
     --call-bar: #e8eef6;
     --call-bar-ink: #070d19;
+    --kind-assistant: #b7a4ff;
+    --kind-human: #5fd393;
+    --kind-voicemail: #4fd0da;
+    --kind-missed: #f5a64a;
+    --kind-silent: #9aa6ba;
     --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 14px 36px rgb(0 0 0 / 0.5);
     --scrim: rgb(0 0 0 / 0.55);
   }
@@ -92,6 +104,11 @@
   --danger-fill: #d4372b;
   --call-bar: #e8eef6;
   --call-bar-ink: #070d19;
+  --kind-assistant: #b7a4ff;
+  --kind-human: #5fd393;
+  --kind-voicemail: #4fd0da;
+  --kind-missed: #f5a64a;
+  --kind-silent: #9aa6ba;
   --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 14px 36px rgb(0 0 0 / 0.5);
   --scrim: rgb(0 0 0 / 0.55);
 }

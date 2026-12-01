@@ -26,7 +26,8 @@ describe("the Hub", () => {
     // The first render in a file also loads the modules, so it may take longer than the default wait.
     await screen.findAllByRole("link", { name: /^Priya Sample/ }, { timeout: 4000 });
     const rows = screen.getAllByRole("link", { name: /, (Hazel answered|You answered|Voicemail|Missed|Blocked),/ });
-    expect(rows).toHaveLength(18);
+    // The 18 recorded calls and the preview's one silent call.
+    expect(rows).toHaveLength(19);
     expect(rows[0]).toHaveAccessibleName(/^Priya Sample(, new)?, Hazel answered/);
     expect(rows[2]).toHaveAccessibleName(/^Dana Fictive(, new)?, Voicemail/);
     expect(screen.getByRole("heading", { name: "Today", level: 2 })).toBeInTheDocument();

@@ -165,7 +165,9 @@ const STATES: State[] = [
       await p.waitForTimeout(200);
     },
   },
-  { name: "30g-voicemail-only-soon", hash: "blocked-voicemail" },
+  { name: "30g-voicemail-list", hash: "blocked-voicemail" },
+  { name: "30h-meetings", hash: "meetings" },
+  { name: "30i-call-silent", hash: "call-demo-0017-silent" },
   { name: "31-signed-out", hash: "calls", start: { demo: "signedout" } },
   { name: "32-not-found", hash: "no-such-page" },
   {

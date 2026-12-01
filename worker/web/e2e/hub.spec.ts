@@ -85,8 +85,14 @@ test("shows the line's status on the Settings page, also from an old settings li
 test("on a Worker without the planned endpoints, contacts, holds and new marks stay out of the way", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: /^Priya Sample, Hazel answered/ })).toBeVisible();
-  await expect(page.getByRole("region", { name: /to confirm/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Meetings/ })).toHaveCount(0);
   await expect(page.locator(".unseen-dot")).toHaveCount(0);
+  // No carrier verification sent by this Worker: no verification words, rather than a wrong "No verification sent".
+  await page.goto("/call/demo-0001-recruiter");
+  await expect(page.locator("#call-title")).toBeVisible();
+  await expect(page.locator(".verify")).toHaveCount(0);
+  await page.goto("/meetings");
+  await expect(page.getByText("This server does not report meetings yet.", { exact: false })).toBeVisible();
   await page.goto("/settings/google");
   await expect(page.getByText("This server does not report its Google connection yet.", { exact: false })).toBeVisible();
   // No voicemail list on this Worker: the screen is the block list alone.

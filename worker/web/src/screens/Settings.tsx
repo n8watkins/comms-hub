@@ -24,8 +24,8 @@ export const SECTION_INFO: Record<SettingsSection, { label: string; icon: IconNa
   google: { label: "Contacts and calendar", icon: "calendar", lede: "Google contacts name your callers; your calendar is where Hazel holds proposed meetings." },
   calling: { label: "Calling", icon: "phone", lede: "Take and place calls in this browser while the Hub is open." },
   devices: { label: "Devices", icon: "device", lede: "The Android app signs in with a device token. Create one here, paste it into the app once, and revoke it if the phone is lost." },
-  display: { label: "Display", icon: "settings", lede: "How the Hub looks on this device." },
-  account: { label: "Account", icon: "signOut", lede: "Who is signed in, and what this device keeps." },
+  display: { label: "Display", icon: "sun", lede: "How the Hub looks on this device." },
+  account: { label: "Account", icon: "human", lede: "Who is signed in, and what this device keeps." },
 };
 
 const ORDER: SettingsSection[] = ["line", "google", "calling", "devices", "display", "account"];
@@ -75,10 +75,16 @@ function SectionHead({ id }: { id: SettingsSection }) {
   );
 }
 
-function Group({ title, children }: { title?: string; children: ReactNode }) {
+/** A group of settings: an icon and a title, then a card. */
+function Group({ title, icon, children }: { title?: string; icon?: IconName; children: ReactNode }) {
   return (
     <div className="group">
-      {title ? <h3 className="group-title">{title}</h3> : null}
+      {title ? (
+        <h3 className="group-title">
+          {icon ? <Icon name={icon} size={16} /> : null}
+          {title}
+        </h3>
+      ) : null}
       <div className="group-body">{children}</div>
     </div>
   );
@@ -125,15 +131,19 @@ function LineSection() {
         res.error ? null : <LoadingBlock label="Loading the line status" />
       ) : (
         <>
-          <Group title="Your line">
+          <Group title="Your line" icon="line">
             <dl className="kv">
               <dt>Business</dt>
               <dd>
                 <Brand />
               </dd>
-              <dt>Telnyx events</dt>
-              <dd>{s.telnyx.lastEventAt ? `${s.telnyx.seenRecently ? "Arriving" : "None lately"}, last ${ago(s.telnyx.lastEventAt)}` : "None received yet"}</dd>
-              <dt>Ringing</dt>
+              <dt>Calls arriving</dt>
+              <dd>{s.telnyx.lastEventAt ? `${s.telnyx.seenRecently ? "Yes" : "None lately"}, the last ${ago(s.telnyx.lastEventAt)}` : "None received yet"}</dd>
+            </dl>
+          </Group>
+          <Group title="Ringing" icon="bell">
+            <dl className="kv">
+              <dt>Who rings first</dt>
               <dd>{ringWords(s.ringing.mode, assistant)}</dd>
               <dt>Quiet hours</dt>
               <dd className="num">{s.ringing.quietStart && s.ringing.quietEnd ? (s.ringing.quietStart === s.ringing.quietEnd ? "Never" : `${s.ringing.quietStart} to ${s.ringing.quietEnd} Pacific`) : "Not set"}</dd>
@@ -141,7 +151,7 @@ function LineSection() {
               <dd>{s.ringing.doNotDisturb === null ? "Not set" : s.ringing.doNotDisturb ? "On, nothing rings" : "Off"}</dd>
             </dl>
           </Group>
-          <Group title="Spending">
+          <Group title="Spending" icon="dollar">
             <dl className="kv">
               {s.spend ? (
                 <>
@@ -162,7 +172,7 @@ function LineSection() {
               )}
             </dl>
           </Group>
-          <Group title="Server">
+          <Group title="Server" icon="server">
             <dl className="kv">
               <dt>Version</dt>
               <dd className="num">
@@ -210,7 +220,7 @@ function GoogleSection() {
         <Notice icon="calendar">This server does not report its Google connection yet. Contacts and meeting holds still work from the call emails.</Notice>
       ) : (
         <>
-          <Group title="Google account">
+          <Group title="Google account" icon="shield">
             <div className={`status-row${g.connected ? " ok" : ""}`}>
               <span className="status-dot" aria-hidden="true" />
               <div>
@@ -225,7 +235,7 @@ function GoogleSection() {
           </Group>
           {g.connected ? (
             <>
-              <Group title="Contacts">
+              <Group title="Contacts" icon="contact">
                 <dl className="kv">
                   <dt>Contacts with a number</dt>
                   <dd className="num">{g.contacts ? g.contacts.count.toLocaleString("en-US") : "Not read yet"}</dd>
@@ -233,7 +243,7 @@ function GoogleSection() {
                   <dd>{g.contacts?.refreshedAt ? ago(g.contacts.refreshedAt) : "Not yet"}</dd>
                 </dl>
               </Group>
-              <Group title="Calendar">
+              <Group title="Calendar" icon="calendar">
                 <dl className="kv">
                   <dt>Holds go on</dt>
                   <dd>{g.calendar?.name ?? "Not set"}</dd>
@@ -275,7 +285,7 @@ function CallingSection() {
   return (
     <section aria-labelledby="sec-calling">
       <SectionHead id="calling" />
-      <Group>
+      <Group title="This browser" icon="phone">
         <dl className="kv">
           <dt>Browser calling</dt>
           <dd>
@@ -291,13 +301,13 @@ function CallingSection() {
       {calling.line === "not_configured" ? (
         <Notice icon="phone">The server has no calling credential yet. Once one is set, this browser can ring and place calls; nothing else changes.</Notice>
       ) : null}
-      <Group title="Audio">
+      <Group title="Microphone and speaker" icon="speaker">
         <div className="fields">
           <DevicePickers />
         </div>
       </Group>
       {isDemo(engine) ? (
-        <Group title="Preview">
+        <Group title="Try it in the preview" icon="phone">
           <button
             type="button"
             className="btn"
@@ -398,7 +408,7 @@ function DevicesSection() {
       ) : signedInByDevice ? (
         <Notice>New device tokens are created from the Hub in a browser.</Notice>
       ) : (
-        <Group title="Add a device">
+        <Group title="Add a device" icon="plus">
           <form className="add-form two" onSubmit={create}>
             <div className="field">
               <label htmlFor="dev-name">Device name</label>
@@ -410,7 +420,7 @@ function DevicesSection() {
           </form>
         </Group>
       )}
-      <Group title="Signed-in devices">
+      <Group title="Signed-in devices" icon="device">
         {!res.data ? (
           res.error ? <Notice tone="error">{res.error.message}</Notice> : <LoadingBlock label="Loading devices" height={72} />
         ) : res.data.length === 0 ? (
@@ -459,7 +469,7 @@ function DisplaySection() {
   return (
     <section aria-labelledby="sec-display">
       <SectionHead id="display" />
-      <Group title="Theme">
+      <Group title="Theme" icon="sun">
         <div className="seg" role="group" aria-label="Theme">
           {(["system", "light", "dark"] as Theme[]).map((t) => (
             <button
@@ -476,7 +486,7 @@ function DisplaySection() {
           ))}
         </div>
       </Group>
-      <Group title="Times">
+      <Group title="Times" icon="clock">
         <p className="group-text">
           Shown in this device's time zone ({zone.replace(/_/g, " ")}).
           {zone !== "America/Los_Angeles" ? " Each call also shows Pacific time, the line's own zone." : ""}
@@ -492,19 +502,20 @@ function AccountSection() {
   return (
     <section aria-labelledby="sec-account">
       <SectionHead id="account" />
-      <Group>
+      <Group title="Signed in" icon="human">
         <dl className="kv">
           <dt>Signed in as</dt>
           <dd>{who ? (who.kind === "access" ? who.email : `Device: ${who.name}`) : "Unknown"}</dd>
           <dt>Protected by</dt>
           <dd>{__PREVIEW__ ? "Nothing: this is a preview with made-up calls. The real Hub signs in with Google through Cloudflare Access." : "Cloudflare Access; only your address can open the Hub."}</dd>
-          <dt>On this device</dt>
-          <dd>The last call lists are kept here so the app opens fast and offline. Signing out removes them.</dd>
         </dl>
       </Group>
-      <a className="btn btn-danger" href={SIGN_OUT_URL} onClick={signOut}>
-        <Icon name="signOut" size={18} /> Sign out
-      </a>
+      <Group title="This device" icon="device">
+        <p className="group-text">The last call lists are kept here so the app opens fast and offline. Signing out removes them.</p>
+        <a className="btn btn-danger" href={SIGN_OUT_URL} onClick={signOut}>
+          <Icon name="signOut" size={18} /> Sign out
+        </a>
+      </Group>
     </section>
   );
 }
@@ -525,21 +536,27 @@ function useSectionHints(): Partial<Record<SettingsSection, string>> {
   };
 }
 
-export function SettingsScreen({ section }: { section: SettingsSection | null }) {
+/**
+ * The list of sections, laid out like the call list: the same pane on a desktop (beside the open
+ * section, as the calls sit beside the open call), the same rows with an icon tile, no card around it.
+ */
+export function SettingsNav({ section }: { section: SettingsSection | null }) {
   const hints = useSectionHints();
   // A desktop always shows a section; a phone shows the list until one is picked.
   const shown = section ?? "line";
   return (
-    <div className={`settings-page${section ? " has-section" : ""}`}>
-      <nav className="settings-nav" aria-label="Settings sections">
+    <>
+      <div className="pane-head">
         <h1>Settings</h1>
-        <ul>
+      </div>
+      <nav className="settings-nav" aria-label="Settings sections">
+        <ul className="call-list">
           {ORDER.map((id) => (
             <li key={id}>
               <a
+                className="call-row settings-row"
                 href={hrefFor({ name: "settings", section: id })}
                 aria-current={shown === id ? "page" : undefined}
-                data-active={section === id ? "true" : undefined}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                   e.preventDefault();
@@ -547,27 +564,38 @@ export function SettingsScreen({ section }: { section: SettingsSection | null })
                   go({ name: "settings", section: id }, { replace: section !== null });
                 }}
               >
-                <span className="nav-icon">
-                  <Icon name={SECTION_INFO[id].icon} size={18} />
+                <span className="kind-glyph" aria-hidden="true">
+                  <Icon name={SECTION_INFO[id].icon} size={21} />
                 </span>
-                <span className="nav-text">
-                  <span className="nav-label">{SECTION_INFO[id].label}</span>
-                  {hints[id] ? <span className="nav-hint">{hints[id]}</span> : null}
+                <span className="row-main">
+                  <span className="row-name">
+                    <strong>{SECTION_INFO[id].label}</strong>
+                  </span>
+                  {hints[id] ? <span className="row-sub">{hints[id]}</span> : null}
                 </span>
-                <Icon name="chevron" size={18} className="nav-chevron" />
+                <span className="row-meta" aria-hidden="true">
+                  <Icon name="chevron" size={18} className="nav-chevron" />
+                </span>
               </a>
             </li>
           ))}
         </ul>
       </nav>
-      <div className="settings-panel">
-        {shown === "line" ? <LineSection /> : null}
-        {shown === "google" ? <GoogleSection /> : null}
-        {shown === "calling" ? <CallingSection /> : null}
-        {shown === "devices" ? <DevicesSection /> : null}
-        {shown === "display" ? <DisplaySection /> : null}
-        {shown === "account" ? <AccountSection /> : null}
-      </div>
+    </>
+  );
+}
+
+/** The open section (the first one on a desktop when none is picked). */
+export function SettingsPanel({ section }: { section: SettingsSection | null }) {
+  const shown = section ?? "line";
+  return (
+    <div className="detail settings-panel">
+      {shown === "line" ? <LineSection /> : null}
+      {shown === "google" ? <GoogleSection /> : null}
+      {shown === "calling" ? <CallingSection /> : null}
+      {shown === "devices" ? <DevicesSection /> : null}
+      {shown === "display" ? <DisplaySection /> : null}
+      {shown === "account" ? <AccountSection /> : null}
     </div>
   );
 }

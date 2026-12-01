@@ -29,6 +29,7 @@ function contrast(a: string, b: string): number {
 }
 
 const themes = { light: block(":root"), dark: block(':root[data-theme="dark"]') };
+const KINDS = ["kind-assistant", "kind-human", "kind-voicemail", "kind-missed", "kind-silent"];
 
 /** [text token, background token] pairs as the styles use them. */
 const PAIRS: Array<[string, string]> = [
@@ -42,10 +43,38 @@ const PAIRS: Array<[string, string]> = [
 ];
 
 describe.each(Object.entries(themes))("%s theme", (_, tokens) => {
-  it("has exactly the neutral, accent and danger tokens", () => {
+  it("has exactly the neutral, accent, danger and kind-icon tokens", () => {
     expect(Object.keys(tokens).sort()).toEqual(
-      ["bg", "surface", "card", "line", "line-strong", "ink", "ink-2", "ink-3", "accent", "accent-ink", "accent-soft", "focus", "danger", "danger-soft", "danger-fill", "call-bar", "call-bar-ink"].sort(),
+      [
+        "bg",
+        "surface",
+        "card",
+        "line",
+        "line-strong",
+        "ink",
+        "ink-2",
+        "ink-3",
+        "accent",
+        "accent-ink",
+        "accent-soft",
+        "focus",
+        "danger",
+        "danger-soft",
+        "danger-fill",
+        "call-bar",
+        "call-bar-ink",
+        ...KINDS,
+      ].sort(),
     );
+  });
+  // Kind icons are graphics (WCAG 1.4.11 asks 3:1); they are held to 4.5:1 anyway, on every background
+  // a row can have: the page, the list pane, a card or tile, and a selected row.
+  it.each(KINDS.flatMap((k) => ["bg", "surface", "card", "accent-soft"].map((s): [string, string] => [k, s])))("%s icon on %s reaches 4.5:1", (k, bg) => {
+    expect(contrast(tokens[k] ?? "", tokens[bg] ?? "")).toBeGreaterThanOrEqual(4.5);
+  });
+  it("gives every kind its own color, apart from each other and from the danger and accent colors", () => {
+    const colors = [...KINDS.map((k) => tokens[k]), tokens.danger, tokens.accent];
+    expect(new Set(colors).size).toBe(colors.length);
   });
   it.each(PAIRS)("%s on %s reaches 4.5:1", (text, bg) => {
     const a = tokens[text];

@@ -5,7 +5,7 @@
 import type { Api } from "../api/client";
 import { ApiError, type BlockedNumber, type CallDetail, type CallFilter, type CallListItem, type ContactInfo, type Device, type LineStatus, type Session } from "../api/types";
 import audio from "virtual:preview-audio";
-import { CONTACTS, SUGGESTIONS, makeBookings, makeGoogle, makeVoicemailList, withExtras } from "./extras";
+import { CONTACTS, SUGGESTIONS, addSilentCall, makeBookings, makeGoogle, makeVoicemailList, withExtras } from "./extras";
 import raw from "./fixtures.json";
 
 interface Fixtures {
@@ -38,9 +38,12 @@ function move<T>(value: T): T {
  */
 const demo = (window as unknown as { __HUB_START?: { demo?: string } }).__HUB_START?.demo ?? null;
 
+const recorded = { calls: move(data.calls), details: move(data.details) };
+addSilentCall(recorded.calls, recorded.details);
+
 const state = {
-  calls: move(data.calls),
-  details: move(data.details),
+  calls: recorded.calls,
+  details: recorded.details,
   blocked: move(data.blocked),
   devices: move(data.devices),
   status: { ...move(data.status), google: makeGoogle(Date.now(), demo !== "nogoogle") },
@@ -101,9 +104,11 @@ export const fakeApi: Api = {
     return wait(undefined);
   },
   callingToken: () => Promise.reject(new ApiError(503, "calling_not_configured", "The preview does not place real calls.")),
-  pendingBookings: () =>
+  bookings: () =>
     wait(
-      state.bookings.filter((b) => b.status === "pending").sort((a, b) => Date.parse(a.startsAt ?? "") - Date.parse(b.startsAt ?? "")),
+      state.bookings
+        .filter((b) => b.status === "pending" || (b.status === "confirmed" && Date.parse(b.startsAt ?? "") > Date.now()))
+        .sort((a, b) => Date.parse(a.startsAt ?? "") - Date.parse(b.startsAt ?? "")),
     ),
   decideBooking: (id, decision) => {
     const booking = state.bookings.find((b) => b.id === id);

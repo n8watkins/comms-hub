@@ -8,10 +8,9 @@ import { useCallList, usePrefetchCall } from "../app/data";
 import { useHub } from "../app/hub";
 import { ago, clockTime, dayHeading, dayKey, durationWords, formatDuration, formatPhone, listTime, meetingTime } from "../lib/format";
 import { go, hrefFor, navigate } from "../lib/router";
-import { callerSubParts, callerTitle, kindLabel, kindWithType } from "../lib/words";
+import { callerSubParts, callerTitle, flagsOf, kindLabel, kindWithType, shownKind } from "../lib/words";
 import { Empty, Flags, KindGlyph, ListSkeleton, Notice } from "../ui/bits";
 import { Icon, type IconName } from "../ui/icons";
-import { PendingHolds } from "./booking";
 
 const FILTERS: Array<{ id: CallFilter; label: string }> = [
   { id: "all", label: "All" },
@@ -65,6 +64,7 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
   const kind = kindLabel(call.kind, assistant);
   const unseen = call.seen === false;
   const meeting = call.booking && (call.booking.status === "pending" || call.booking.status === "confirmed") ? call.booking : null;
+  const flags = flagsOf(call);
   return (
     <a
       className={`call-row${unseen ? " unseen" : ""}`}
@@ -83,13 +83,13 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
         kind,
         listTime(call.startedAt),
         length ? durationWords(length) : null,
-        call.flags.length ? `flagged ${call.flags.map((f) => f.label).join(", ")}` : null,
+        flags.length ? `flagged ${flags.map((f) => f.label).join(", ")}` : null,
         meeting ? `${meeting.status === "pending" ? "meeting to confirm" : "meeting confirmed"}, ${meetingTime(meeting.startsAt ?? "")}` : null,
       ]
         .filter(Boolean)
         .join(", ")}
     >
-      <KindGlyph kind={call.kind} />
+      <KindGlyph kind={shownKind(call)} />
       <div className="row-main">
         <div className="row-name">
           <strong>{title}</strong>
@@ -120,12 +120,20 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
             </span>
           </span>
         ) : null}
-        <Flags flags={call.flags} limit={2} />
+        <Flags flags={flags} limit={2} />
       </div>
       <div className="row-meta">
         <div className="time num">{clockTime(call.startedAt)}</div>
         {length ? <div className="num">{formatDuration(length)}</div> : null}
-        {unseen ? <span className="unseen-dot" aria-hidden="true" /> : null}
+        <div className="row-marks">
+          {/* A flagged call is marked in the right column too, so it stands out while scanning. */}
+          {flags.length ? (
+            <span className="flag-mark" aria-hidden="true">
+              <Icon name="flag" size={15} />
+            </span>
+          ) : null}
+          {unseen ? <span className="unseen-dot" aria-hidden="true" /> : null}
+        </div>
       </div>
     </a>
   );
@@ -220,7 +228,6 @@ export function CallsPane({ filter, selectedId }: { filter: CallFilter; selected
           ))}
         </nav>
       </div>
-      {deferred || filter !== "all" ? null : <PendingHolds />}
       {!online && list.calls ? (
         <Notice icon="offline">
           You are offline. These calls are from {ago(list.updatedAt)}; new calls appear when you are back online.

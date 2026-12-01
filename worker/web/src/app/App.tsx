@@ -1,7 +1,8 @@
 // The app shell: navigation (a rail on desktop, tabs on a phone), the current view, the in-call bar and
 // incoming sheet that stay above every view, and the signed-out and error screens. Every destination,
 // Settings included, is a page; the only overlays are the incoming call, the in-call bar and the
-// microphone prompt.
+// microphone prompt. Calls and Settings share one layout: a list pane and the open item beside it on a
+// desktop, the list or the item on a phone.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useCalling, useHub } from "./hub";
@@ -12,7 +13,8 @@ import { CallDetailPane, NoCallSelected } from "../screens/CallDetail";
 import { VoicemailScreen } from "../screens/Voicemail";
 import { BlockedScreen } from "../screens/Blocked";
 import { KeypadScreen } from "../screens/Keypad";
-import { SECTION_INFO, SettingsScreen } from "../screens/Settings";
+import { MeetingsScreen, usePendingCount } from "../screens/booking";
+import { SECTION_INFO, SettingsNav, SettingsPanel } from "../screens/Settings";
 import { CallBar, IncomingSheet, MicPrompt } from "../screens/calling";
 import { Empty, Toasts } from "../ui/bits";
 import { Icon, type IconName } from "../ui/icons";
@@ -57,6 +59,8 @@ function titleOf(view: View): string {
       return "Call";
     case "voicemail":
       return "Voicemail";
+    case "meetings":
+      return "Meetings";
     case "blocked":
       return "Call screening";
     case "keypad":
@@ -87,6 +91,25 @@ function LineChip() {
     >
       <span className={`line-dot ${calling.line}`} aria-hidden="true" />
       {words[calling.line]}
+    </a>
+  );
+}
+
+/**
+ * The way to Meetings from every phone screen: a calendar in the top bar with the number of holds
+ * waiting for a decision. Hidden when the server reports no meetings.
+ */
+function MeetingsButton({ count, current }: { count: number | null; current: boolean }) {
+  if (count === null) return null;
+  const label = count === 0 ? "Meetings" : `Meetings, ${count} to confirm`;
+  return (
+    <a className="meetings-btn" href={hrefFor({ name: "meetings" })} onClick={link({ name: "meetings" })} aria-label={label} aria-current={current ? "page" : undefined}>
+      <Icon name="calendar" size={22} />
+      {count > 0 ? (
+        <span className="badge num" aria-hidden="true">
+          {count}
+        </span>
+      ) : null}
     </a>
   );
 }
@@ -184,17 +207,22 @@ function Shell() {
   const scrolled = useScrolled();
   const detailPane = useRef<HTMLDivElement>(null);
   const dest = destOf(view);
-  const twoPane = view.name === "calls" || view.name === "call";
+  const callsPane = view.name === "calls" || view.name === "call";
+  const settingsPane = view.name === "settings";
+  const twoPane = callsPane || settingsPane;
+  // On a phone the open item replaces its list.
+  const showDetail = view.name === "call" || (view.name === "settings" && view.section !== null);
   const hasBar = calling.call !== null && calling.call.phase !== "ringing_in";
   // The call list and voicemail stay loaded on every screen: the tab badge counts new voicemail, and
   // whatever opens next is already here.
   const all = useCallList("all");
   const voicemail = useCallList("voicemail");
   const newVoicemail = voicemail.calls?.filter((c) => c.seen === false).length ?? 0;
+  const pendingMeetings = usePendingCount();
   const keptIds = [...new Set([...(all.calls ?? []), ...(voicemail.calls ?? [])].map((c) => c.id))];
   usePrefetch(all.calls !== null && !all.stale, keptIds);
   useScrollMemory(view, detailPane);
-  useListKeys(twoPane);
+  useListKeys(callsPane);
 
   useEffect(() => {
     // The preview keeps its one title ("Comms Hub Preview"), which its host shows.
@@ -220,15 +248,18 @@ function Shell() {
   if (twoPane) {
     content = (
       <>
-        {/* One main landmark: the list, or the open call. The element stays the same, so the list keeps
-            its scroll when a call opens beside it. */}
-        <div className="main pane-list" role={view.name === "call" ? "region" : "main"} aria-label={view.name === "call" ? "Calls" : undefined}>
-          {view.name === "call" ? null : <Toasts />}
-          <CallsPane filter={view.name === "calls" ? view.filter : "all"} selectedId={view.name === "call" ? view.id : null} />
+        {/* One main landmark: the list, or the open item. The elements stay the same, so the list keeps
+            its scroll when an item opens beside it. */}
+        <div className="main pane-list" role={showDetail ? "region" : "main"} aria-label={showDetail ? (callsPane ? "Calls" : "Settings sections") : undefined}>
+          {showDetail ? null : <Toasts />}
+          {view.name === "calls" || view.name === "call" ? <CallsPane filter={view.name === "calls" ? view.filter : "all"} selectedId={view.name === "call" ? view.id : null} /> : null}
+          {view.name === "settings" ? <SettingsNav section={view.section} /> : null}
         </div>
-        <div className="main pane-detail" ref={detailPane} role={view.name === "call" ? "main" : "region"} aria-label={view.name === "call" ? undefined : "Call details"}>
-          {view.name === "call" ? <Toasts /> : null}
-          {view.name === "call" ? <CallDetailPane key={view.id} id={view.id} /> : <NoCallSelected />}
+        <div className="main pane-detail" ref={detailPane} role={showDetail ? "main" : "region"} aria-label={showDetail ? undefined : callsPane ? "Call details" : "Settings section"}>
+          {showDetail ? <Toasts /> : null}
+          {view.name === "call" ? <CallDetailPane key={view.id} id={view.id} /> : null}
+          {view.name === "calls" ? <NoCallSelected /> : null}
+          {view.name === "settings" ? <SettingsPanel section={view.section} /> : null}
         </div>
       </>
     );
@@ -237,9 +268,9 @@ function Shell() {
       <main className="main">
         <Toasts />
         {view.name === "voicemail" ? <VoicemailScreen /> : null}
+        {view.name === "meetings" ? <MeetingsScreen /> : null}
         {view.name === "blocked" ? <BlockedScreen list={view.list} /> : null}
         {view.name === "keypad" ? <KeypadScreen initial={view.number} /> : null}
-        {view.name === "settings" ? <SettingsScreen section={view.section} /> : null}
         {view.name === "notFound" ? <NotFound /> : null}
       </main>
     );
@@ -253,7 +284,7 @@ function Shell() {
         : null;
 
   return (
-    <div className={`app${twoPane ? "" : " single"}${hasBar ? " has-callbar" : ""}`} data-view={view.name} data-section={view.name === "settings" ? (view.section ?? "") : undefined}>
+    <div className={`app${twoPane ? "" : " single"}${showDetail ? " show-detail" : ""}${hasBar ? " has-callbar" : ""}`} data-view={view.name}>
       {__PREVIEW__ ? (
         <aside className="preview-ribbon" aria-label="Preview">
           Preview with made-up calls; nothing here is real
@@ -261,7 +292,7 @@ function Shell() {
       ) : null}
       <nav className="rail" aria-label="Main">
         <Wordmark />
-        {DESTS.map((d) => (
+        {DESTS.slice(0, 4).map((d) => (
           <a key={d.id} className="rail-link" href={hrefFor(d.view)} aria-current={dest === d.id ? "page" : undefined} onClick={link(d.view)}>
             <Icon name={d.icon} /> {d.label}
             {d.id === "voicemail" && newVoicemail > 0 ? (
@@ -272,6 +303,24 @@ function Shell() {
                 </span>
               </>
             ) : null}
+          </a>
+        ))}
+        {pendingMeetings !== null ? (
+          <a className="rail-link" href={hrefFor({ name: "meetings" })} aria-current={view.name === "meetings" ? "page" : undefined} onClick={link({ name: "meetings" })}>
+            <Icon name="calendar" /> Meetings
+            {pendingMeetings > 0 ? (
+              <>
+                <span className="sr-only">, {pendingMeetings} to confirm</span>
+                <span className="count num" aria-hidden="true">
+                  {pendingMeetings}
+                </span>
+              </>
+            ) : null}
+          </a>
+        ) : null}
+        {DESTS.slice(4).map((d) => (
+          <a key={d.id} className="rail-link" href={hrefFor(d.view)} aria-current={dest === d.id ? "page" : undefined} onClick={link(d.view)}>
+            <Icon name={d.icon} /> {d.label}
           </a>
         ))}
         <div className="rail-foot">
@@ -289,6 +338,7 @@ function Shell() {
         {backTo ? <span className="topbar-fill" /> : <h1 className="title">{titleOf(view)}</h1>}
         {/* A settings section's page heading is an h2 under the hidden list's h1; this names the page. */}
         {view.name === "settings" && view.section ? <h1 className="sr-only">{`Settings: ${titleOf(view)}`}</h1> : null}
+        <MeetingsButton count={pendingMeetings} current={view.name === "meetings"} />
         <LineChip />
       </header>
 

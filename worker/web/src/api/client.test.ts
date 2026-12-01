@@ -46,7 +46,7 @@ describe("httpApi", () => {
 
   it("reads a planned endpoint the Worker does not have yet as not available", async () => {
     stub(new Response(JSON.stringify({ error: { code: "not_found", message: "x" } }), { status: 404 }));
-    await expect(httpApi.pendingBookings()).resolves.toBeNull();
+    await expect(httpApi.bookings()).resolves.toBeNull();
     stub(new Response("", { status: 404 }));
     await expect(httpApi.voicemailList()).resolves.toBeNull();
     stub(new Response("", { status: 404 }));

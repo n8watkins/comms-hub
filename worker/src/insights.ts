@@ -5,6 +5,7 @@ import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
 import { readLimitConfig } from "./limits";
 import type { InsightEvent } from "./summary";
 import { composeSummaryEmail } from "./summaryemail";
+import { summaryExtras } from "./google/routes";
 
 /** A claim older than this is assumed abandoned (the Worker died mid-send) and may be retaken. */
 export const CLAIM_TTL_MS = 2 * 60 * 1000;
@@ -12,7 +13,8 @@ export const CLAIM_TTL_MS = 2 * 60 * 1000;
 export type InsightOutcome = "emailed" | "duplicate" | "no-results";
 
 export async function handleInsight(
-  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET" | "ASSISTANT_NAME" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_LIMIT_CENTS" | "MONTHLY_LIMIT_CENTS">,
+  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET" | "ASSISTANT_NAME" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_LIMIT_CENTS" | "MONTHLY_LIMIT_CENTS"> &
+    Parameters<typeof summaryExtras>[0],
   event: InsightEvent,
   /** This Worker's own origin, used for the "Block this number" link in the email. */
   origin: string,
@@ -67,6 +69,7 @@ export async function handleInsight(
     viewUrl,
     centsPerMinute: readLimitConfig(env).centsPerMinute,
     assistantName: env.ASSISTANT_NAME,
+    extras: await summaryExtras(env, origin, storedMatch, summary),
   });
   try {
     await env.EMAIL.send({

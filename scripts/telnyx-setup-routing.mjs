@@ -1,18 +1,19 @@
 // Points one phone number at the Comms Hub call Worker and sets up the call summary.
 // Run with: pass-env run -- node scripts/telnyx-setup-routing.mjs <Worker base URL> <last 4 digits of the number>
 // Example base URL: https://comms-hub-calls.<your-subdomain>.workers.dev (https only, no trailing path).
-// Needs TELNYX_API_KEY and WEBHOOK_TOKEN (the same value the Worker has as its WEBHOOK_TOKEN secret).
-// Safe to run again: everything is found by name and updated, never duplicated.
+// Needs TELNYX_API_KEY. Safe to run again: everything is found by name and updated, never duplicated.
 //
 // What it does, in order:
-//   1. Creates or updates the TeXML application "N8 Builds Calls": voice URL and status callback on the Worker.
+//   1. Creates or updates the Voice API (Call Control) application "N8 Builds Calls": webhook API version 2,
+//      every event sent to the Worker's /telnyx/events (Telnyx signs them; the Worker checks the signature).
 //   2. Creates or updates the insight "N8 Builds Call Summary" (a JSON schema for the owner's summary email).
 //   3. Creates or updates the insight group "N8 Builds Call Summaries" whose webhook is the Worker's /telnyx/insight,
 //      and puts the insight in it.
 //   4. Attaches the insight group to the assistant "N8 Builds Receptionist" (it must already exist).
-//   5. Points the number at the TeXML application (the Worker then decides: assistant or voicemail).
+//   5. Points the number at the Call Control application (the Worker then decides: assistant or voicemail).
 //   6. Reads everything back and exits non-zero if anything is not as intended.
 // To undo step 5, run scripts/telnyx-setup-receptionist.mjs <last4>, which points the number straight at the assistant again.
+// No outbound voice profile is set: the application only receives and answers inbound calls.
 
 const BASE = "https://api.telnyx.com/v2";
 const APP_NAME = "N8 Builds Calls";
@@ -21,7 +22,6 @@ const GROUP_NAME = "N8 Builds Call Summaries";
 const ASSISTANT_NAME = "N8 Builds Receptionist";
 
 const key = process.env.TELNYX_API_KEY;
-const token = process.env.WEBHOOK_TOKEN;
 const [rawBase, last4] = process.argv.slice(2);
 
 let workerBase;
@@ -32,9 +32,9 @@ try {
 } catch {
   workerBase = null;
 }
-if (!key || !token || !workerBase || !/^\d{4}$/.test(last4 ?? "")) {
+if (!key || !workerBase || !/^\d{4}$/.test(last4 ?? "")) {
   console.error("Usage: pass-env run -- node scripts/telnyx-setup-routing.mjs <https Worker base URL> <last4>");
-  console.error("Needs TELNYX_API_KEY and WEBHOOK_TOKEN in the environment (see .env.pass).");
+  console.error("Needs TELNYX_API_KEY in the environment (see .env.pass).");
   process.exit(1);
 }
 
@@ -66,38 +66,34 @@ async function call(method, path, body) {
 }
 
 const asList = (value) => (Array.isArray(value) ? value : (value?.data ?? []));
-const redact = (url) => url.replace(token, "***");
 let failed = false;
 function check(label, ok, detail = "") {
   if (!ok) failed = true;
   console.log(`  ${ok ? "OK      " : "NOT SET "} ${label}${detail ? `: ${detail}` : ""}`);
 }
 
-const voiceUrl = `${workerBase}/telnyx/voice?k=${token}`;
-const statusUrl = `${workerBase}/telnyx/status?k=${token}`;
-// Telnyx signs insight webhooks with its Ed25519 key, so this URL needs no token.
+const eventsUrl = `${workerBase}/telnyx/events`;
+// Telnyx signs insight webhooks with its Ed25519 key, just like call events.
 const insightUrl = `${workerBase}/telnyx/insight`;
 
-// 1. TeXML application.
+// 1. Voice API (Call Control) application.
 const appBody = {
-  friendly_name: APP_NAME,
+  application_name: APP_NAME,
   active: true,
-  voice_url: voiceUrl,
-  voice_method: "post",
-  status_callback: statusUrl,
-  status_callback_method: "post",
+  webhook_event_url: eventsUrl,
+  webhook_api_version: "2",
 };
-const apps = asList(await call("GET", "/texml_applications?page[size]=250"));
-const existingApp = apps.find((a) => a.friendly_name === APP_NAME);
+const apps = asList(await call("GET", "/call_control_applications?page[size]=250"));
+const existingApp = apps.find((a) => a.application_name === APP_NAME);
 let appId;
 if (existingApp) {
   appId = existingApp.id;
-  await call("PATCH", `/texml_applications/${appId}`, appBody);
-  console.log(`TeXML application updated: ${appId}`);
+  await call("PATCH", `/call_control_applications/${appId}`, appBody);
+  console.log(`Call Control application updated: ${appId}`);
 } else {
-  const created = await call("POST", "/texml_applications", appBody);
+  const created = await call("POST", "/call_control_applications", appBody);
   appId = created.id;
-  console.log(`TeXML application created: ${appId}`);
+  console.log(`Call Control application created: ${appId}`);
 }
 
 // 2. Insight: what the owner wants to know about each call.
@@ -183,7 +179,7 @@ if (!assistant) {
 await call("POST", `/ai/assistants/${assistant.id}`, { insight_settings: { insight_group_id: groupId } });
 console.log(`Insight group attached to assistant ${assistant.id}.`);
 
-// 5. Point the number at the TeXML application.
+// 5. Point the number at the Call Control application.
 const numbers = asList(await call("GET", "/phone_numbers?page[size]=50"));
 const number = numbers.find((n) => n.phone_number.endsWith(last4));
 if (!number) {
@@ -199,11 +195,10 @@ if (String(number.connection_id) !== String(appId)) {
 
 // 6. Read everything back.
 console.log("Read back:");
-const appAfter = await call("GET", `/texml_applications/${appId}`);
-check("TeXML app voice URL", appAfter.voice_url === voiceUrl, redact(appAfter.voice_url ?? "missing"));
-check("TeXML app voice method", String(appAfter.voice_method).toLowerCase() === "post", appAfter.voice_method);
-check("TeXML app status callback", appAfter.status_callback === statusUrl, redact(appAfter.status_callback ?? "missing"));
-check("TeXML app active", appAfter.active !== false);
+const appAfter = await call("GET", `/call_control_applications/${appId}`);
+check("Application webhook URL", appAfter.webhook_event_url === eventsUrl, appAfter.webhook_event_url ?? "missing");
+check("Application webhook API version", String(appAfter.webhook_api_version) === "2", String(appAfter.webhook_api_version));
+check("Application active", appAfter.active !== false);
 
 const groupAfter = await call("GET", `/ai/conversations/insight-groups/${groupId}`);
 check("Insight group webhook", groupAfter.webhook === insightUrl, groupAfter.webhook ?? "missing");
@@ -224,7 +219,7 @@ check(
 
 const numberAfter = await call("GET", `/phone_numbers/${number.id}`);
 check(
-  `Number ...${last4} points at the TeXML app`,
+  `Number ...${last4} points at the Call Control app`,
   String(numberAfter.connection_id) === String(appId),
   `${numberAfter.connection_id || "nothing"} (${numberAfter.connection_name ?? "no name"})`,
 );

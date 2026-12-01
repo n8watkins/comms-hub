@@ -1,0 +1,1863 @@
+{
+ "capturedAt": "2026-12-01T08:40:25.639Z",
+ "session": {
+  "signedInAs": {
+   "kind": "access",
+   "email": "owner@example.test"
+  },
+  "assistantName": "Hazel",
+  "calling": {
+   "configured": true
+  }
+ },
+ "status": {
+  "worker": {
+   "versionId": "7a348654-6528-4a74-a83a-e2bfa6335fc9",
+   "versionTag": null,
+   "deployedAt": "2026-12-01T08:40:23.731Z"
+  },
+  "telnyx": {
+   "lastEventAt": "2026-12-01T08:30:14.017Z",
+   "seenRecently": true
+  },
+  "spend": {
+   "timeZone": "America/Los_Angeles",
+   "centsPerMinute": 5.7,
+   "today": {
+    "period": "2026-12-01",
+    "calls": 1,
+    "minutes": 4,
+    "cents": 22.8,
+    "limitCents": 300,
+    "over": false
+   },
+   "month": {
+    "period": "2026-12",
+    "calls": 1,
+    "minutes": 4,
+    "cents": 22.8,
+    "limitCents": 2500,
+    "over": false
+   },
+   "limitReached": null
+  },
+  "ringing": {
+   "mode": "app_then_cell",
+   "quietStart": "21:00",
+   "quietEnd": "08:00",
+   "doNotDisturb": false
+  },
+  "calling": {
+   "configured": true
+  }
+ },
+ "calls": {
+  "all": [
+   {
+    "id": "demo-0001-recruiter",
+    "from": "+12135550142",
+    "callerIdName": "CONTOSO TALENT",
+    "name": "Priya Sample",
+    "organization": "Contoso Talent",
+    "callerType": "recruiter",
+    "callerTypeLabel": "Recruiter",
+    "gist": "Recruiter with a senior full-stack contract at Northwind Health; wants a 20-minute screen this week.",
+    "startedAt": "2026-12-01T08:26:14.017Z",
+    "durationSecs": 214,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-h001-answered",
+    "from": "+19495550121",
+    "callerIdName": null,
+    "name": "Marco Example",
+    "organization": "Fabrikam Dental",
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T08:02:25.639Z",
+    "durationSecs": 412,
+    "route": "human",
+    "kind": "human",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0002-voicemail",
+    "from": "+13105550117",
+    "callerIdName": "DANA FICTIVE",
+    "name": "DANA FICTIVE",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T07:28:14.017Z",
+    "durationSecs": 52,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": "daily_limit",
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 38
+   },
+   {
+    "id": "demo-0003-sales",
+    "from": "+18005550163",
+    "callerIdName": "TAILSPIN MEDIA",
+    "name": "TAILSPIN MEDIA",
+    "organization": "Tailspin Media",
+    "callerType": "sales",
+    "callerTypeLabel": "Sales",
+    "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
+    "startedAt": "2026-12-01T06:29:14.017Z",
+    "durationSecs": 41,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "sales_pitch",
+      "label": "Sales pitch"
+     },
+     {
+      "code": "refused_to_identify",
+      "label": "Would not say who they are"
+     }
+    ],
+    "isSpam": true,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0004-missed",
+    "from": "+16195550108",
+    "callerIdName": null,
+    "name": null,
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T05:15:14.017Z",
+    "durationSecs": 6,
+    "route": "voicemail",
+    "kind": "missed",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0005-blocked",
+    "from": "+18885550134",
+    "callerIdName": "SPAM LIKELY",
+    "name": "SPAM LIKELY",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T04:32:14.017Z",
+    "durationSecs": 0,
+    "route": "blocked",
+    "kind": "blocked",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0006-client",
+    "from": "+19495550121",
+    "callerIdName": null,
+    "name": "Marco Example",
+    "organization": "Fabrikam Dental",
+    "callerType": "client",
+    "callerTypeLabel": "Client",
+    "gist": "Dental office wants their booking site rebuilt before a February launch.",
+    "startedAt": "2026-11-30T06:40:14.017Z",
+    "durationSecs": 287,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-h002-answered",
+    "from": "+14155550166",
+    "callerIdName": "S TESTWELL",
+    "name": "S TESTWELL",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-30T05:40:25.639Z",
+    "durationSecs": 1268,
+    "route": "human",
+    "kind": "human",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0007-voicemail-spam",
+    "from": "+17025550188",
+    "callerIdName": "SPAM LIKELY",
+    "name": "SPAM LIKELY",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-30T03:40:14.017Z",
+    "durationSecs": 31,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 17
+   },
+   {
+    "id": "demo-0008-meetup",
+    "from": "+17145550176",
+    "callerIdName": null,
+    "name": "Jordan Placeholder",
+    "organization": null,
+    "callerType": "meetup_contact",
+    "callerTypeLabel": "Meetup contact",
+    "gist": "Met at a JavaScript meetup; wants to compare notes on Cloudflare Workers.",
+    "startedAt": "2026-11-29T06:40:14.017Z",
+    "durationSecs": 133,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0009-official",
+    "from": "+19515550102",
+    "callerIdName": null,
+    "name": "Records Office",
+    "organization": "A county records office (as stated)",
+    "callerType": "other",
+    "callerTypeLabel": "Call",
+    "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
+    "startedAt": "2026-11-29T03:40:14.017Z",
+    "durationSecs": 96,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "legal_or_official",
+      "label": "Legal or official"
+     },
+     {
+      "code": "claimed_authority_or_urgency",
+      "label": "Claimed authority or urgency"
+     }
+    ],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0010-wrong",
+    "from": "+15625550139",
+    "callerIdName": null,
+    "name": null,
+    "organization": null,
+    "callerType": "other",
+    "callerTypeLabel": "Call",
+    "gist": "Looking for a pizza place; wrong number.",
+    "startedAt": "2026-11-28T05:40:14.017Z",
+    "durationSecs": 22,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "wrong_number",
+      "label": "Wrong number"
+     }
+    ],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0011-collab",
+    "from": "+14155550166",
+    "callerIdName": null,
+    "name": "Sam Testwell",
+    "organization": "Open source maintainer",
+    "callerType": "collaborator",
+    "callerTypeLabel": "Collaborator",
+    "gist": "Wants to co-maintain the Telnyx webhook library and split the release work.",
+    "startedAt": "2026-11-27T06:40:14.017Z",
+    "durationSecs": 178,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0012-voicemail",
+    "from": "+16265550191",
+    "callerIdName": "L DEMOWSKI",
+    "name": "L DEMOWSKI",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-26T06:40:14.017Z",
+    "durationSecs": 64,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": "assistant_start_failed",
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 49
+   },
+   {
+    "id": "demo-0013-robocall",
+    "from": "+18665550110",
+    "callerIdName": null,
+    "name": null,
+    "organization": null,
+    "callerType": "robocall_or_scam",
+    "callerTypeLabel": "Robocall",
+    "gist": "Recorded message about a vehicle warranty.",
+    "startedAt": "2026-11-25T02:40:14.017Z",
+    "durationSecs": 18,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "robocall",
+      "label": "Robocall"
+     },
+     {
+      "code": "possible_ai_caller",
+      "label": "Possible AI caller"
+     }
+    ],
+    "isSpam": true,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0014-personal",
+    "from": "+17605550145",
+    "callerIdName": null,
+    "name": "Alex Sampleton",
+    "organization": null,
+    "callerType": "personal",
+    "callerTypeLabel": "Personal",
+    "gist": "Old classmate saying hello; no rush to call back.",
+    "startedAt": "2026-11-24T04:40:14.017Z",
+    "durationSecs": 65,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0015-blocked",
+    "from": "+18885550134",
+    "callerIdName": "SPAM LIKELY",
+    "name": "SPAM LIKELY",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-23T10:40:14.017Z",
+    "durationSecs": 0,
+    "route": "blocked",
+    "kind": "blocked",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   }
+  ],
+  "missed": [
+   {
+    "id": "demo-0002-voicemail",
+    "from": "+13105550117",
+    "callerIdName": "DANA FICTIVE",
+    "name": "DANA FICTIVE",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T07:28:14.017Z",
+    "durationSecs": 52,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": "daily_limit",
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 38
+   },
+   {
+    "id": "demo-0004-missed",
+    "from": "+16195550108",
+    "callerIdName": null,
+    "name": null,
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T05:15:14.017Z",
+    "durationSecs": 6,
+    "route": "voicemail",
+    "kind": "missed",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0007-voicemail-spam",
+    "from": "+17025550188",
+    "callerIdName": "SPAM LIKELY",
+    "name": "SPAM LIKELY",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-30T03:40:14.017Z",
+    "durationSecs": 31,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 17
+   },
+   {
+    "id": "demo-0012-voicemail",
+    "from": "+16265550191",
+    "callerIdName": "L DEMOWSKI",
+    "name": "L DEMOWSKI",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-26T06:40:14.017Z",
+    "durationSecs": 64,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": "assistant_start_failed",
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 49
+   }
+  ],
+  "voicemail": [
+   {
+    "id": "demo-0002-voicemail",
+    "from": "+13105550117",
+    "callerIdName": "DANA FICTIVE",
+    "name": "DANA FICTIVE",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T07:28:14.017Z",
+    "durationSecs": 52,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": "daily_limit",
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 38
+   },
+   {
+    "id": "demo-0007-voicemail-spam",
+    "from": "+17025550188",
+    "callerIdName": "SPAM LIKELY",
+    "name": "SPAM LIKELY",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-30T03:40:14.017Z",
+    "durationSecs": 31,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 17
+   },
+   {
+    "id": "demo-0012-voicemail",
+    "from": "+16265550191",
+    "callerIdName": "L DEMOWSKI",
+    "name": "L DEMOWSKI",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-26T06:40:14.017Z",
+    "durationSecs": 64,
+    "route": "voicemail",
+    "kind": "voicemail",
+    "fallbackReason": "assistant_start_failed",
+    "flags": [],
+    "isSpam": false,
+    "audio": "ready",
+    "recordingSecs": 49
+   }
+  ],
+  "assistant": [
+   {
+    "id": "demo-0001-recruiter",
+    "from": "+12135550142",
+    "callerIdName": "CONTOSO TALENT",
+    "name": "Priya Sample",
+    "organization": "Contoso Talent",
+    "callerType": "recruiter",
+    "callerTypeLabel": "Recruiter",
+    "gist": "Recruiter with a senior full-stack contract at Northwind Health; wants a 20-minute screen this week.",
+    "startedAt": "2026-12-01T08:26:14.017Z",
+    "durationSecs": 214,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0003-sales",
+    "from": "+18005550163",
+    "callerIdName": "TAILSPIN MEDIA",
+    "name": "TAILSPIN MEDIA",
+    "organization": "Tailspin Media",
+    "callerType": "sales",
+    "callerTypeLabel": "Sales",
+    "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
+    "startedAt": "2026-12-01T06:29:14.017Z",
+    "durationSecs": 41,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "sales_pitch",
+      "label": "Sales pitch"
+     },
+     {
+      "code": "refused_to_identify",
+      "label": "Would not say who they are"
+     }
+    ],
+    "isSpam": true,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0006-client",
+    "from": "+19495550121",
+    "callerIdName": null,
+    "name": "Marco Example",
+    "organization": "Fabrikam Dental",
+    "callerType": "client",
+    "callerTypeLabel": "Client",
+    "gist": "Dental office wants their booking site rebuilt before a February launch.",
+    "startedAt": "2026-11-30T06:40:14.017Z",
+    "durationSecs": 287,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0008-meetup",
+    "from": "+17145550176",
+    "callerIdName": null,
+    "name": "Jordan Placeholder",
+    "organization": null,
+    "callerType": "meetup_contact",
+    "callerTypeLabel": "Meetup contact",
+    "gist": "Met at a JavaScript meetup; wants to compare notes on Cloudflare Workers.",
+    "startedAt": "2026-11-29T06:40:14.017Z",
+    "durationSecs": 133,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0009-official",
+    "from": "+19515550102",
+    "callerIdName": null,
+    "name": "Records Office",
+    "organization": "A county records office (as stated)",
+    "callerType": "other",
+    "callerTypeLabel": "Call",
+    "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
+    "startedAt": "2026-11-29T03:40:14.017Z",
+    "durationSecs": 96,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "legal_or_official",
+      "label": "Legal or official"
+     },
+     {
+      "code": "claimed_authority_or_urgency",
+      "label": "Claimed authority or urgency"
+     }
+    ],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0010-wrong",
+    "from": "+15625550139",
+    "callerIdName": null,
+    "name": null,
+    "organization": null,
+    "callerType": "other",
+    "callerTypeLabel": "Call",
+    "gist": "Looking for a pizza place; wrong number.",
+    "startedAt": "2026-11-28T05:40:14.017Z",
+    "durationSecs": 22,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "wrong_number",
+      "label": "Wrong number"
+     }
+    ],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0011-collab",
+    "from": "+14155550166",
+    "callerIdName": null,
+    "name": "Sam Testwell",
+    "organization": "Open source maintainer",
+    "callerType": "collaborator",
+    "callerTypeLabel": "Collaborator",
+    "gist": "Wants to co-maintain the Telnyx webhook library and split the release work.",
+    "startedAt": "2026-11-27T06:40:14.017Z",
+    "durationSecs": 178,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0013-robocall",
+    "from": "+18665550110",
+    "callerIdName": null,
+    "name": null,
+    "organization": null,
+    "callerType": "robocall_or_scam",
+    "callerTypeLabel": "Robocall",
+    "gist": "Recorded message about a vehicle warranty.",
+    "startedAt": "2026-11-25T02:40:14.017Z",
+    "durationSecs": 18,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "robocall",
+      "label": "Robocall"
+     },
+     {
+      "code": "possible_ai_caller",
+      "label": "Possible AI caller"
+     }
+    ],
+    "isSpam": true,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0014-personal",
+    "from": "+17605550145",
+    "callerIdName": null,
+    "name": "Alex Sampleton",
+    "organization": null,
+    "callerType": "personal",
+    "callerTypeLabel": "Personal",
+    "gist": "Old classmate saying hello; no rush to call back.",
+    "startedAt": "2026-11-24T04:40:14.017Z",
+    "durationSecs": 65,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   }
+  ],
+  "human": [
+   {
+    "id": "demo-h001-answered",
+    "from": "+19495550121",
+    "callerIdName": null,
+    "name": "Marco Example",
+    "organization": "Fabrikam Dental",
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T08:02:25.639Z",
+    "durationSecs": 412,
+    "route": "human",
+    "kind": "human",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-h002-answered",
+    "from": "+14155550166",
+    "callerIdName": "S TESTWELL",
+    "name": "S TESTWELL",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-30T05:40:25.639Z",
+    "durationSecs": 1268,
+    "route": "human",
+    "kind": "human",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   }
+  ],
+  "blocked": [
+   {
+    "id": "demo-0005-blocked",
+    "from": "+18885550134",
+    "callerIdName": "SPAM LIKELY",
+    "name": "SPAM LIKELY",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-12-01T04:32:14.017Z",
+    "durationSecs": 0,
+    "route": "blocked",
+    "kind": "blocked",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0015-blocked",
+    "from": "+18885550134",
+    "callerIdName": "SPAM LIKELY",
+    "name": "SPAM LIKELY",
+    "organization": null,
+    "callerType": null,
+    "callerTypeLabel": null,
+    "gist": null,
+    "startedAt": "2026-11-23T10:40:14.017Z",
+    "durationSecs": 0,
+    "route": "blocked",
+    "kind": "blocked",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   }
+  ],
+  "flagged": [
+   {
+    "id": "demo-0003-sales",
+    "from": "+18005550163",
+    "callerIdName": "TAILSPIN MEDIA",
+    "name": "TAILSPIN MEDIA",
+    "organization": "Tailspin Media",
+    "callerType": "sales",
+    "callerTypeLabel": "Sales",
+    "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
+    "startedAt": "2026-12-01T06:29:14.017Z",
+    "durationSecs": 41,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "sales_pitch",
+      "label": "Sales pitch"
+     },
+     {
+      "code": "refused_to_identify",
+      "label": "Would not say who they are"
+     }
+    ],
+    "isSpam": true,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0009-official",
+    "from": "+19515550102",
+    "callerIdName": null,
+    "name": "Records Office",
+    "organization": "A county records office (as stated)",
+    "callerType": "other",
+    "callerTypeLabel": "Call",
+    "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
+    "startedAt": "2026-11-29T03:40:14.017Z",
+    "durationSecs": 96,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "legal_or_official",
+      "label": "Legal or official"
+     },
+     {
+      "code": "claimed_authority_or_urgency",
+      "label": "Claimed authority or urgency"
+     }
+    ],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0010-wrong",
+    "from": "+15625550139",
+    "callerIdName": null,
+    "name": null,
+    "organization": null,
+    "callerType": "other",
+    "callerTypeLabel": "Call",
+    "gist": "Looking for a pizza place; wrong number.",
+    "startedAt": "2026-11-28T05:40:14.017Z",
+    "durationSecs": 22,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "wrong_number",
+      "label": "Wrong number"
+     }
+    ],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0013-robocall",
+    "from": "+18665550110",
+    "callerIdName": null,
+    "name": null,
+    "organization": null,
+    "callerType": "robocall_or_scam",
+    "callerTypeLabel": "Robocall",
+    "gist": "Recorded message about a vehicle warranty.",
+    "startedAt": "2026-11-25T02:40:14.017Z",
+    "durationSecs": 18,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [
+     {
+      "code": "robocall",
+      "label": "Robocall"
+     },
+     {
+      "code": "possible_ai_caller",
+      "label": "Possible AI caller"
+     }
+    ],
+    "isSpam": true,
+    "audio": "none",
+    "recordingSecs": null
+   }
+  ]
+ },
+ "details": {
+  "demo-0001-recruiter": {
+   "id": "demo-0001-recruiter",
+   "from": "+12135550142",
+   "callerIdName": "CONTOSO TALENT",
+   "name": "Priya Sample",
+   "organization": "Contoso Talent",
+   "callerType": "recruiter",
+   "callerTypeLabel": "Recruiter",
+   "gist": "Recruiter with a senior full-stack contract at Northwind Health; wants a 20-minute screen this week.",
+   "startedAt": "2026-12-01T08:26:14.017Z",
+   "durationSecs": 214,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-12-01T08:26:17.017Z",
+   "screening": "clear",
+   "endedBy": "message_taken",
+   "summary": {
+    "gist": "Recruiter with a senior full-stack contract at Northwind Health; wants a 20-minute screen this week.",
+    "nextStep": "Call Priya back before Thursday to book the screen.",
+    "facts": [
+     {
+      "label": "Role",
+      "value": "Senior full-stack engineer, six-month contract"
+     },
+     {
+      "label": "Hiring company",
+      "value": "Northwind Health"
+     },
+     {
+      "label": "Where",
+      "value": "Hybrid, two days in Irvine"
+     },
+     {
+      "label": "Type",
+      "value": "Contract to hire"
+     },
+     {
+      "label": "Pay",
+      "value": "$85 to $95 an hour"
+     },
+     {
+      "label": "Good times",
+      "value": "Weekdays after 2 PM Pacific"
+     },
+     {
+      "label": "Reach them",
+      "value": "(213) 555-0142 or priya@contoso-talent.example"
+     }
+    ],
+    "missing": [
+     "start date"
+    ],
+    "blockFirst": false
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, you've reached N8 Builds. This is Hazel, the assistant. Who's calling?",
+     "at": "2026-12-01T08:26:16.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Hi Hazel, this is Priya from Contoso Talent. I'm calling about a contract role.",
+     "at": "2026-12-01T08:26:22.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "Thanks, Priya. What's the role, and who is it with?",
+     "at": "2026-12-01T08:26:28.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Senior full-stack engineer at Northwind Health. It's six months, contract to hire, hybrid two days a week in Irvine.",
+     "at": "2026-12-01T08:26:36.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "Got it. Did they share a pay range?",
+     "at": "2026-12-01T08:26:48.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Eighty-five to ninety-five an hour, depending on experience.",
+     "at": "2026-12-01T08:26:52.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "And what would you like the team to do next?",
+     "at": "2026-12-01T08:27:00.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "I'd love a quick twenty-minute screen this week. Weekdays after two Pacific work best.",
+     "at": "2026-12-01T08:27:05.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "I'll pass that on. Is this number the best way to reach you?",
+     "at": "2026-12-01T08:27:17.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Yes, or email priya at contoso-talent dot example.",
+     "at": "2026-12-01T08:27:22.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "Perfect. Someone will get back to you. Thanks for calling.",
+     "at": "2026-12-01T08:27:30.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0002-voicemail": {
+   "id": "demo-0002-voicemail",
+   "from": "+13105550117",
+   "callerIdName": "DANA FICTIVE",
+   "name": "DANA FICTIVE",
+   "organization": null,
+   "callerType": null,
+   "callerTypeLabel": null,
+   "gist": null,
+   "startedAt": "2026-12-01T07:28:14.017Z",
+   "durationSecs": 52,
+   "route": "voicemail",
+   "kind": "voicemail",
+   "fallbackReason": "daily_limit",
+   "flags": [],
+   "isSpam": false,
+   "audio": "ready",
+   "recordingSecs": 38,
+   "to": "+15555550199",
+   "answeredAt": "2026-12-01T07:28:19.017Z",
+   "screening": "clear",
+   "endedBy": null,
+   "summary": null,
+   "transcript": [],
+   "blocked": false
+  },
+  "demo-0003-sales": {
+   "id": "demo-0003-sales",
+   "from": "+18005550163",
+   "callerIdName": "TAILSPIN MEDIA",
+   "name": "TAILSPIN MEDIA",
+   "organization": "Tailspin Media",
+   "callerType": "sales",
+   "callerTypeLabel": "Sales",
+   "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
+   "startedAt": "2026-12-01T06:29:14.017Z",
+   "durationSecs": 41,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [
+    {
+     "code": "sales_pitch",
+     "label": "Sales pitch"
+    },
+    {
+     "code": "refused_to_identify",
+     "label": "Would not say who they are"
+    }
+   ],
+   "isSpam": true,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-12-01T06:29:21.017Z",
+   "screening": "clear",
+   "endedBy": "assistant_ended_early",
+   "summary": {
+    "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
+    "nextStep": "Block this number if you do not want more calls from it.",
+    "facts": [
+     {
+      "label": "Wants",
+      "value": "To sell a business listing package"
+     },
+     {
+      "label": "Good times",
+      "value": ""
+     },
+     {
+      "label": "Reach them",
+      "value": ""
+     }
+    ],
+    "missing": [
+     "caller's name"
+    ],
+    "blockFirst": true
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, you've reached N8 Builds. This is Hazel. Who's calling?",
+     "at": "2026-12-01T06:29:15.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Hey there, we're updating the business listing for N8 Builds, can you confirm the owner's email?",
+     "at": "2026-12-01T06:29:20.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "I can't share contact details. Who are you with?",
+     "at": "2026-12-01T06:29:27.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "It's just a quick verification, it only takes a second.",
+     "at": "2026-12-01T06:29:32.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "I'll pass on that you called. Goodbye.",
+     "at": "2026-12-01T06:29:40.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0004-missed": {
+   "id": "demo-0004-missed",
+   "from": "+16195550108",
+   "callerIdName": null,
+   "name": null,
+   "organization": null,
+   "callerType": null,
+   "callerTypeLabel": null,
+   "gist": null,
+   "startedAt": "2026-12-01T05:15:14.017Z",
+   "durationSecs": 6,
+   "route": "voicemail",
+   "kind": "missed",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": null,
+   "screening": "flagged",
+   "endedBy": null,
+   "summary": null,
+   "transcript": [],
+   "blocked": false
+  },
+  "demo-0005-blocked": {
+   "id": "demo-0005-blocked",
+   "from": "+18885550134",
+   "callerIdName": "SPAM LIKELY",
+   "name": "SPAM LIKELY",
+   "organization": null,
+   "callerType": null,
+   "callerTypeLabel": null,
+   "gist": null,
+   "startedAt": "2026-12-01T04:32:14.017Z",
+   "durationSecs": 0,
+   "route": "blocked",
+   "kind": "blocked",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": null,
+   "screening": "clear",
+   "endedBy": null,
+   "summary": null,
+   "transcript": [],
+   "blocked": true
+  },
+  "demo-0006-client": {
+   "id": "demo-0006-client",
+   "from": "+19495550121",
+   "callerIdName": null,
+   "name": "Marco Example",
+   "organization": "Fabrikam Dental",
+   "callerType": "client",
+   "callerTypeLabel": "Client",
+   "gist": "Dental office wants their booking site rebuilt before a February launch.",
+   "startedAt": "2026-11-30T06:40:14.017Z",
+   "durationSecs": 287,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-30T06:40:19.017Z",
+   "screening": "clear",
+   "endedBy": "message_taken",
+   "summary": {
+    "gist": "Dental office wants their booking site rebuilt before a February launch.",
+    "nextStep": "Send Marco times for a discovery call on Tuesday or Wednesday morning.",
+    "facts": [
+     {
+      "label": "Wants",
+      "value": "A quote for a new website with online booking"
+     },
+     {
+      "label": "Good times",
+      "value": "Tuesday or Wednesday mornings"
+     },
+     {
+      "label": "Reach them",
+      "value": "(949) 555-0121"
+     }
+    ],
+    "missing": [
+     "budget"
+    ],
+    "blockFirst": false
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, you've reached N8 Builds. This is Hazel. How can I help?",
+     "at": "2026-11-30T06:40:16.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Hi, I'm Marco with Fabrikam Dental. We need our website rebuilt, with online booking.",
+     "at": "2026-11-30T06:40:21.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "Happy to pass that on. Is there a date you're working toward?",
+     "at": "2026-11-30T06:40:30.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "We're opening a second office in February, so ideally before then.",
+     "at": "2026-11-30T06:40:35.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "When is a good time to call you back?",
+     "at": "2026-11-30T06:40:44.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Tuesday or Wednesday mornings are best.",
+     "at": "2026-11-30T06:40:48.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "Great. You'll hear back soon. Thanks, Marco.",
+     "at": "2026-11-30T06:40:54.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0007-voicemail-spam": {
+   "id": "demo-0007-voicemail-spam",
+   "from": "+17025550188",
+   "callerIdName": "SPAM LIKELY",
+   "name": "SPAM LIKELY",
+   "organization": null,
+   "callerType": null,
+   "callerTypeLabel": null,
+   "gist": null,
+   "startedAt": "2026-11-30T03:40:14.017Z",
+   "durationSecs": 31,
+   "route": "voicemail",
+   "kind": "voicemail",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "ready",
+   "recordingSecs": 17,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-30T03:40:21.017Z",
+   "screening": "flagged",
+   "endedBy": null,
+   "summary": null,
+   "transcript": [],
+   "blocked": false
+  },
+  "demo-0008-meetup": {
+   "id": "demo-0008-meetup",
+   "from": "+17145550176",
+   "callerIdName": null,
+   "name": "Jordan Placeholder",
+   "organization": null,
+   "callerType": "meetup_contact",
+   "callerTypeLabel": "Meetup contact",
+   "gist": "Met at a JavaScript meetup; wants to compare notes on Cloudflare Workers.",
+   "startedAt": "2026-11-29T06:40:14.017Z",
+   "durationSecs": 133,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-29T06:40:23.017Z",
+   "screening": "clear",
+   "endedBy": "message_taken",
+   "summary": {
+    "gist": "Met at a JavaScript meetup; wants to compare notes on Cloudflare Workers.",
+    "nextStep": "Text Jordan a couple of evenings for coffee.",
+    "facts": [
+     {
+      "label": "Wants",
+      "value": "Coffee next week"
+     },
+     {
+      "label": "Good times",
+      "value": "Any evening"
+     },
+     {
+      "label": "Reach them",
+      "value": "(714) 555-0176"
+     }
+    ],
+    "missing": [],
+    "blockFirst": false
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, this is Hazel, the assistant at N8 Builds. Who's calling?",
+     "at": "2026-11-29T06:40:15.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Hey, it's Jordan, we met at the JS meetup last week. Wanted to grab coffee and talk Workers.",
+     "at": "2026-11-29T06:40:20.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "Nice to meet you, Jordan. When works for you?",
+     "at": "2026-11-29T06:40:29.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Any evening next week.",
+     "at": "2026-11-29T06:40:33.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "I'll pass it on. Have a good one.",
+     "at": "2026-11-29T06:40:38.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0009-official": {
+   "id": "demo-0009-official",
+   "from": "+19515550102",
+   "callerIdName": null,
+   "name": "Records Office",
+   "organization": "A county records office (as stated)",
+   "callerType": "other",
+   "callerTypeLabel": "Call",
+   "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
+   "startedAt": "2026-11-29T03:40:14.017Z",
+   "durationSecs": 96,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [
+    {
+     "code": "legal_or_official",
+     "label": "Legal or official"
+    },
+    {
+     "code": "claimed_authority_or_urgency",
+     "label": "Claimed authority or urgency"
+    }
+   ],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-29T03:40:17.017Z",
+   "screening": "clear",
+   "endedBy": "message_taken",
+   "summary": {
+    "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
+    "nextStep": "Verify the office's number on its official website before calling back.",
+    "facts": [
+     {
+      "label": "Wants",
+      "value": "A callback about a filing"
+     },
+     {
+      "label": "Good times",
+      "value": ""
+     },
+     {
+      "label": "Reach them",
+      "value": "(951) 555-0103"
+     }
+    ],
+    "missing": [
+     "case or filing number"
+    ],
+    "blockFirst": false
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, you've reached N8 Builds. This is Hazel.",
+     "at": "2026-11-29T03:40:15.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "This is the county records office. A business filing needs a signature urgently. Please call 951-555-0103.",
+     "at": "2026-11-29T03:40:20.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "Can you share a filing number so it can be looked up?",
+     "at": "2026-11-29T03:40:32.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "You'll get it when you call back.",
+     "at": "2026-11-29T03:40:37.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0010-wrong": {
+   "id": "demo-0010-wrong",
+   "from": "+15625550139",
+   "callerIdName": null,
+   "name": null,
+   "organization": null,
+   "callerType": "other",
+   "callerTypeLabel": "Call",
+   "gist": "Looking for a pizza place; wrong number.",
+   "startedAt": "2026-11-28T05:40:14.017Z",
+   "durationSecs": 22,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [
+    {
+     "code": "wrong_number",
+     "label": "Wrong number"
+    }
+   ],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-28T05:40:19.017Z",
+   "screening": "clear",
+   "endedBy": "caller_hung_up",
+   "summary": {
+    "gist": "Looking for a pizza place; wrong number.",
+    "nextStep": "",
+    "facts": [
+     {
+      "label": "Wants",
+      "value": ""
+     },
+     {
+      "label": "Good times",
+      "value": ""
+     },
+     {
+      "label": "Reach them",
+      "value": ""
+     }
+    ],
+    "missing": [],
+    "blockFirst": false
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, this is Hazel, the assistant at N8 Builds.",
+     "at": "2026-11-28T05:40:15.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Oh, is this Luigi's? No? Sorry, wrong number.",
+     "at": "2026-11-28T05:40:18.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0011-collab": {
+   "id": "demo-0011-collab",
+   "from": "+14155550166",
+   "callerIdName": null,
+   "name": "Sam Testwell",
+   "organization": "Open source maintainer",
+   "callerType": "collaborator",
+   "callerTypeLabel": "Collaborator",
+   "gist": "Wants to co-maintain the Telnyx webhook library and split the release work.",
+   "startedAt": "2026-11-27T06:40:14.017Z",
+   "durationSecs": 178,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-27T06:40:21.017Z",
+   "screening": "clear",
+   "endedBy": "message_taken",
+   "summary": {
+    "gist": "Wants to co-maintain the Telnyx webhook library and split the release work.",
+    "nextStep": "Reply by email with a Friday time.",
+    "facts": [
+     {
+      "label": "Wants",
+      "value": "A 30-minute call to plan releases"
+     },
+     {
+      "label": "Good times",
+      "value": "Fridays"
+     },
+     {
+      "label": "Reach them",
+      "value": "(415) 555-0166 or sam@testwell.example"
+     }
+    ],
+    "missing": [],
+    "blockFirst": false
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, you've reached N8 Builds. This is Hazel.",
+     "at": "2026-11-27T06:40:15.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Hi Hazel, Sam here. I maintain a library that overlaps with the N8 Builds webhook package.",
+     "at": "2026-11-27T06:40:19.017Z"
+    },
+    {
+     "role": "assistant",
+     "text": "What would you like to do together?",
+     "at": "2026-11-27T06:40:28.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Co-maintain it and split the release work. A half-hour call on a Friday would be great.",
+     "at": "2026-11-27T06:40:32.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0012-voicemail": {
+   "id": "demo-0012-voicemail",
+   "from": "+16265550191",
+   "callerIdName": "L DEMOWSKI",
+   "name": "L DEMOWSKI",
+   "organization": null,
+   "callerType": null,
+   "callerTypeLabel": null,
+   "gist": null,
+   "startedAt": "2026-11-26T06:40:14.017Z",
+   "durationSecs": 64,
+   "route": "voicemail",
+   "kind": "voicemail",
+   "fallbackReason": "assistant_start_failed",
+   "flags": [],
+   "isSpam": false,
+   "audio": "ready",
+   "recordingSecs": 49,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-26T06:40:23.017Z",
+   "screening": "clear",
+   "endedBy": null,
+   "summary": null,
+   "transcript": [],
+   "blocked": false
+  },
+  "demo-0013-robocall": {
+   "id": "demo-0013-robocall",
+   "from": "+18665550110",
+   "callerIdName": null,
+   "name": null,
+   "organization": null,
+   "callerType": "robocall_or_scam",
+   "callerTypeLabel": "Robocall",
+   "gist": "Recorded message about a vehicle warranty.",
+   "startedAt": "2026-11-25T02:40:14.017Z",
+   "durationSecs": 18,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [
+    {
+     "code": "robocall",
+     "label": "Robocall"
+    },
+    {
+     "code": "possible_ai_caller",
+     "label": "Possible AI caller"
+    }
+   ],
+   "isSpam": true,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-25T02:40:17.017Z",
+   "screening": "clear",
+   "endedBy": "assistant_ended_early",
+   "summary": {
+    "gist": "Recorded message about a vehicle warranty.",
+    "nextStep": "Block this number if you do not want more calls from it.",
+    "facts": [
+     {
+      "label": "Wants",
+      "value": ""
+     },
+     {
+      "label": "Good times",
+      "value": ""
+     },
+     {
+      "label": "Reach them",
+      "value": ""
+     }
+    ],
+    "missing": [],
+    "blockFirst": true
+   },
+   "transcript": [
+    {
+     "role": "caller",
+     "text": "We've been trying to reach you about your vehicle's extended warranty.",
+     "at": "2026-11-25T02:40:16.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0014-personal": {
+   "id": "demo-0014-personal",
+   "from": "+17605550145",
+   "callerIdName": null,
+   "name": "Alex Sampleton",
+   "organization": null,
+   "callerType": "personal",
+   "callerTypeLabel": "Personal",
+   "gist": "Old classmate saying hello; no rush to call back.",
+   "startedAt": "2026-11-24T04:40:14.017Z",
+   "durationSecs": 65,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-24T04:40:19.017Z",
+   "screening": "clear",
+   "endedBy": "message_taken",
+   "summary": {
+    "gist": "Old classmate saying hello; no rush to call back.",
+    "nextStep": "Call Alex back when convenient.",
+    "facts": [
+     {
+      "label": "Wants",
+      "value": "To catch up"
+     },
+     {
+      "label": "Good times",
+      "value": ""
+     },
+     {
+      "label": "Reach them",
+      "value": "(760) 555-0145"
+     }
+    ],
+    "missing": [],
+    "blockFirst": false
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, you've reached N8 Builds. This is Hazel.",
+     "at": "2026-11-24T04:40:15.017Z"
+    },
+    {
+     "role": "caller",
+     "text": "Hey, it's Alex from school. Just saying hi, no rush.",
+     "at": "2026-11-24T04:40:19.017Z"
+    }
+   ],
+   "blocked": false
+  },
+  "demo-0015-blocked": {
+   "id": "demo-0015-blocked",
+   "from": "+18885550134",
+   "callerIdName": "SPAM LIKELY",
+   "name": "SPAM LIKELY",
+   "organization": null,
+   "callerType": null,
+   "callerTypeLabel": null,
+   "gist": null,
+   "startedAt": "2026-11-23T10:40:14.017Z",
+   "durationSecs": 0,
+   "route": "blocked",
+   "kind": "blocked",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": null,
+   "screening": "clear",
+   "endedBy": null,
+   "summary": null,
+   "transcript": [],
+   "blocked": true
+  },
+  "demo-h001-answered": {
+   "id": "demo-h001-answered",
+   "from": "+19495550121",
+   "callerIdName": null,
+   "name": "Marco Example",
+   "organization": "Fabrikam Dental",
+   "callerType": null,
+   "callerTypeLabel": null,
+   "gist": null,
+   "startedAt": "2026-12-01T08:02:25.639Z",
+   "durationSecs": 412,
+   "route": "human",
+   "kind": "human",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-12-01T08:02:25.639Z",
+   "screening": "clear",
+   "endedBy": null,
+   "summary": null,
+   "transcript": [],
+   "blocked": false
+  },
+  "demo-h002-answered": {
+   "id": "demo-h002-answered",
+   "from": "+14155550166",
+   "callerIdName": "S TESTWELL",
+   "name": "S TESTWELL",
+   "organization": null,
+   "callerType": null,
+   "callerTypeLabel": null,
+   "gist": null,
+   "startedAt": "2026-11-30T05:40:25.639Z",
+   "durationSecs": 1268,
+   "route": "human",
+   "kind": "human",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-11-30T05:40:25.639Z",
+   "screening": "clear",
+   "endedBy": null,
+   "summary": null,
+   "transcript": [],
+   "blocked": false
+  }
+ },
+ "blocked": [
+  {
+   "number": "+18885550134",
+   "note": "Daily robocalls",
+   "createdAt": "2026-11-23T00:40:14.017Z",
+   "lastCallAt": "2026-12-01T04:32:14.017Z",
+   "calls": 2
+  },
+  {
+   "number": "+18005550177",
+   "note": "Listing sales, asked twice to stop",
+   "createdAt": "2026-11-19T08:40:14.017Z",
+   "lastCallAt": null,
+   "calls": 0
+  },
+  {
+   "number": "+12025550150",
+   "note": null,
+   "createdAt": "2026-11-01T08:40:14.017Z",
+   "lastCallAt": null,
+   "calls": 0
+  }
+ ],
+ "devices": [
+  {
+   "id": "demoDevice01",
+   "name": "Pixel 9",
+   "prefix": "chd_q7Lm2x",
+   "createdAt": "2026-11-25T08:40:14.017Z",
+   "lastUsedAt": "2026-12-01T08:31:14.017Z",
+   "current": false
+  }
+ ]
+}

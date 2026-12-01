@@ -1,0 +1,77 @@
+// Insight storage and the at-most-once summary email.
+
+import { findCallForInsight, getCall, type CallMatch } from "./calls";
+import { composeSummaryEmail, type InsightEvent } from "./summary";
+
+/** A claim older than this is assumed abandoned (the Worker died mid-send) and may be retaken. */
+export const CLAIM_TTL_MS = 2 * 60 * 1000;
+
+export type InsightOutcome = "emailed" | "duplicate" | "no-results";
+
+export async function handleInsight(
+  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM">,
+  event: InsightEvent,
+): Promise<InsightOutcome> {
+  if (Object.keys(event.summary).length === 0) return "no-results";
+  const db = env.DB;
+  const now = new Date();
+
+  const match = await findCallForInsight(db, event.callHints);
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO insights (conversation_id, call_sid, matched_by, insight_group_id, summary_json, received_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+    )
+    .bind(
+      event.conversationId,
+      match?.call.call_sid ?? null,
+      match?.how ?? null,
+      event.insightGroupId,
+      JSON.stringify(event.summary),
+      now.toISOString(),
+    )
+    .run();
+
+  // Claim the email. Only one delivery can win; a repeat sees emailed_at set or a fresh claim.
+  const stale = new Date(now.getTime() - CLAIM_TTL_MS).toISOString();
+  const claim = await db
+    .prepare(
+      `UPDATE insights SET email_claimed_at = ?2
+       WHERE conversation_id = ?1 AND emailed_at IS NULL
+         AND (email_claimed_at IS NULL OR email_claimed_at < ?3)`,
+    )
+    .bind(event.conversationId, now.toISOString(), stale)
+    .run();
+  if (claim.meta.changes !== 1) return "duplicate";
+
+  // Use the stored summary and match of the first delivery so a retry sends the same email.
+  const stored = await db
+    .prepare("SELECT call_sid, matched_by, summary_json FROM insights WHERE conversation_id = ?1")
+    .bind(event.conversationId)
+    .first<{ call_sid: string | null; matched_by: "id" | "recent" | null; summary_json: string }>();
+  const summary = stored ? (JSON.parse(stored.summary_json) as Record<string, unknown>) : event.summary;
+  const call = stored?.call_sid ? await getCall(db, stored.call_sid) : null;
+  const storedMatch: CallMatch = call ? { call, how: stored?.matched_by ?? "recent" } : null;
+
+  const email = composeSummaryEmail(summary, storedMatch);
+  try {
+    await env.EMAIL.send({
+      to: env.EMAIL_TO,
+      from: { email: env.EMAIL_FROM, name: "Comms Hub" },
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
+    });
+  } catch (error) {
+    await db
+      .prepare("UPDATE insights SET email_claimed_at = NULL WHERE conversation_id = ?1")
+      .bind(event.conversationId)
+      .run();
+    throw error;
+  }
+  await db
+    .prepare("UPDATE insights SET emailed_at = ?2 WHERE conversation_id = ?1")
+    .bind(event.conversationId, new Date().toISOString())
+    .run();
+  return "emailed";
+}

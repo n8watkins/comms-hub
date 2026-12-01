@@ -1,0 +1,175 @@
+import { env } from "cloudflare:workers";
+import { beforeEach, describe, expect, it } from "vitest";
+import worker from "../src/index";
+import { clean, composeSummaryEmail, parseInsightEvent } from "../src/summary";
+import { makeEnv, makeKeys, nowSeconds, resetDb, type SentEmail, type TestKeys } from "./helpers";
+
+let keys: TestKeys;
+let sent: SentEmail[];
+let testEnv: Env;
+let failNext = false;
+
+beforeEach(async () => {
+  await resetDb();
+  keys = await makeKeys();
+  sent = [];
+  failNext = false;
+  testEnv = makeEnv(keys, sent, { failSend: () => failNext });
+});
+
+const summary = {
+  caller_name: "Alex Example",
+  company: "Example Recruiting",
+  caller_type: "recruiter",
+  reason: "Role at a platform team, see https://jobs.example.test/123 for details",
+  callback: "alex@example.test or +15555550142",
+  good_times: "weekday mornings",
+  suggested_next_step: "Reply by email this week",
+  is_spam: false,
+};
+
+function body(overrides: Record<string, unknown> = {}, results: unknown[] = [{ insight_id: "i1", result: JSON.stringify(summary) }]) {
+  return JSON.stringify({
+    record_type: "event",
+    event_type: "conversation_insight_result",
+    payload: { conversation_id: "conv-1", status: "completed", insight_group_id: "g1", results, metadata: {}, ...overrides },
+  });
+}
+
+async function post(raw: string, opts: { sign?: boolean; ts?: string } = {}) {
+  const ts = opts.ts ?? nowSeconds();
+  const headers: Record<string, string> =
+    opts.sign === false ? {} : { "telnyx-timestamp": ts, "telnyx-signature-ed25519": await keys.sign(ts, raw) };
+  return worker.fetch(
+    new Request("https://hub.example.test/telnyx/insight", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: raw }),
+    testEnv,
+  );
+}
+
+async function addCall(sid: string, from: string, receivedAt: string, route = "assistant", sessionId: string | null = null) {
+  await env.DB.prepare(
+    `INSERT INTO calls (call_sid, from_number, to_number, received_at, screening, route, auth_method, param_names, call_session_id, updated_at)
+     VALUES (?1, ?2, '+15555550199', ?3, 'clear', ?4, 'token', '', ?5, ?3)`,
+  ).bind(sid, from, receivedAt, route, sessionId).run();
+}
+
+describe("POST /telnyx/insight", () => {
+  it("rejects unsigned, mis-signed, tampered and stale deliveries", async () => {
+    const raw = body();
+    expect((await post(raw, { sign: false })).status).toBe(401);
+    expect((await post(raw, { ts: String(Math.floor(Date.now() / 1000) - 600) })).status).toBe(401);
+    const ts = nowSeconds();
+    const tampered = new Request("https://hub.example.test/telnyx/insight", {
+      method: "POST",
+      headers: { "telnyx-timestamp": ts, "telnyx-signature-ed25519": await keys.sign(ts, raw) },
+      body: raw.replace("Example", "Evil"),
+    });
+    expect((await worker.fetch(tampered, testEnv)).status).toBe(401);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("ignores other event types and rejects malformed bodies", async () => {
+    expect(await (await post(JSON.stringify({ event_type: "something.else", payload: {} }))).text()).toBe("ignored");
+    expect((await post("not json")).status).toBe(400);
+    expect((await post(JSON.stringify({ event_type: "conversation_insight_result", payload: {} }))).status).toBe(400);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("stores the summary against the conversation and emails a plain, link-free summary", async () => {
+    await addCall("call-1", "+15555550100", new Date(Date.now() - 60_000).toISOString(), "assistant", "conv-1");
+    const res = await post(body());
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("emailed");
+    expect(sent).toHaveLength(1);
+    const mail = sent[0]!;
+    expect(mail.to).toBe("owner@example.test");
+    expect(mail.from.email).toBe("calls@example.test");
+    expect(mail.subject).toContain("Alex Example");
+    expect(mail.text).toContain("From number: +15555550100");
+    expect(mail.text).toContain("Company: Example Recruiting");
+    expect(mail.text).toContain("How to reach them: alex@example.test or +15555550142");
+    expect(mail.text).toContain("Suggested next step: Reply by email this week");
+    expect(mail.text + mail.html).not.toMatch(/https?:\/\//);
+    expect(mail.text).toContain("[link removed]");
+    const stored = await env.DB.prepare("SELECT * FROM insights WHERE conversation_id = 'conv-1'").first<Record<string, unknown>>();
+    expect(stored).toMatchObject({ call_sid: "call-1", matched_by: "id", insight_group_id: "g1" });
+    expect(stored?.emailed_at).toBeTruthy();
+  });
+
+  it("does not email twice for a duplicate delivery", async () => {
+    expect(await (await post(body())).text()).toBe("emailed");
+    expect(await (await post(body())).text()).toBe("duplicate");
+    expect(sent).toHaveLength(1);
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM insights").first<{ n: number }>();
+    expect(n?.n).toBe(1);
+  });
+
+  it("sends only one email for concurrent deliveries", async () => {
+    const outcomes = await Promise.all([post(body()), post(body()), post(body())].map(async (p) => (await p).text()));
+    expect(sent).toHaveLength(1);
+    expect(outcomes.filter((o) => o === "emailed")).toHaveLength(1);
+  });
+
+  it("returns 500 when email fails and lets the redelivery send it", async () => {
+    failNext = true;
+    expect((await post(body())).status).toBe(500);
+    expect(sent).toHaveLength(0);
+    failNext = false;
+    expect(await (await post(body())).text()).toBe("emailed");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("matches the most recent unmatched assistant call when the insight carries no call id, and says so", async () => {
+    await addCall("old", "+15555550111", new Date(Date.now() - 5 * 3600_000).toISOString());
+    await addCall("vm", "+15555550122", new Date(Date.now() - 30_000).toISOString(), "voicemail");
+    await addCall("call-2", "+15555550133", new Date(Date.now() - 90_000).toISOString());
+    await post(body());
+    expect(sent[0]?.text).toContain("+15555550133 (matched by time, check it is the right call)");
+  });
+
+  it("still emails when no call can be matched", async () => {
+    await post(body());
+    expect(sent[0]?.text).toContain("not known (the call could not be matched to a record)");
+  });
+
+  it("does not email when the insight has no results", async () => {
+    expect(await (await post(body({}, []))).text()).toBe("no-results");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("marks spam in the subject", async () => {
+    await post(body({}, [{ insight_id: "i1", result: JSON.stringify({ ...summary, is_spam: true }) }]));
+    expect(sent[0]?.subject.startsWith("Possible spam - ")).toBe(true);
+  });
+});
+
+describe("parseInsightEvent", () => {
+  it("accepts the shape in Telnyx's OpenAPI (data envelope, call ids)", () => {
+    const event = parseInsightEvent({
+      data: {
+        event_type: "call.conversation_insights.generated",
+        id: "evt-1",
+        payload: { call_session_id: "sess-9", call_control_id: "cc-9", insight_group_id: "g", results: [{ insight_id: "i", result: { reason: "x" } }] },
+      },
+    });
+    expect(event).toMatchObject({ conversationId: "sess-9", callHints: ["sess-9", "sess-9", "cc-9"], summary: { reason: "x" } });
+  });
+
+  it("treats a non-JSON result string as the reason and merges several results", () => {
+    const event = parseInsightEvent(JSON.parse(body({}, [{ result: "plain text" }, { result: '{"company":"Acme"}' }])));
+    expect(event).toMatchObject({ summary: { reason: "plain text", company: "Acme" } });
+  });
+});
+
+describe("summary text", () => {
+  it("removes links, control characters and long text", () => {
+    expect(clean("see www.evil.test/x and http://a.test\nnext\u0007")).toBe("see [link removed] and [link removed] next");
+    expect(clean("a".repeat(1000)).length).toBe(600);
+  });
+
+  it("escapes HTML and tolerates missing fields", () => {
+    const mail = composeSummaryEmail({ caller_name: "<b>x</b>" }, null);
+    expect(mail.html).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(mail.text).toContain("Company: not given");
+  });
+});

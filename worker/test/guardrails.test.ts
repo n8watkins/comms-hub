@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { decodeState, encodeState } from "../src/events";
 import { addBlock } from "../src/blocklist";
+import { periodsAt } from "../src/limits";
 import { callEvent, FakeTelnyx, INITIATED, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type SentEmail, type TestKeys } from "./helpers";
 
 let keys: TestKeys;
@@ -27,9 +28,13 @@ async function row(sessionId = "sess-1") {
   return env.DB.prepare("SELECT * FROM calls WHERE call_session_id = ?1").bind(sessionId).first<Record<string, unknown>>();
 }
 
-/** An answered assistant call that lasted `secs`, received `minutesAgo` minutes ago. */
+/**
+ * An answered assistant call that lasted `secs`, received `minutesAgo` minutes ago, but never before the
+ * start of today in Los Angeles: these calls belong to "today", also when the tests run just after midnight.
+ */
 async function seedAssistantCall(sessionId: string, secs: number | null, minutesAgo = 1, route = "assistant", answered = true) {
-  const at = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const now = Date.now();
+  const at = new Date(Math.max(now - minutesAgo * 60_000, Date.parse(periodsAt(new Date(now)).dayStartIso))).toISOString();
   await env.DB.prepare(
     `INSERT INTO calls (call_session_id, received_at, route, answered_at, duration_secs, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?2)`,
   )

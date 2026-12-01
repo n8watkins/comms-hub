@@ -279,7 +279,7 @@ export function BlockedScreen({ list }: { list: ScreenList }) {
   const shown: ScreenList = hasVoicemailList ? list : "blocked";
   return (
     <div className="single-pane">
-      <h1>{hasVoicemailList ? "Call screening" : "Blocked numbers"}</h1>
+      <h1>{hasVoicemailList ? "Screening" : "Blocked numbers"}</h1>
       {hasVoicemailList ? <ListSwitch list={shown} /> : null}
       {shown === "blocked" ? <BlockedList res={blocked} reloadOther={vm.reload} /> : <VoicemailList res={vm} reloadOther={blocked.reload} />}
     </div>

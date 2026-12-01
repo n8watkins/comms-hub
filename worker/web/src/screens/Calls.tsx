@@ -1,12 +1,13 @@
 // The call list: every call newest first, grouped by day, with filters and a search. Rows say who (and
-// whether they are in the contacts), what kind of call, flags, a proposed meeting, when and how long at a
-// glance; new calls are marked until opened. The whole row opens the call.
+// whether they are in the contacts), what kind of call, flags, when and how long at a glance; new calls
+// are marked until opened. The whole row opens the call. Meetings are not shown here: they have their
+// own page, and a call's page links to its meeting.
 
 import { useDeferredValue, useEffect, useRef, useState, type MouseEvent } from "react";
 import type { CallFilter, CallListItem } from "../api/types";
 import { useCallList, usePrefetchCall } from "../app/data";
 import { useHub } from "../app/hub";
-import { ago, clockTime, dayHeading, dayKey, durationWords, formatDuration, formatPhone, listTime, meetingTime } from "../lib/format";
+import { ago, clockTime, dayHeading, dayKey, durationWords, formatDuration, formatPhone, listTime } from "../lib/format";
 import { go, hrefFor, navigate } from "../lib/router";
 import { callerSubParts, callerTitle, flagsOf, kindLabel, kindWithType, shownKind } from "../lib/words";
 import { Empty, Flags, KindGlyph, ListSkeleton, Notice } from "../ui/bits";
@@ -63,7 +64,6 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
   const length = call.kind === "voicemail" ? call.recordingSecs : call.durationSecs;
   const kind = kindLabel(call.kind, assistant);
   const unseen = call.seen === false;
-  const meeting = call.booking && (call.booking.status === "pending" || call.booking.status === "confirmed") ? call.booking : null;
   const flags = flagsOf(call);
   return (
     <a
@@ -84,7 +84,6 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
         listTime(call.startedAt),
         length ? durationWords(length) : null,
         flags.length ? `flagged ${flags.map((f) => f.label).join(", ")}` : null,
-        meeting ? `${meeting.status === "pending" ? "meeting to confirm" : "meeting confirmed"}, ${meetingTime(meeting.startsAt ?? "")}` : null,
       ]
         .filter(Boolean)
         .join(", ")}
@@ -111,15 +110,6 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
         ) : null}
         <span className="row-kind">{kindWithType(call, assistant)}</span>
         {call.gist ? <p className="row-gist">{call.gist}</p> : null}
-        {meeting ? (
-          <span className={`row-meeting${meeting.status === "pending" ? " pending" : ""}`}>
-            <Icon name="calendar" size={14} />
-            <span>
-              {meeting.status === "pending" ? "To confirm: " : "Meeting: "}
-              {meetingTime(meeting.startsAt ?? "")}
-            </span>
-          </span>
-        ) : null}
         <Flags flags={flags} limit={2} />
       </div>
       <div className="row-meta">

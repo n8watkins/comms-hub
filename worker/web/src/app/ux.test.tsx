@@ -57,7 +57,7 @@ describe("switching screens", () => {
     const user = userEvent.setup();
     renderApp();
     await listShown();
-    await user.click(tabs().getByRole("link", { name: "Voicemail, 2 new" }));
+    await user.click(tabs().getByRole("link", { name: /^Voicemail, \d new$/ }));
     await screen.findByText("L Demowski");
     await user.click(tabs().getByRole("link", { name: "Calls" }));
     // Synchronously after the tap: the rows are there and nothing says it is loading.
@@ -95,7 +95,8 @@ describe("contacts", () => {
     // The caller id said "S TESTWELL"; the contacts say Sam Testwell.
     const rows = await screen.findAllByRole("link", { name: /^Sam Testwell(, new)?, in your contacts/ });
     expect(rows.length).toBe(2);
-    expect(screen.getAllByRole("link", { name: /^Marco Example(, new)?, in your contacts/ }).length).toBe(2);
+    // Two calls and a voicemail from Marco, all named from the contacts.
+    expect(screen.getAllByRole("link", { name: /^Marco Example(, new)?, in your contacts/ }).length).toBe(3);
     expect(screen.getAllByRole("link", { name: /^Priya Sample(, new)?, Hazel answered/ }).length).toBe(1);
   });
 
@@ -113,7 +114,7 @@ describe("contacts", () => {
     renderApp();
     await listShown();
     await user.click(screen.getAllByRole("link", { name: /Marco Example, in your contacts, You answered/ })[0] as HTMLElement);
-    const others = await screen.findByRole("region", { name: "1 other call from this number" });
+    const others = await screen.findByRole("region", { name: "2 other calls from this number" });
     expect(within(others).getByRole("link", { name: /Dental office wants their booking site rebuilt/ })).toBeInTheDocument();
   });
 
@@ -148,6 +149,11 @@ describe("meetings", () => {
     expect(within(waiting).getByText("Call with Priya Sample")).toBeInTheDocument();
     expect(within(waiting).getByText("In person with Jordan Placeholder")).toBeInTheDocument();
     expect(within(coming).getByText("Call with Marco Example")).toBeInTheDocument();
+    // Each meeting says where it stands, in the Worker's terms.
+    expect(within(waiting).getAllByText("Not confirmed: a hold on your calendar")).toHaveLength(2);
+    expect(within(waiting).getByText(/Priya has not been told it is confirmed\./)).toBeInTheDocument();
+    expect(within(coming).getByText("Confirmed: on your calendar")).toBeInTheDocument();
+    expect(within(coming).getByText("Google sent Marco the invitation with a Meet link.")).toBeInTheDocument();
     await user.click(within(waiting).getByRole("button", { name: "Confirm and invite: Call with Priya Sample" }));
     expect(await screen.findByText("Confirmed. Google sent Priya Sample the invitation.")).toBeInTheDocument();
     expect(await within(screen.getByRole("region", { name: "Coming up" })).findByText("Call with Priya Sample")).toBeInTheDocument();
@@ -161,13 +167,16 @@ describe("meetings", () => {
     window.history.replaceState(null, "", "/call/demo-0008-meetup");
     renderApp();
     const card = await screen.findByRole("region", { name: "Meeting Hazel proposed" });
-    expect(within(card).getByText(/No email address yet/)).toBeInTheDocument();
+    // No email address: the Worker cannot invite, so there is no Confirm, only Decline.
+    expect(within(card).getByText(/There is no email to invite Jordan, so arrange it with them\./)).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /Confirm/ })).not.toBeInTheDocument();
     await user.click(within(card).getByRole("button", { name: /^Decline:/ }));
     await user.click(within(card).getByRole("button", { name: "Keep it" }));
     await user.click(within(card).getByRole("button", { name: /^Decline:/ }));
-    await user.click(within(card).getByRole("button", { name: "Decline hold" }));
+    await user.click(within(card).getByRole("button", { name: "Remove hold" }));
     expect(await screen.findByText("Declined. The hold for Jordan Placeholder is off your calendar.")).toBeInTheDocument();
-    expect(await within(card).findByText("Declined. The hold is off your calendar.")).toBeInTheDocument();
+    expect(await within(card).findByText("The hold was removed from your calendar; Jordan was not told.")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "All meetings" })).toBeInTheDocument();
   });
 
   it("shows a confirmed meeting on its call without actions", async () => {
@@ -175,8 +184,22 @@ describe("meetings", () => {
     renderApp();
     const card = await screen.findByRole("region", { name: "Meeting" });
     expect(within(card).getByText("Call with Marco Example")).toBeInTheDocument();
-    expect(within(card).getByText("Confirmed. Google sent the invitation.")).toBeInTheDocument();
+    expect(within(card).getByText("Confirmed: on your calendar")).toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("says an expired hold was removed", async () => {
+    window.history.replaceState(null, "", "/call/demo-0011-collab");
+    renderApp();
+    const card = await screen.findByRole("region", { name: "Meeting" });
+    expect(within(card).getByText("Hold expired")).toBeInTheDocument();
+    expect(within(card).getByText("It was not decided in time, so the hold was removed from your calendar.")).toBeInTheDocument();
+  });
+
+  it("keeps meetings out of the call rows", async () => {
+    renderApp();
+    await listShown();
+    expect(document.querySelector(".pane-list")?.textContent).not.toMatch(/To confirm|Meeting:/);
   });
 
   it("hides the meetings mark when the server reports no meetings", async () => {
@@ -206,6 +229,22 @@ describe("every call is complete", () => {
     // A message not transcribed yet says so plainly.
     const other = screen.getByRole("article", { name: /L Demowski/ });
     expect(within(other).getByText("Transcript not available yet.")).toBeInTheDocument();
+    // A voicemail from someone in the contacts: named from them, marked, with the number too.
+    const marco = screen.getByRole("article", { name: /Marco Example/ });
+    expect(within(marco).getByText("in your contacts")).toBeInTheDocument();
+    expect(within(marco).getByText("(949) 555-0121")).toBeInTheDocument();
+    expect(within(marco).getByText(/following up on the booking site/)).toBeInTheDocument();
+  });
+
+  it("sends a caller straight to voicemail from the call, and lets Hazel answer again", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/call/demo-0014-personal");
+    renderApp();
+    const article = await screen.findByRole("article");
+    await user.click(await within(article).findByRole("button", { name: "Send to voicemail" }));
+    expect(await within(article).findByText(/This number goes straight to voicemail/)).toBeInTheDocument();
+    await user.click(within(article).getByRole("button", { name: "Let Hazel answer" }));
+    expect(await within(article).findByRole("button", { name: "Send to voicemail" })).toBeInTheDocument();
   });
 
   it("shows the carrier's verification and the spam label on a call", async () => {
@@ -235,10 +274,10 @@ describe("new calls", () => {
     const user = userEvent.setup();
     renderApp();
     await screen.findAllByRole("link", { name: /^L Demowski, new/ }, { timeout: 4000 });
-    expect(tabs().getByRole("link", { name: "Voicemail, 2 new" })).toBeInTheDocument();
+    expect(tabs().getByRole("link", { name: "Voicemail, 3 new" })).toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: /^L Demowski, new/ }));
     await screen.findByRole("article");
-    expect(await tabs().findByRole("link", { name: "Voicemail, 1 new" })).toBeInTheDocument();
+    expect(await tabs().findByRole("link", { name: "Voicemail, 2 new" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /^L Demowski, Voicemail/ })).toBeInTheDocument();
   });
 });

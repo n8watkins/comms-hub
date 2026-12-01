@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import type { CallDetail as Detail, CallListItem } from "../api/types";
 import { callKey, useListedCall, useMarkSeen, useOtherCalls, useResource } from "../app/data";
-import { hrefFor } from "../lib/router";
+import { go, hrefFor } from "../lib/router";
 import { openCall } from "./Calls";
 import { useCalling, useHub } from "../app/hub";
 import { durationWords, formatDuration, formatPhone, fullTime, pacificNote } from "../lib/format";
@@ -78,17 +78,24 @@ function Transcript({ call }: { call: Detail }) {
   if (call.transcript.length === 0) {
     return <p className="why">{call.kind === "assistant" ? "No transcript was saved for this call." : "There is no transcript for this call."}</p>;
   }
+  // The caller by first name when there is one, so a long conversation reads like one.
+  const named = call.contact?.name ?? (call.name ? tidyName(call.name) : null);
+  const caller = named ? (named.split(" ")[0] ?? "Caller") : "Caller";
   return (
     <div className="transcript">
-      {call.transcript.map((m, i) => (
-        <p key={i} className={`bubble ${m.role}`}>
-          <span className="meta">
-            {m.role === "assistant" ? capitalize(assistant) : m.role === "caller" ? "Caller" : "Note"}
-            {m.at ? <span className="num"> {relativeTo(call.startedAt, m.at)}</span> : null}
-          </span>
-          {m.text}
-        </p>
-      ))}
+      {call.transcript.map((m, i) => {
+        // A turn by the same speaker as the one before keeps going without a second label.
+        const same = i > 0 && call.transcript[i - 1]?.role === m.role;
+        return (
+          <p key={i} className={`bubble ${m.role}${same ? " cont" : ""}`}>
+            <span className={`meta${same ? " sr-only" : ""}`}>
+              {m.role === "assistant" ? capitalize(assistant) : m.role === "caller" ? caller : "Note"}
+              {m.at ? <span className="num"> {relativeTo(call.startedAt, m.at)}</span> : null}
+            </span>
+            {m.text}
+          </p>
+        );
+      })}
     </div>
   );
 }
@@ -191,14 +198,40 @@ function DetailSkeleton() {
 }
 
 export function CallDetailPane({ id }: { id: string }) {
-  const { api, assistant } = useHub();
+  const { api, assistant, toast, reportError, bumpHistory } = useHub();
   const res = useResource(callKey(id), () => api.call(id));
+  const vmList = useResource("voicemail-list", () => api.voicemailList());
   const listed = useListedCall(id);
   const detail = res.data;
   const call: CallListItem | null = detail ?? listed;
   const calling = useCalling();
   const startCall = useStartCall();
-  const block = useBlockActions(res.reload);
+  const block = useBlockActions(() => {
+    res.reload();
+    vmList.reload();
+  });
+  const [vmBusy, setVmBusy] = useState(false);
+  const onVoicemailList = Boolean(call?.from && vmList.data?.some((n) => n.number === call.from));
+  /** Puts the number on the voicemail list (which takes it off the block list) or takes it off. */
+  const setVoicemail = (on: boolean) => {
+    const number = call?.from;
+    if (!number) return;
+    setVmBusy(true);
+    (on ? api.addToVoicemailList(number) : api.removeFromVoicemailList(number)).then(
+      () => {
+        setVmBusy(false);
+        vmList.reload();
+        res.reload();
+        bumpHistory();
+        toast(on ? `${formatPhone(number)} goes straight to voicemail now.` : `${capitalize(assistant)} answers ${formatPhone(number)} again.`);
+      },
+      (error: unknown) => {
+        setVmBusy(false);
+        reportError(error);
+        toast(error instanceof Error && error.message ? error.message : `Could not change ${formatPhone(number)}. Nothing changed.`, { tone: "error" });
+      },
+    );
+  };
   const markSeen = useMarkSeen();
   const [copied, setCopied] = useState<"idle" | "copied" | "blocked">("idle");
   const [saving, setSaving] = useState(false);
@@ -255,6 +288,20 @@ export function CallDetailPane({ id }: { id: string }) {
       ) : (
         <button type="button" className="btn btn-danger" onClick={() => block.block(call.from ?? "", call.name ? tidyName(call.name) : null)} disabled={block.busy}>
           <Icon name="blocked" size={18} /> {blockFirst ? "Block this number" : "Block"}
+        </button>
+      )
+    ) : null;
+  // Beside Block: send the number straight to voicemail (or let Hazel answer it again). Shown only when
+  // the server has a voicemail list; a number is on one list at a time, as the Worker keeps it.
+  const voicemailButton =
+    call.from && detail && Array.isArray(vmList.data) ? (
+      onVoicemailList ? (
+        <button type="button" className="btn" disabled={vmBusy} onClick={() => setVoicemail(false)}>
+          <Icon name="assistant" size={18} /> Let {capitalize(assistant)} answer
+        </button>
+      ) : (
+        <button type="button" className="btn" disabled={vmBusy} onClick={() => setVoicemail(true)}>
+          <Icon name="voicemailOnly" size={18} /> Send to voicemail
         </button>
       )
     ) : null;
@@ -323,7 +370,9 @@ export function CallDetailPane({ id }: { id: string }) {
             <Icon name="contactAdd" size={18} /> Save contact
           </button>
         ) : null}
+        {blockFirst ? voicemailButton : null}
         {blockFirst ? null : blockButton}
+        {blockFirst ? null : voicemailButton}
       </div>
       {copied === "blocked" && call.from ? (
         <div className="copy-fallback" role="status">
@@ -338,12 +387,25 @@ export function CallDetailPane({ id }: { id: string }) {
         <p className="action-note" role="status">
           <Icon name="blocked" size={16} /> This number is blocked: its calls are declined at once, with no voicemail.
         </p>
+      ) : onVoicemailList ? (
+        <p className="action-note quiet-note" role="status">
+          <Icon name="voicemailOnly" size={16} /> This number goes straight to voicemail: {capitalize(assistant)} does not answer it.
+        </p>
       ) : null}
       {saving && detail ? <SaveContact call={detail} onDone={() => setSaving(false)} /> : null}
 
       {call.booking ? (
         <section className="card meeting-card" aria-labelledby="meet-h">
-          <h2 id="meet-h">{call.booking.status === "pending" ? `Meeting ${assistant} proposed` : "Meeting"}</h2>
+          <div className="card-head">
+            <h2 id="meet-h">{call.booking.status === "pending" ? `Meeting ${assistant} proposed` : "Meeting"}</h2>
+            <a href={hrefFor({ name: "meetings" })} onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              go({ name: "meetings" });
+            }}>
+              All meetings
+            </a>
+          </div>
           <BookingCard booking={call.booking} />
         </section>
       ) : null}

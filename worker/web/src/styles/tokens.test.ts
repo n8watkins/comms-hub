@@ -63,9 +63,14 @@ describe.each(Object.entries(themes))("%s theme", (_, tokens) => {
         "danger-fill",
         "call-bar",
         "call-bar-ink",
+        "answer",
         ...KINDS,
       ].sort(),
     );
+  });
+  it("white on the green Answer reaches 4.5:1, and the button stands out from a card (3:1)", () => {
+    expect(contrast("#ffffff", tokens.answer ?? "")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(tokens.answer ?? "", tokens.card ?? "")).toBeGreaterThanOrEqual(3);
   });
   // Kind icons are graphics (WCAG 1.4.11 asks 3:1); they are held to 4.5:1 anyway, on every background
   // a row can have: the page, the list pane, a card or tile, and a selected row.

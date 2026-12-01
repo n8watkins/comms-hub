@@ -1,8 +1,9 @@
 /* Design tokens. Every color in the app comes from here, in a light and a dark set.
    - neutrals (bg, surface, card, line, ink 1 to 3): everything at rest. The neutrals lean to the navy of
      the n8builds.dev monogram, so the brand mark sits in the app without a frame.
-   - one accent, the monogram's blue: what is new, selected or the main action (Answer, Call, Confirm).
+   - one accent, the monogram's blue: what is new, selected or the main action (Confirm, Call back).
    - one danger: what is flagged, destructive or failing (Decline, Hang up, Block, flags, errors).
+   - green for Answer and the keypad's Call, as on every phone (the owner asked after round 5).
    - one small set of icon colors, one per kind of call (the owner asked for them after round 4). They
      color only the kind icon, never a row, card or border. A blocked call's icon uses the danger color.
    The contrast of every token on every surface it is used on is checked in src/styles/tokens.test.ts. */
@@ -43,6 +44,8 @@
 
   --call-bar: #0b1a33;
   --call-bar-ink: #eef3f9;
+  /* Answer: green with white text, the same in both themes. */
+  --answer: #15803d;
 
   /* Kind icons: Hazel took it, you answered, voicemail, missed, silent. */
   --kind-assistant: #6b46d6;
@@ -75,6 +78,7 @@
     --danger-fill: #d4372b;
     --call-bar: #e8eef6;
     --call-bar-ink: #070d19;
+    --answer: #15803d;
     --kind-assistant: #b7a4ff;
     --kind-human: #5fd393;
     --kind-voicemail: #4fd0da;
@@ -104,6 +108,7 @@
   --danger-fill: #d4372b;
   --call-bar: #e8eef6;
   --call-bar-ink: #070d19;
+  --answer: #15803d;
   --kind-assistant: #b7a4ff;
   --kind-human: #5fd393;
   --kind-voicemail: #4fd0da;

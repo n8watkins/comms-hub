@@ -110,7 +110,7 @@ test("switching screens shows each screen at once from what is kept", async ({ p
   const tabs = page.getByRole("navigation", { name: "Main" }).filter({ visible: true });
   for (const [tab, ready] of [
     [/^Voicemail/, ".vm-item"],
-    [/^Blocked$/, ".rows li"],
+    [/^Screening$/, ".rows li"],
     [/^Calls$/, ".call-row"],
   ] as const) {
     await tabs.getByRole("link", { name: tab }).click();

@@ -26,7 +26,8 @@ const DESTS: Array<{ id: Dest; label: string; icon: IconName; view: View }> = [
   { id: "calls", label: "Calls", icon: "calls", view: { name: "calls", filter: "all" } },
   { id: "voicemail", label: "Voicemail", icon: "voicemail", view: { name: "voicemail" } },
   { id: "keypad", label: "Keypad", icon: "keypad", view: { name: "keypad", number: "" } },
-  { id: "blocked", label: "Blocked", icon: "blocked", view: { name: "blocked", list: "blocked" } },
+  // Screening holds both number lists: blocked, and straight to voicemail.
+  { id: "blocked", label: "Screening", icon: "blocked", view: { name: "blocked", list: "blocked" } },
   { id: "settings", label: "Settings", icon: "settings", view: { name: "settings", section: null } },
 ];
 
@@ -62,7 +63,7 @@ function titleOf(view: View): string {
     case "meetings":
       return "Meetings";
     case "blocked":
-      return "Call screening";
+      return "Screening";
     case "keypad":
       return "Keypad";
     case "settings":

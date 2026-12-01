@@ -63,28 +63,44 @@ export function useDecideBooking() {
   return { decide, busy };
 }
 
-/** One meeting: what, when, about what, how long it is held, and Confirm or Decline while it waits. */
+/**
+ * Where a meeting stands, in the Worker's own terms (google/bookings.ts, google/calendar.ts): a held
+ * time is a tentative event on the owner's calendar with no guest and no notification, so the caller
+ * has not been told anything is confirmed; Confirm makes it a real event and Google invites the caller
+ * (a call gets a Meet link), which needs an email address; Decline deletes the hold and tells no one; a
+ * hold nobody decided is deleted when it runs out.
+ */
+export function meetingState(b: Booking): { label: string; line: string; tone: "waiting" | "done" | "gone" } {
+  const first = b.guestName.split(" ")[0] || "The caller";
+  switch (b.status) {
+    case "pending":
+      return {
+        label: "Not confirmed: a hold on your calendar",
+        line: b.hasGuestEmail
+          ? `Held${b.expiresAt ? ` until ${meetingTime(b.expiresAt)}` : ""}. ${first} has not been told it is confirmed.`
+          : `Held${b.expiresAt ? ` until ${meetingTime(b.expiresAt)}` : ""}. There is no email to invite ${first}, so arrange it with them.`,
+        tone: "waiting",
+      };
+    case "confirmed":
+      return { label: "Confirmed: on your calendar", line: `Google sent ${first} the invitation${b.kind === "call" ? " with a Meet link" : ""}.`, tone: "done" };
+    case "declined":
+      return { label: "Declined", line: `The hold was removed from your calendar; ${first} was not told.`, tone: "gone" };
+    case "expired":
+      return { label: "Hold expired", line: "It was not decided in time, so the hold was removed from your calendar.", tone: "gone" };
+    case "interview":
+      return { label: "Interview request", line: "Nothing was put on your calendar; you arrange interviews yourself.", tone: "gone" };
+  }
+}
+
+/** One meeting: what, when, about what, where it stands, and Confirm or Decline while it waits. */
 export function BookingCard({ booking: b, showCall = false }: { booking: Booking; showCall?: boolean }) {
   const { decide, busy } = useDecideBooking();
   const [declining, setDeclining] = useState(false);
   const pending = b.status === "pending";
-  const status =
-    b.status === "confirmed"
-      ? b.hasGuestEmail
-        ? "Confirmed. Google sent the invitation."
-        : "Confirmed on your calendar"
-      : b.status === "declined"
-        ? "Declined. The hold is off your calendar."
-        : b.status === "expired"
-          ? "Released: the hold ran out"
-          : b.status === "interview"
-            ? "No time was held. You arrange interviews yourself."
-            : b.expiresAt
-              ? `Held until ${meetingTime(b.expiresAt)}`
-              : "Held on your calendar";
+  const state = meetingState(b);
   const title = bookingTitle(b);
   return (
-    <div className={`booking${pending ? " pending" : ""}`}>
+    <div className={`booking ${state.tone}`}>
       <div className="booking-main">
         <span className="booking-icon" aria-hidden="true">
           <Icon name="calendar" size={18} />
@@ -93,18 +109,13 @@ export function BookingCard({ booking: b, showCall = false }: { booking: Booking
           <strong className="booking-title">{title}</strong>
           {b.startsAt ? <span className="booking-when">{meetingTime(b.startsAt, b.endsAt)}</span> : null}
           {b.reason ? <span className="booking-why">About: {b.reason}</span> : null}
-          <span className="booking-status" role={pending ? undefined : "status"}>
-            {status}
-          </span>
-          {pending ? (
-            <span className="booking-why">
-              {b.hasGuestEmail
-                ? b.emailIsNew
-                  ? "Confirming sends the invitation to the address given on the call."
-                  : "Confirming sends the invitation to the address in your contacts."
-                : "No email address yet: confirming keeps the time on your calendar without an invitation."}
+          <div className="booking-state" role={pending ? undefined : "status"}>
+            <span className="booking-state-label">
+              <Icon name={state.tone === "done" ? "check" : state.tone === "gone" ? "close" : "clock"} size={15} />
+              {state.label}
             </span>
-          ) : null}
+            <span className="booking-state-line">{state.line}</span>
+          </div>
           {showCall && b.callId ? (
             <a className="booking-call" href={hrefFor({ name: "call", id: b.callId })} onClick={(e) => b.callId && openCall(e, b.callId)}>
               Open the call
@@ -115,9 +126,9 @@ export function BookingCard({ booking: b, showCall = false }: { booking: Booking
       {pending ? (
         declining ? (
           <div className="booking-actions" role="group" aria-label={`Decline ${title}?`}>
-            <span className="booking-ask">Remove the hold? {b.guestName.split(" ")[0]} is not told.</span>
+            <span className="booking-ask">Remove the hold from your calendar? {b.guestName.split(" ")[0]} is not told.</span>
             <button type="button" className="btn btn-danger" disabled={busy === b.id} onClick={() => decide(b, "decline")}>
-              Decline hold
+              Remove hold
             </button>
             <button type="button" className="btn" onClick={() => setDeclining(false)}>
               Keep it
@@ -125,9 +136,12 @@ export function BookingCard({ booking: b, showCall = false }: { booking: Booking
           </div>
         ) : (
           <div className="booking-actions">
-            <button type="button" className="btn btn-primary" disabled={busy === b.id} onClick={() => decide(b, "confirm")} aria-label={`${b.hasGuestEmail ? "Confirm and invite" : "Confirm"}: ${title}`}>
-              <Icon name="check" size={18} /> {busy === b.id ? "Confirming..." : b.hasGuestEmail ? "Confirm and invite" : "Confirm"}
-            </button>
+            {/* Without an email address the Worker cannot confirm (there is no one to invite). */}
+            {b.hasGuestEmail ? (
+              <button type="button" className="btn btn-primary" disabled={busy === b.id} onClick={() => decide(b, "confirm")} aria-label={`Confirm and invite: ${title}`}>
+                <Icon name="check" size={18} /> {busy === b.id ? "Confirming..." : "Confirm and invite"}
+              </button>
+            ) : null}
             <button type="button" className="btn" disabled={busy === b.id} onClick={() => setDeclining(true)} aria-label={`Decline: ${title}`}>
               Decline
             </button>
@@ -158,9 +172,9 @@ export function MeetingsScreen() {
     .filter((e): e is string => Boolean(e))
     .sort()[0];
   return (
-    <div className="single-pane">
+    <div className="single-pane meetings-page">
       <h1>Meetings</h1>
-      <p className="lede">Times Hazel offered callers. A hold keeps the time on your calendar until you confirm it or it runs out.</p>
+      <p className="lede">When Hazel holds a time for a caller, it goes on your calendar as a tentative hold. The caller is invited only when you confirm.</p>
       {res.data === null ? (
         res.error ? (
           <Empty
@@ -184,7 +198,7 @@ export function MeetingsScreen() {
           When Hazel offers a caller a time, the hold appears here for you to confirm.
         </Empty>
       ) : (
-        <>
+        <div className="meeting-columns">
           <section className="meeting-group" aria-labelledby="m-wait">
             <h2 id="m-wait" className="group-title">
               <Icon name="calendar" size={16} /> To confirm
@@ -222,7 +236,7 @@ export function MeetingsScreen() {
               </ul>
             )}
           </section>
-        </>
+        </div>
       )}
     </div>
   );

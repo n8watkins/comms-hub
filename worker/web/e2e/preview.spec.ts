@@ -131,7 +131,7 @@ test.describe("preview build", () => {
     await page.waitForTimeout(1200);
     for (const [tab, ready] of [
       [/^Voicemail/, ".vm-item"],
-      [/^Blocked$/, ".rows li"],
+      [/^Screening$/, ".rows li"],
       [/^Settings$/, ".settings-nav a"],
       [/^Calls$/, ".call-row"],
     ] as const) {
@@ -156,19 +156,32 @@ test.describe("preview build", () => {
     }
   });
 
-  test("the five tabs are spread evenly, with the outer labels as far from the edge as from their neighbors", async ({ page }) => {
-    for (const size of [page.viewportSize() ?? { width: 390, height: 844 }, { width: 360, height: 640 }, { width: 568, height: 320 }]) {
+  test("the five tabs have evenly spaced centers, whole labels, and nothing closer to an edge than the gutter", async ({ page }) => {
+    for (const size of [page.viewportSize() ?? { width: 390, height: 844 }, { width: 360, height: 640 }, { width: 568, height: 320 }, { width: 667, height: 375 }, { width: 844, height: 390 }]) {
       await page.setViewportSize(size);
       await open(page, "calls");
       await expect(page.locator(".tab").first()).toBeVisible();
-      const labels = await page.locator(".tab").evaluateAll((tabs) =>
-        tabs.map((t) => {
+      const tabs = await page.locator(".tab").evaluateAll((els) =>
+        els.map((t) => {
           const r = t.getBoundingClientRect();
-          return { left: r.left, right: r.right };
+          // What shows of the tab: its icon and, when it is visible, its label.
+          const parts = [...t.querySelectorAll<HTMLElement>(".tab-icon, .tab-label, .tab-count")]
+            .filter((p) => p.getBoundingClientRect().width > 2)
+            .map((p) => p.getBoundingClientRect());
+          const label = t.querySelector<HTMLElement>(".tab-label");
+          return {
+            center: r.left + r.width / 2,
+            left: Math.min(...parts.map((p) => p.left)),
+            right: Math.max(...parts.map((p) => p.right)),
+            cut: label !== null && label.getBoundingClientRect().width > 2 && label.scrollWidth > label.clientWidth + 1,
+          };
         }),
       );
-      const gaps = [labels[0]?.left ?? 0, ...labels.slice(1).map((l, i) => l.left - (labels[i]?.right ?? 0)), size.width - (labels[labels.length - 1]?.right ?? 0)];
-      expect(Math.max(...gaps) - Math.min(...gaps), `tab gaps at ${size.width}: ${gaps.map(Math.round).join(", ")}`).toBeLessThanOrEqual(2);
+      const steps = tabs.slice(1).map((t, i) => t.center - (tabs[i]?.center ?? 0));
+      expect(Math.max(...steps) - Math.min(...steps), `tab centers at ${size.width}: ${steps.map(Math.round).join(", ")}`).toBeLessThanOrEqual(1);
+      expect(tabs[0]?.left ?? 0, `first tab from the left edge at ${size.width}`).toBeGreaterThanOrEqual(16);
+      expect(size.width - (tabs[tabs.length - 1]?.right ?? size.width), `last tab from the right edge at ${size.width}`).toBeGreaterThanOrEqual(16);
+      expect(tabs.some((t) => t.cut), `a label is cut at ${size.width}`).toBe(false);
     }
   });
 

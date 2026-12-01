@@ -331,20 +331,21 @@ dd > .line-dot {
   position: fixed;
   inset: auto 0 0 0;
   z-index: 30;
-  /* Five tabs as wide as their content, with equal space around each, the screen edges included, so the
-     outer labels sit as far from the edge as from their neighbors. */
-  display: flex;
-  justify-content: space-evenly;
-  padding: 6px max(env(safe-area-inset-right), 0px) var(--inset-bottom) max(env(safe-area-inset-left), 0px);
+  /* Five equal columns inside the page's gutter: every tab's center is evenly spaced, and no label comes
+     closer to a screen edge than the gutter (16 px, or the side inset when it is larger). */
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 6px var(--gutter-r) var(--inset-bottom) var(--gutter-l);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
   container: tabbar / inline-size;
 }
-/* Sideways with labels beside the icons, a bar narrower than the five labels (a small phone with a notch
-   on each side) shows the icons alone rather than cut labels; the labels stay for screen readers. */
+/* Sideways the label sits beside the icon. When a column is too narrow for that (a 568 or 667 px phone,
+   or a notch on each side), the tabs show their icons alone rather than cut labels; the labels stay for
+   screen readers. */
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
-  @container tabbar (max-width: 560px) {
+  @container tabbar (max-width: 640px) {
     .tab-label {
       position: absolute;
       width: 1px;
@@ -363,10 +364,9 @@ dd > .line-dot {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  flex: 0 1 auto;
+  min-width: 0;
   min-height: 52px;
-  min-width: 52px;
-  padding: 6px 2px 4px;
+  padding: 6px 0 4px;
   border-radius: 12px;
   color: var(--ink-3);
   text-decoration: none;
@@ -703,15 +703,14 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 
 /* A kind of call is its icon and its words; the tile is neutral. */
+/* The icon alone, with no tile or border around it (the owner: "the icon should be different, not the
+   entire component and the border around it"). The same for calls and for Settings sections. */
 .kind-glyph {
   display: grid;
   place-items: center;
   flex: none;
   width: 44px;
   height: 44px;
-  border-radius: 14px;
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--ink-2);
 }
 /* Only the icon takes the kind's color; the tile, the row and its borders stay neutral. */
@@ -1173,6 +1172,10 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   flex-direction: column;
   gap: 10px;
 }
+/* A second turn by the same speaker sits close under the first. */
+.bubble.cont {
+  margin-top: -6px;
+}
 .bubble {
   max-width: 86%;
   padding: 10px 12px;
@@ -1579,8 +1582,8 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   height: 76px;
   border-radius: 50%;
   border: 0;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--answer);
+  color: #fff;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -2012,8 +2015,8 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   color: #fff;
 }
 .answer-row .accept {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--answer);
+  color: #fff;
 }
 .sound-note {
   display: flex;
@@ -2060,6 +2063,11 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   }
   .settings-row[aria-current="page"] .kind-glyph {
     color: var(--ink-2);
+  }
+  /* ...so every divider shows, also around the section a desktop would select. */
+  li + li > .settings-row[aria-current="page"]::before,
+  li:has(> .settings-row[aria-current="page"]) + li > .settings-row::before {
+    border-top-color: var(--line);
   }
   .settings-nav {
     padding-top: 4px;
@@ -2232,13 +2240,50 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 .booking-why {
   color: var(--ink-2);
 }
-.booking-status {
-  color: var(--ink-3);
-  font-size: 13px;
+/* Where the meeting stands: a label (not confirmed, confirmed, removed) and one short sentence. */
+.booking-state {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
 }
-.booking.pending .booking-status {
-  color: var(--accent);
-  font-weight: 600;
+.booking-state-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.booking.waiting .booking-state-label svg {
+  color: var(--kind-missed);
+}
+.booking.done .booking-state-label svg {
+  color: var(--kind-human);
+}
+.booking.gone .booking-state-label svg {
+  color: var(--ink-3);
+}
+.booking-state-line {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+@media (min-width: 1024px) {
+  /* Meetings: waiting holds and coming meetings side by side, from the page's left edge like the
+     other desktop pages, instead of one narrow column in a wide pane. */
+  .single-pane.meetings-page {
+    max-width: 1120px;
+    margin: 0;
+  }
+  .meeting-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 28px;
+    align-items: start;
+  }
 }
 .booking-actions {
   display: flex;
@@ -2272,6 +2317,22 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   flex: none;
   margin-top: 2px;
   color: var(--danger);
+}
+.action-note.quiet-note svg {
+  color: var(--kind-voicemail);
+}
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.card-head a {
+  font-size: 14px;
+  font-weight: 650;
+  text-decoration: none;
+  padding: 10px 0;
+  margin: -10px 0;
 }
 .rows > li.gone .primary {
   color: var(--ink-3);
@@ -2330,10 +2391,18 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   margin: 10px 0 14px;
 }
 
+/* A section's heading is the page's heading: the same size as Calls, Voicemail and the rest. */
 .section-title {
-  font-size: 18px;
-  font-weight: 760;
+  font-size: 22px;
+  font-weight: 780;
+  letter-spacing: -0.02em;
   margin-bottom: 4px;
+}
+@media (min-width: 1024px) {
+  .section-title {
+    font-size: 26px;
+    letter-spacing: -0.025em;
+  }
 }
 .section-lede {
   color: var(--ink-2);

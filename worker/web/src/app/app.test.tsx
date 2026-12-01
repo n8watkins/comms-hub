@@ -26,8 +26,8 @@ describe("the Hub", () => {
     // The first render in a file also loads the modules, so it may take longer than the default wait.
     await screen.findAllByRole("link", { name: /^Priya Sample/ }, { timeout: 4000 });
     const rows = screen.getAllByRole("link", { name: /, (Hazel answered|You answered|Voicemail|Missed|Blocked),/ });
-    // The 18 recorded calls and the preview's one silent call.
-    expect(rows).toHaveLength(19);
+    // The 18 recorded calls, and the preview's silent call and voicemail from a contact.
+    expect(rows).toHaveLength(20);
     expect(rows[0]).toHaveAccessibleName(/^Priya Sample(, new)?, Hazel answered/);
     expect(rows[2]).toHaveAccessibleName(/^Dana Fictive(, new)?, Voicemail/);
     expect(screen.getByRole("heading", { name: "Today", level: 2 })).toBeInTheDocument();
@@ -50,9 +50,13 @@ describe("the Hub", () => {
     const detail = await screen.findByRole("article");
     expect(within(detail).getByRole("heading", { name: "Priya Sample", level: 1 })).toBeInTheDocument();
     // The header comes from the list at once; the summary arrives with the details.
-    expect(await within(detail).findByText(/Call Priya back before Thursday/)).toBeInTheDocument();
+    expect(await within(detail).findByText(/the job description is coming by email/)).toBeInTheDocument();
     expect(within(detail).getByText("$85 to $95 an hour")).toBeInTheDocument();
-    expect(within(detail).getAllByText(/Hi Hazel, this is Priya/).length).toBe(1);
+    // The whole conversation, from the greeting to the goodbye, with the caller by first name.
+    expect(within(detail).getAllByText(/Hi Hazel, this is Priya Sample/).length).toBe(1);
+    expect(within(detail).getByText(/Thanks, Priya\. I'll make sure Nathan gets your message\. Goodbye\./)).toBeInTheDocument();
+    expect(detail.querySelectorAll(".transcript .bubble").length).toBeGreaterThanOrEqual(25);
+    expect(within(detail).getAllByText("Priya", { exact: false, selector: ".meta" }).length).toBeGreaterThan(0);
     expect(within(detail).getByLabelText("How the call went")).toHaveTextContent(/Rang.*Hazel/);
     expect(window.location.pathname).toBe("/call/demo-0001-recruiter");
   });

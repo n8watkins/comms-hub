@@ -5,7 +5,7 @@
 import type { Api } from "../api/client";
 import { ApiError, type BlockedNumber, type CallDetail, type CallFilter, type CallListItem, type ContactInfo, type Device, type LineStatus, type Session } from "../api/types";
 import audio from "virtual:preview-audio";
-import { CONTACTS, SUGGESTIONS, addSilentCall, makeBookings, makeGoogle, makeVoicemailList, withExtras } from "./extras";
+import { CONTACTS, SUGGESTIONS, makeBookings, makeGoogle, makeVoicemailList, prepareCalls, withExtras } from "./extras";
 import raw from "./fixtures.json";
 
 interface Fixtures {
@@ -39,7 +39,8 @@ function move<T>(value: T): T {
 const demo = (window as unknown as { __HUB_START?: { demo?: string } }).__HUB_START?.demo ?? null;
 
 const recorded = { calls: move(data.calls), details: move(data.details) };
-addSilentCall(recorded.calls, recorded.details);
+const bookings = demo === "nogoogle" ? [] : makeBookings(Date.now());
+prepareCalls(recorded.calls, recorded.details, makeBookings(Date.now()));
 
 const state = {
   calls: recorded.calls,
@@ -47,7 +48,7 @@ const state = {
   blocked: move(data.blocked),
   devices: move(data.devices),
   status: { ...move(data.status), google: makeGoogle(Date.now(), demo !== "nogoogle") },
-  bookings: demo === "nogoogle" ? [] : makeBookings(Date.now()),
+  bookings,
   contacts: demo === "nogoogle" ? {} : { ...CONTACTS },
   seen: new Set<string>(),
   voicemailList: makeVoicemailList(Date.now()),
@@ -114,6 +115,10 @@ export const fakeApi: Api = {
     const booking = state.bookings.find((b) => b.id === id);
     if (!booking) return Promise.reject(new ApiError(404, "not_found", "This proposal does not exist. Nothing was changed."));
     if (booking.status !== "pending") return wait(booking);
+    // As the Worker: a hold with no email address cannot be confirmed, because there is no one to invite.
+    if (decision === "confirm" && !booking.hasGuestEmail) {
+      return Promise.reject(new ApiError(409, "cannot_confirm", "This hold has no email address, so no invitation can be sent. Nothing was changed."));
+    }
     booking.status = decision === "confirm" ? "confirmed" : "declined";
     return wait(booking);
   },

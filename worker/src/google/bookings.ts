@@ -14,6 +14,7 @@ import { confirmEvent, deleteEvent } from "./calendar";
 import type { GoogleClient } from "./client";
 import { GoogleError } from "./client";
 import type { MeetingRules } from "./config";
+import { composeHoldExpiredEmail, kindLabel, type HoldEmail } from "./holdemail";
 import { page, postForm, simplePage } from "./pages";
 
 export type BookingStatus = "pending" | "confirming" | "confirmed" | "declined" | "expired" | "interview";
@@ -124,7 +125,6 @@ function when(b: Booking): string {
   return b.starts_at ? formatLocalTime(b.starts_at) : "";
 }
 
-const kindLabel = (kind: string): string => (kind === "in_person" ? "In person" : kind === "interview" ? "Interview" : "Call");
 
 // -- The "Proposed time" panel in the summary email -------------------------------------------------------
 
@@ -269,7 +269,18 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
 // -- Expiry (run by the cron trigger) -----------------------------------------------------------------------
 
 export interface ExpiryDeps extends BookingDeps {
-  sendMail: (email: { subject: string; text: string }) => Promise<void>;
+  sendMail: (email: HoldEmail) => Promise<void>;
+}
+
+/** The number each held call came in on, for the line chip. Empty when D1 has no record of the call. */
+async function toNumbers(db: D1Database, holds: Booking[]): Promise<Map<string, string>> {
+  const ids = [...new Set(holds.map((b) => b.call_control_id).filter((id): id is string => id !== null))];
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .prepare(`SELECT call_control_id, to_number FROM calls WHERE call_control_id IN (${ids.map((_, i) => `?${i + 1}`).join(", ")})`)
+    .bind(...ids)
+    .all<{ call_control_id: string; to_number: string | null }>();
+  return new Map(rows.results.flatMap((r) => (r.to_number ? [[r.call_control_id, r.to_number] as const] : [])));
 }
 
 /** Deletes holds the owner did not decide on in time, and tells him in one short email. */
@@ -294,13 +305,21 @@ export async function expireHolds(deps: ExpiryDeps, nowMs = Date.now()): Promise
     expired.push(b);
   }
   if (expired.length > 0) {
-    const lines = expired.map((b) => `- ${kindLabel(b.kind)} with ${b.guest_name}, ${when(b)} (${b.reason})`);
-    const subject = expired.length === 1 ? `Hold expired: ${expired[0]?.guest_name ?? "caller"}` : `${expired.length} holds expired`;
     try {
-      await deps.sendMail({
-        subject,
-        text: `You did not confirm or decline ${expired.length === 1 ? "this proposed time" : "these proposed times"} in time, so ${expired.length === 1 ? "the hold was" : "the holds were"} removed from your calendar:\n\n${lines.join("\n")}\n\nNobody was told. Reach out to them if you still want to meet.`,
-      });
+      const lines = await toNumbers(deps.db, expired).catch(() => new Map<string, string>());
+      await deps.sendMail(
+        composeHoldExpiredEmail(
+          expired.map((b) => ({
+            kind: b.kind,
+            guestName: b.guest_name,
+            startsAt: b.starts_at,
+            reason: b.reason,
+            callerNumber: b.caller_number,
+            toNumber: b.call_control_id ? (lines.get(b.call_control_id) ?? null) : null,
+          })),
+          new Date(nowMs),
+        ),
+      );
     } catch (error) {
       deps.log("hold_expire_email_failed", { message: String(error) });
     }

@@ -2,6 +2,7 @@
 // index.ts hands requests here; the signature check of Telnyx webhooks happens there, before these run.
 
 import { GOOGLE_PATH, isGoogleAction, verifyGoogleLink } from "../links";
+import type { ScheduledJob } from "../scheduled";
 import type { SummaryExtras } from "../summaryemail";
 import { handleBookingLink, expireHolds, proposedPanel, bookingsForCall, type BookingDeps } from "./bookings";
 import { createGoogleClient, type GoogleClient } from "./client";
@@ -117,33 +118,36 @@ export interface ScheduledDeps {
   log: Log;
 }
 
-/** Every run: expire old holds. When the cache is older than the refresh age, refresh the contacts. */
-export async function runScheduled(env: Env, deps: ScheduledDeps): Promise<void> {
-  const google = deps.makeGoogle(env);
-  const settings = readContactSettings(env);
-  if (google) {
-    try {
-      if (await cacheIsStale(env.DB, settings.refreshMs)) {
-        const outcome = await refreshContacts(env.DB, google, settings);
-        deps.log("contacts_refresh", outcome);
-      }
-    } catch (error) {
-      deps.log("contacts_refresh_error", { message: String(error) });
-    }
-  }
-  try {
-    const count = await expireHolds(
-      {
-        ...bookingDeps(env, google, deps.log),
-        sendMail: async (email) => {
-          await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text });
-        },
+/**
+ * The Google jobs for the cron trigger (run by scheduled.ts, each on its own): refresh the contacts when
+ * the cache is older than the refresh age, and expire holds nobody decided on in time.
+ */
+export function googleJobs(env: Env, deps: ScheduledDeps): ScheduledJob[] {
+  return [
+    {
+      name: "contacts_refresh",
+      run: async () => {
+        const google = deps.makeGoogle(env);
+        if (!google) return;
+        const settings = readContactSettings(env);
+        if (!(await cacheIsStale(env.DB, settings.refreshMs))) return;
+        deps.log("contacts_refresh", await refreshContacts(env.DB, google, settings));
       },
-    );
-    if (count > 0) deps.log("holds_expired", { count });
-  } catch (error) {
-    deps.log("hold_expiry_error", { message: String(error) });
-  }
+    },
+    {
+      name: "hold_expiry",
+      run: async () => {
+        // Holds expire in D1 even while Google is not connected; their events are then left for the owner.
+        const count = await expireHolds({
+          ...bookingDeps(env, deps.makeGoogle(env), deps.log),
+          sendMail: async (email) => {
+            await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text, html: email.html });
+          },
+        });
+        if (count > 0) deps.log("holds_expired", { count });
+      },
+    },
+  ];
 }
 
 // -- Summary email additions ----------------------------------------------------------------------------

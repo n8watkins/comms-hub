@@ -3,12 +3,13 @@ import { handleBlocklistRoute } from "./blocklist";
 import { handleAudio, handleCallPage } from "./callpage";
 import { handleCallEvent, parseCallEvent } from "./events";
 import { handleDeepHealth } from "./health";
-import { GOOGLE_WEBHOOK_PATHS, defaultGoogle, handleGoogleRoute, handleGoogleWebhook, runScheduled, type GoogleFactory } from "./google/routes";
+import { GOOGLE_WEBHOOK_PATHS, defaultGoogle, googleJobs, handleGoogleRoute, handleGoogleWebhook, type GoogleFactory } from "./google/routes";
 import { handleInsight } from "./insights";
 import { BRAND_PATH, handleBrandAsset } from "./lines";
 import { AUDIO_PATH, CALL_PAGE_PATH, GOOGLE_PATH, LINK_PATH } from "./links";
 import { readLimitConfig } from "./limits";
 import { readRingConfig } from "./ring";
+import { runJobs, type ScheduledJob } from "./scheduled";
 import { parseInsightEvent } from "./summary";
 import { createTelnyxClient, type TelnyxClient } from "./telnyx";
 
@@ -21,6 +22,11 @@ export interface Deps {
   makeGoogle?: GoogleFactory;
   /** The fetch used to exchange the consent code; tests inject a fake. */
   oauthFetch?: typeof fetch;
+}
+
+/** Every job the cron trigger runs, each on its own (see scheduled.ts). */
+export function scheduledJobs(env: Env, makeGoogle: GoogleFactory): ScheduledJob[] {
+  return [...googleJobs(env, { makeGoogle, log })];
 }
 
 function log(event: string, data: Record<string, unknown> = {}): void {
@@ -119,9 +125,9 @@ export function createWorker(deps: Deps): {
 } {
   const makeGoogle = deps.makeGoogle ?? defaultGoogle;
   return {
-    // Cron trigger: refresh the contacts cache when it is old, and expire unanswered calendar holds.
+    // Cron trigger: every scheduled job runs, each on its own (see scheduled.ts).
     async scheduled(_controller: unknown, env: Env): Promise<void> {
-      await runScheduled(env, { makeGoogle, log });
+      await runJobs(scheduledJobs(env, makeGoogle), log);
     },
     async fetch(request: Request, env: Env, ctx?: Background): Promise<Response> {
       const { pathname, origin } = new URL(request.url);

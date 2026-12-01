@@ -1,7 +1,34 @@
 // The app's words for the call history, in one place so they read the same everywhere.
 
-import type { CallDetail, CallKind, CallListItem } from "../api/types";
+import type { CallDetail, CallKind, CallListItem, FlagItem } from "../api/types";
 import { formatPhone } from "./format";
+
+/**
+ * How a call is drawn: its kind, with a silent call (the assistant answered and nobody spoke) told
+ * apart from the calls the assistant took a message on. Each has its own icon and icon color.
+ */
+export type ShownKind = CallKind | "silent";
+
+export function shownKind(call: Pick<CallListItem, "kind" | "flags">): ShownKind {
+  return call.kind === "assistant" && call.flags.some((f) => f.code === "silent") ? "silent" : call.kind;
+}
+
+/** The call's flags, with the carrier's spam label added when the assistant did not flag it already. */
+export function flagsOf(call: Pick<CallListItem, "flags" | "isSpam">): FlagItem[] {
+  return call.isSpam && !call.flags.some((f) => f.code === "robocall" || f.code === "spam") ? [{ code: "spam", label: "Suspected spam" }, ...call.flags] : call.flags;
+}
+
+/**
+ * The carrier's caller verification (STIR/SHAKEN) in words, as the Worker's emails write it
+ * (summaryfields.ts carrierWords); null when the Worker does not send it.
+ */
+export function carrierWords(call: Pick<CallListItem, "callerAttestation" | "callerAttestationValidated">): string | null {
+  if (call.callerAttestation === undefined) return null;
+  const a = typeof call.callerAttestation === "string" ? call.callerAttestation.trim().toUpperCase() : "";
+  if (a !== "A" && a !== "B" && a !== "C") return "No verification sent";
+  if (call.callerAttestationValidated === false || a === "C") return "Not verified";
+  return a === "A" ? "Number verified by carrier" : "Partly verified";
+}
 
 export function kindLabel(kind: CallKind, assistant: string): string {
   switch (kind) {
@@ -22,7 +49,8 @@ export function kindLabel(kind: CallKind, assistant: string): string {
  * The kind with the caller type, "Hazel answered, recruiter". The catch-all type ("other", labeled
  * "Call") says nothing, so it is left out: "Hazel answered".
  */
-export function kindWithType(call: Pick<CallListItem, "kind" | "callerType" | "callerTypeLabel">, assistant: string): string {
+export function kindWithType(call: Pick<CallListItem, "kind" | "callerType" | "callerTypeLabel"> & { flags?: FlagItem[] }, assistant: string): string {
+  if (call.kind === "assistant" && call.flags?.some((f) => f.code === "silent")) return `${capitalize(assistant)} answered, nobody spoke`;
   const kind = kindLabel(call.kind, assistant);
   if (call.kind !== "assistant" || !call.callerTypeLabel || call.callerType === "other") return kind;
   return `${kind}, ${call.callerTypeLabel.toLowerCase()}`;
@@ -41,21 +69,29 @@ export function tidyName(name: string): string {
   return name.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
-/** Who called, as the list shows it: the name they gave or their caller id, else the number. */
-export function callerTitle(call: Pick<CallListItem, "name" | "from">): string {
+type Who = Pick<CallListItem, "name" | "organization" | "from"> & { contact?: CallListItem["contact"] };
+
+/**
+ * Who called, as the list shows it: the name in the owner's contacts first (he chose it), then the name
+ * they gave or their caller id, else the number.
+ */
+export function callerTitle(call: Pick<CallListItem, "name" | "from"> & { contact?: CallListItem["contact"] }): string {
+  if (call.contact?.name) return call.contact.name;
   return call.name ? tidyName(call.name) : formatPhone(call.from) || "Unknown caller";
 }
 
 /** The line under the name: organization (unless it is the name itself) and the number when a name is shown. */
-export function callerSubtitle(call: Pick<CallListItem, "name" | "organization" | "from">): string {
+export function callerSubtitle(call: Who): string {
   const { org, tel } = callerSubParts(call);
   return [org, tel].filter((p): p is string => p !== null).join(", ");
 }
 
 /** The two parts of that line, so a list row can keep the number whole and let only the organization shorten. */
-export function callerSubParts(call: Pick<CallListItem, "name" | "organization" | "from">): { org: string | null; tel: string | null } {
-  const org = call.organization && call.organization.toLowerCase() !== (call.name ?? "").toLowerCase() ? call.organization : null;
-  const tel = call.name ? formatPhone(call.from) || null : null;
+export function callerSubParts(call: Who): { org: string | null; tel: string | null } {
+  const name = call.contact?.name ?? call.name ?? "";
+  const rawOrg = call.contact ? (call.contact.organization ?? call.organization) : call.organization;
+  const org = rawOrg && rawOrg.toLowerCase() !== name.toLowerCase() ? rawOrg : null;
+  const tel = name ? formatPhone(call.from) || null : null;
   return { org, tel };
 }
 

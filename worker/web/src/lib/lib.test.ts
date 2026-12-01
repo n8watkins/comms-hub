@@ -1,7 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { dialable, durationWords, formatDuration, formatPhone, formatTyping, ago, dayHeading } from "./format";
+import { dialable, durationWords, formatDuration, formatPhone, formatTyping, ago, dayHeading, dollars, dollarsPerMinute, meetingTime, untilWords } from "./format";
 import { hrefFor, parseRoute } from "./router";
-import { callerSubtitle, callerTitle, kindLabel, tidyName, whyWords } from "./words";
+import { callerSubParts, callerSubtitle, callerTitle, kindLabel, tidyName, whyWords } from "./words";
+
+describe("round 4 words", () => {
+  it("writes a meeting's time with 'to' and no dash", () => {
+    const t = meetingTime("2026-12-03T22:00:00Z", "2026-12-03T22:30:00Z", "America/Los_Angeles");
+    expect(t).toBe("Thu, Dec 3, 2:00 to 2:30 PM");
+    expect(meetingTime("2026-12-03T22:00:00Z", null, "America/Los_Angeles")).toBe("Thu, Dec 3, 2:00 PM");
+  });
+
+  it("says how long until a time", () => {
+    const now = new Date("2026-12-01T10:00:00Z");
+    expect(untilWords("2026-12-01T10:20:00Z", now)).toBe("in 20 min");
+    expect(untilWords("2026-12-02T06:00:00Z", now)).toBe("in 20 h");
+    expect(untilWords("2026-12-01T09:00:00Z", now)).toBe("now");
+  });
+
+  it("shows money as dollars", () => {
+    expect(dollars(17)).toBe("$0.17");
+    expect(dollarsPerMinute(5.7)).toBe("$0.057");
+    expect(dollarsPerMinute(6)).toBe("$0.06");
+  });
+
+  it("names a caller from the contacts first", () => {
+    const call = { name: "S TESTWELL", organization: null, from: "+14155550166", contact: { name: "Sam Testwell", organization: "Testwell Labs", personal: false } };
+    expect(callerTitle(call)).toBe("Sam Testwell");
+    expect(callerSubParts(call)).toEqual({ org: "Testwell Labs", tel: "(415) 555-0166" });
+    expect(callerTitle({ ...call, contact: null })).toBe("S Testwell");
+  });
+});
 
 describe("format", () => {
   it("formats US numbers and leaves others alone", () => {
@@ -80,23 +108,29 @@ describe("router", () => {
     expect(p("/keypad", "number=2135550142").view).toEqual({ name: "keypad", number: "2135550142" });
     expect(p("/call/../x").view).toEqual({ name: "notFound" });
     expect(p("/elsewhere").view).toEqual({ name: "notFound" });
+    expect(p("/blocked", "list=voicemail").view).toEqual({ name: "blocked", list: "voicemail" });
+    expect(p("/settings").view).toEqual({ name: "settings", section: null });
+    expect(p("/settings/google").view).toEqual({ name: "settings", section: "google" });
+    expect(p("/settings/nope").view).toEqual({ name: "notFound" });
   });
 
-  it("keeps settings in the query", () => {
-    expect(p("/", "settings=devices").settings).toBe("devices");
-    expect(p("/", "settings=nope").settings).toBe("line");
-    expect(p("/").settings).toBeNull();
+  it("opens Settings as a page from links made when it was a dialog", () => {
+    expect(p("/", "settings=devices").view).toEqual({ name: "settings", section: "devices" });
+    expect(p("/voicemail", "settings=nope").view).toEqual({ name: "settings", section: "line" });
   });
 
   it("writes URLs that read back the same", () => {
     for (const view of [
       { name: "calls", filter: "missed" },
       { name: "call", id: "abc" },
-      { name: "blocked" },
+      { name: "blocked", list: "blocked" },
+      { name: "blocked", list: "voicemail" },
       { name: "keypad", number: "+12135550142" },
+      { name: "settings", section: null },
+      { name: "settings", section: "calling" },
     ] as const) {
-      const url = new URL(hrefFor(view, "calling"), "https://hub.example.test");
-      expect(parseRoute(url.pathname, url.searchParams)).toEqual({ view, settings: "calling" });
+      const url = new URL(hrefFor(view), "https://hub.example.test");
+      expect(parseRoute(url.pathname, url.searchParams)).toEqual({ view });
     }
   });
 });

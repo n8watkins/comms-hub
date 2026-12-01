@@ -195,7 +195,7 @@ function CallBarFor({ call }: { call: ActiveCall }) {
   const live = call.phase === "active" || call.phase === "held";
   const ended = call.phase === "ended";
   return (
-    <section className="callbar" aria-label="Current call" aria-live="polite">
+    <section className={`callbar${panel !== "none" && !ended ? " has-panel" : ""}`} aria-label="Current call" aria-live="polite">
       <div className="callbar-info">
         <div className="who">{title}</div>
         <div className="state num">
@@ -247,7 +247,9 @@ function CallBarFor({ call }: { call: ActiveCall }) {
                 }}
               >
                 <span className="digit num">{digit}</span>
-                <span className="letters">{letters}</span>
+                <span className="letters" aria-hidden="true">
+                  {letters}
+                </span>
               </button>
             ))}
           </div>

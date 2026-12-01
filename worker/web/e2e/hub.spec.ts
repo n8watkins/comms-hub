@@ -49,15 +49,18 @@ test("plays a voicemail through the authenticated audio route", async ({ page })
 
 test("blocks and unblocks a number, and the server's list follows", async ({ page, request }) => {
   await page.goto("/blocked");
-  await page.getByLabel("Number").fill("(555) 555-0177");
+  await page.getByRole("textbox", { name: "Number" }).fill("(555) 555-0177");
   await page.getByLabel("Note (optional)").fill("End-to-end test");
   await page.getByRole("button", { name: "Block number" }).click();
-  await expect(page.getByText(/Blocked \(555\) 555-0177/)).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: "(555) 555-0177" });
+  await expect(row).toContainText("End-to-end test");
   const listed = (await (await request.get("/api/blocked")).json()) as { blocked: Array<{ number: string; note: string | null }> };
   expect(listed.blocked.find((b) => b.number === "+15555550177")?.note).toBe("End-to-end test");
 
-  await page.getByRole("listitem").filter({ hasText: "(555) 555-0177" }).getByRole("button", { name: "Unblock" }).click();
-  await expect(page.getByText(/Unblocked \(555\) 555-0177/)).toBeVisible();
+  // Unblocking is undone in place: the row stays and says what happened.
+  await row.getByRole("button", { name: /^Unblock/ }).click();
+  await expect(row).toContainText("Unblocked. Calls from it ring through again.");
+  await expect(row.getByRole("button", { name: "Block again" })).toBeVisible();
   const after = (await (await request.get("/api/blocked")).json()) as { blocked: Array<{ number: string }> };
   expect(after.blocked.some((b) => b.number === "+15555550177")).toBe(false);
 });
@@ -68,11 +71,52 @@ test("says calling is not set up yet when the server has no credential", async (
   await expect(page.getByRole("button", { name: "Call", exact: true })).toBeDisabled();
 });
 
-test("shows the line's status in settings", async ({ page }) => {
+test("shows the line's status on the Settings page, also from an old settings link", async ({ page }) => {
   await page.goto("/?settings=line");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await expect(dialog.getByText("Arriving, last", { exact: false })).toBeVisible();
-  await expect(dialog.getByText(/of \$3\.00/)).toBeVisible();
+  await expect(page).toHaveURL(/\/\?settings=line$/);
+  const section = page.getByRole("region", { name: "Line" });
+  await expect(section.getByText(/^(Yes|None lately), the last .+ ago$|^None received yet$/)).toBeVisible();
+  await expect(section.getByText(/of \$3\.00/)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goto("/settings/line");
+  await expect(page.getByRole("region", { name: "Line" }).getByText(/of \$3\.00/)).toBeVisible();
+});
+
+test("on a Worker without the planned endpoints, contacts, holds and new marks stay out of the way", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: /^Priya Sample, Hazel answered/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Meetings/ })).toHaveCount(0);
+  await expect(page.locator(".unseen-dot")).toHaveCount(0);
+  // No carrier verification sent by this Worker: no verification words, rather than a wrong "No verification sent".
+  await page.goto("/call/demo-0001-recruiter");
+  await expect(page.locator("#call-title")).toBeVisible();
+  await expect(page.locator(".verify")).toHaveCount(0);
+  await page.goto("/meetings");
+  await expect(page.getByText("This server does not report meetings yet.", { exact: false })).toBeVisible();
+  await page.goto("/settings/google");
+  await expect(page.getByText("This server does not report its Google connection yet.", { exact: false })).toBeVisible();
+  // No voicemail list on this Worker: the screen is the block list alone.
+  await page.goto("/blocked?list=voicemail");
+  await expect(page.getByRole("heading", { name: "Blocked numbers", level: 1 })).toBeAttached();
+  await expect(page.getByRole("heading", { name: /^\d+ numbers?$/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Voicemail only" })).toHaveCount(0);
+});
+
+test("switching screens shows each screen at once from what is kept", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".call-row").first()).toBeVisible();
+  await page.waitForTimeout(1200);
+  // The tab bar on a phone, the rail on a desktop.
+  const tabs = page.getByRole("navigation", { name: "Main" }).filter({ visible: true });
+  for (const [tab, ready] of [
+    [/^Voicemail/, ".vm-item"],
+    [/^Screening$/, ".rows li"],
+    [/^Calls$/, ".call-row"],
+  ] as const) {
+    await tabs.getByRole("link", { name: tab }).click();
+    const shown = await page.evaluate((sel) => new Promise<boolean>((r) => requestAnimationFrame(() => r(document.querySelector(sel) !== null && document.querySelector(".skeleton-row") === null))), ready);
+    expect(shown, `${String(tab)} shows ${ready} at once`).toBe(true);
+  }
 });
 
 test("without a sign-in, no data is shown and the API answers 401", async ({ browser, baseURL }) => {

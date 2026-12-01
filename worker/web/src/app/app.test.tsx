@@ -23,11 +23,13 @@ function renderApp(api: Api = fakeApi, engine = new DemoEngine()) {
 describe("the Hub", () => {
   it("lists calls newest first, grouped by day, with kinds and flags", async () => {
     renderApp();
-    await screen.findAllByRole("link", { name: /^Priya Sample/ });
+    // The first render in a file also loads the modules, so it may take longer than the default wait.
+    await screen.findAllByRole("link", { name: /^Priya Sample/ }, { timeout: 4000 });
     const rows = screen.getAllByRole("link", { name: /, (Hazel answered|You answered|Voicemail|Missed|Blocked),/ });
-    expect(rows).toHaveLength(18);
-    expect(rows[0]).toHaveAccessibleName(/^Priya Sample, Hazel answered/);
-    expect(rows[2]).toHaveAccessibleName(/^Dana Fictive, Voicemail/);
+    // The 18 recorded calls, and the preview's silent call and voicemail from a contact.
+    expect(rows).toHaveLength(20);
+    expect(rows[0]).toHaveAccessibleName(/^Priya Sample(, new)?, Hazel answered/);
+    expect(rows[2]).toHaveAccessibleName(/^Dana Fictive(, new)?, Voicemail/);
     expect(screen.getByRole("heading", { name: "Today", level: 2 })).toBeInTheDocument();
     expect(screen.getAllByText("Sales pitch").length).toBeGreaterThan(0);
   });
@@ -47,14 +49,19 @@ describe("the Hub", () => {
     await user.click((await screen.findAllByRole("link", { name: /Priya Sample/ }))[0] as HTMLElement);
     const detail = await screen.findByRole("article");
     expect(within(detail).getByRole("heading", { name: "Priya Sample", level: 1 })).toBeInTheDocument();
-    expect(within(detail).getByText(/Call Priya back before Thursday/)).toBeInTheDocument();
+    // The header comes from the list at once; the summary arrives with the details.
+    expect(await within(detail).findByText(/the job description is coming by email/)).toBeInTheDocument();
     expect(within(detail).getByText("$85 to $95 an hour")).toBeInTheDocument();
-    expect(within(detail).getAllByText(/Hi Hazel, this is Priya/).length).toBe(1);
+    // The whole conversation, from the greeting to the goodbye, with the caller by first name.
+    expect(within(detail).getAllByText(/Hi Hazel, this is Priya Sample/).length).toBe(1);
+    expect(within(detail).getByText(/Thanks, Priya\. I'll make sure Nathan gets your message\. Goodbye\./)).toBeInTheDocument();
+    expect(detail.querySelectorAll(".transcript .bubble").length).toBeGreaterThanOrEqual(25);
+    expect(within(detail).getAllByText("Priya", { exact: false, selector: ".meta" }).length).toBeGreaterThan(0);
     expect(within(detail).getByLabelText("How the call went")).toHaveTextContent(/Rang.*Hazel/);
     expect(window.location.pathname).toBe("/call/demo-0001-recruiter");
   });
 
-  it("blocks from a call, then undoes it", async () => {
+  it("blocks from a call, says so in place, then undoes it with Unblock", async () => {
     const user = userEvent.setup();
     const block = vi.spyOn(fakeApi, "block");
     const unblock = vi.spyOn(fakeApi, "unblock");
@@ -63,8 +70,11 @@ describe("the Hub", () => {
     const button = await screen.findByRole("button", { name: "Block this number" });
     await user.click(button);
     expect(block).toHaveBeenCalledWith("+18005550163", "Tailspin Media");
-    const toast = await screen.findByText(/Blocked \(800\) 555-0163/);
-    await user.click(within(toast.closest(".toast") as HTMLElement).getByRole("button", { name: "Undo" }));
+    // Announced, and shown where it happened: no message floats over the page.
+    expect(await screen.findByText(/Blocked \(800\) 555-0163/)).toBeInTheDocument();
+    expect(await screen.findByText(/This number is blocked/)).toBeInTheDocument();
+    expect(document.querySelector(".toast")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Unblock" }));
     await waitFor(() => expect(unblock).toHaveBeenCalledWith("+18005550163"));
     expect(await screen.findByRole("button", { name: "Block this number" })).toBeInTheDocument();
   });

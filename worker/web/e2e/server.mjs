@@ -64,6 +64,8 @@ const dev = spawn(
     "--persist-to",
     state,
     "--show-interactive-dev-session=false",
+    // A run beside another (parallel worktrees) also needs its own debugger port.
+    ...(process.env.HUB_E2E_INSPECTOR_PORT ? ["--inspector-port", process.env.HUB_E2E_INSPECTOR_PORT] : []),
     ...fake("ACCESS_TEAM_DOMAIN", TEAM),
     ...fake("ACCESS_AUD", AUD),
     ...fake("OWNER_EMAIL", OWNER),

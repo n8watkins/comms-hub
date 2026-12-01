@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Api } from "../api/client";
 import { ApiError, type Session } from "../api/types";
 import type { CallingEngine, CallingSnapshot } from "../calling/types";
+import { DataStore } from "./data";
 
 export interface Toast {
   id: number;
@@ -19,6 +20,8 @@ export type SessionState = { status: "loading" } | { status: "ready"; session: S
 interface HubValue {
   api: Api;
   engine: CallingEngine;
+  /** Every answer from the API during this visit (see data.ts). */
+  store: DataStore;
   session: SessionState;
   assistant: string;
   online: boolean;
@@ -68,6 +71,7 @@ export function HubProvider({ api, engine, children }: { api: Api; engine: Calli
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextToast = useRef(1);
   const online = useOnline();
+  const [store] = useState(() => new DataStore());
 
   const fetchSession = useCallback(() => {
     api.session().then(
@@ -111,6 +115,7 @@ export function HubProvider({ api, engine, children }: { api: Api; engine: Calli
     () => ({
       api,
       engine,
+      store,
       session,
       assistant: session.status === "ready" ? session.session.assistantName : "the assistant",
       online,
@@ -122,7 +127,7 @@ export function HubProvider({ api, engine, children }: { api: Api; engine: Calli
       reportError,
       retrySession,
     }),
-    [api, engine, session, online, historyVersion, toast, toasts, dismissToast, reportError, retrySession],
+    [api, engine, store, session, online, historyVersion, toast, toasts, dismissToast, reportError, retrySession],
   );
 
   return <HubContext.Provider value={value}>{children}</HubContext.Provider>;

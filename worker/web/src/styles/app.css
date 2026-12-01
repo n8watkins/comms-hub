@@ -103,8 +103,8 @@ a {
   color: var(--accent-ink);
 }
 .btn-danger {
-  color: var(--blocked);
-  border-color: color-mix(in srgb, var(--blocked) 45%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
   background: var(--card);
 }
 .btn-ghost {
@@ -193,6 +193,15 @@ html.preview-host {
 .topbar.scrolled {
   border-bottom-color: var(--line);
 }
+.topbar-fill {
+  flex: 1;
+}
+.topbar .topbar-back {
+  margin-left: -10px;
+  padding-left: 6px;
+  padding-right: 10px;
+  flex: none;
+}
 .topbar .title {
   font-size: 20px;
   font-weight: 750;
@@ -213,34 +222,74 @@ html.preview-host {
   font-weight: 800;
   font-size: 17px;
   letter-spacing: -0.02em;
+  line-height: 1.15;
 }
-.wordmark .mark {
+.wordmark-text {
   display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--ink);
-  color: var(--bg);
+}
+.wordmark-line {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+/* The n8builds.dev mark: the theme picks the monogram that reads on it (see ui/Brand.tsx). */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.brand-icon {
+  display: inline-block;
+  flex: none;
+  position: relative;
+}
+.brand-icon img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.brand-icon .on-dark {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand-icon .on-light {
+    display: none;
+  }
+  :root:not([data-theme="light"]) .brand-icon .on-dark {
+    display: block;
+  }
+}
+:root[data-theme="dark"] .brand-icon .on-light {
+  display: none;
+}
+:root[data-theme="dark"] .brand-icon .on-dark {
+  display: block;
 }
 
 .line-dot {
+  display: inline-block;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--ink-3);
   flex: none;
+  vertical-align: 1px;
+}
+dd > .line-dot {
+  margin-right: 8px;
 }
 .line-dot.ready {
-  background: var(--human);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--human) 22%, transparent);
-}
-.line-dot.connecting {
-  background: var(--voicemail);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .line-dot.error,
 .line-dot.offline {
-  background: var(--blocked);
+  background: var(--danger);
 }
 
 .line-chip {
@@ -255,23 +304,17 @@ html.preview-host {
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
-}
-
-.avatar-btn {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1px solid var(--line-strong);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 750;
-  font-size: 15px;
-  cursor: pointer;
   flex: none;
+  position: relative;
+}
+/* A 44 px tall target around the 32 px chip. */
+.line-chip::after {
+  content: "";
+  position: absolute;
+  inset: -6px -2px;
 }
 
 .main {
@@ -288,18 +331,40 @@ html.preview-host {
   position: fixed;
   inset: auto 0 0 0;
   z-index: 30;
+  /* Five equal columns inside the page's gutter: every tab's center is evenly spaced, and no label comes
+     closer to a screen edge than the gutter (16 px, or the side inset when it is larger). */
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  padding: 6px max(env(safe-area-inset-right), 6px) var(--inset-bottom) max(env(safe-area-inset-left), 6px);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 6px var(--gutter-r) var(--inset-bottom) var(--gutter-l);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
+  container: tabbar / inline-size;
+}
+/* Sideways the label sits beside the icon. When a column is too narrow for that (a 568 or 667 px phone,
+   or a notch on each side), the tabs show their icons alone rather than cut labels; the labels stay for
+   screen readers. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  @container tabbar (max-width: 640px) {
+    .tab-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    .tab {
+      padding: 0 10px;
+    }
+  }
 }
 .tab {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
+  min-width: 0;
   min-height: 52px;
   padding: 6px 0 4px;
   border-radius: 12px;
@@ -308,6 +373,15 @@ html.preview-host {
   font-size: 12px;
   font-weight: 650;
   position: relative;
+}
+.tab-count {
+  display: none;
+}
+.tab-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tab[aria-current="page"] {
   color: var(--ink);
@@ -322,18 +396,19 @@ html.preview-host {
   width: 52px;
   height: 30px;
   border-radius: 999px;
-  transition: background-color 160ms;
+  position: relative;
 }
 .badge {
   position: absolute;
-  top: 2px;
-  left: calc(50% + 10px);
+  top: -3px;
+  left: calc(50% + 6px);
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
   border-radius: 9px;
-  background: var(--voicemail);
-  color: var(--card);
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 2px var(--surface);
   font-size: 11px;
   font-weight: 800;
   line-height: 18px;
@@ -348,11 +423,11 @@ html.preview-host {
   display: none;
 }
 
-/* Phone: the detail view replaces the list. */
-.app[data-view="call"] .pane-list {
+/* Phone: the open call or settings section replaces its list. */
+.app.show-detail .pane-list {
   display: none;
 }
-.app[data-view="call"] .pane-detail {
+.app.show-detail .pane-detail {
   display: block;
 }
 
@@ -403,9 +478,16 @@ html.preview-host {
   }
   .rail-link .count {
     margin-left: auto;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 11px;
+    background: var(--accent);
+    color: var(--accent-ink);
     font-size: 12px;
     font-weight: 800;
-    color: var(--voicemail);
+    line-height: 22px;
+    text-align: center;
   }
   @media (hover: hover) {
     .rail-link:hover {
@@ -439,12 +521,12 @@ html.preview-host {
     border-right: 1px solid var(--line);
     background: var(--surface);
   }
-  .app[data-view="call"] .pane-list,
+  .app.show-detail .pane-list,
   .pane-list {
     display: block;
   }
   .pane-detail,
-  .app[data-view="call"] .pane-detail {
+  .app.show-detail .pane-detail {
     display: block;
   }
   .pane-detail .detail-back {
@@ -501,7 +583,7 @@ html.preview-host {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -517,10 +599,55 @@ html.preview-host {
   border-color: var(--ink);
   color: var(--bg);
 }
-.chip .swatch {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+/* -- Search ------------------------------------------------------------------------------------ */
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-bottom: 10px;
+  padding: 0 4px 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink-3);
+}
+.search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  outline: none;
+}
+.search input::placeholder {
+  color: var(--ink-3);
+}
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+.search-clear {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.search-count {
+  padding: 12px var(--gutter-r) 0 var(--gutter-l);
+  font-size: 13px;
+  color: var(--ink-3);
 }
 
 /* -- The call list ----------------------------------------------------------------------------- */
@@ -561,9 +688,9 @@ li + li > .call-row::before {
   right: calc(var(--gutter-r) - 8px);
   border-top: 1px solid var(--line);
 }
+/* The open call: selected is an accent role, like the current tab. */
 .call-row[aria-current="page"] {
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--accent-soft);
 }
 .call-row[aria-current="page"]::before,
 li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
@@ -575,36 +702,35 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   }
 }
 
+/* A kind of call is its icon and its words; the tile is neutral. */
+/* The icon alone, with no tile or border around it (the owner: "the icon should be different, not the
+   entire component and the border around it"). The same for calls and for Settings sections. */
 .kind-glyph {
   display: grid;
   place-items: center;
+  flex: none;
   width: 44px;
   height: 44px;
-  border-radius: 14px;
+  color: var(--ink-2);
 }
-.kind-assistant {
-  --k: var(--assistant);
-  --k-soft: var(--assistant-soft);
+/* Only the icon takes the kind's color; the tile, the row and its borders stay neutral. */
+.kind-glyph.kind-assistant {
+  color: var(--kind-assistant);
 }
-.kind-human {
-  --k: var(--human);
-  --k-soft: var(--human-soft);
+.kind-glyph.kind-human {
+  color: var(--kind-human);
 }
-.kind-voicemail {
-  --k: var(--voicemail);
-  --k-soft: var(--voicemail-soft);
+.kind-glyph.kind-voicemail {
+  color: var(--kind-voicemail);
 }
-.kind-missed {
-  --k: var(--missed);
-  --k-soft: var(--missed-soft);
+.kind-glyph.kind-missed {
+  color: var(--kind-missed);
 }
-.kind-blocked {
-  --k: var(--blocked);
-  --k-soft: var(--blocked-soft);
+.kind-glyph.kind-silent {
+  color: var(--kind-silent);
 }
-.kind-glyph {
-  background: var(--k-soft);
-  color: var(--k);
+.kind-glyph.kind-blocked {
+  color: var(--danger);
 }
 
 .row-main {
@@ -613,17 +739,26 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 .row-name {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
-/* The caller's name and number are never cut: the name wraps, the number moves to its own line when it
-   does not fit beside the organization, and only the organization may shorten (its full text is in
-   the title). */
+/* Nothing about the caller is cut: the name and the organization wrap, and the number moves to its own
+   line when it does not fit beside the organization. */
 .row-name strong {
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 650;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
+}
+.call-row.unseen .row-name strong {
+  font-weight: 780;
+}
+.in-contacts {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  align-self: center;
+  color: var(--accent);
 }
 .row-sub {
   display: flex;
@@ -634,10 +769,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 .row-sub .org {
   min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .row-sub .tel {
   white-space: nowrap;
@@ -646,8 +778,47 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   display: block;
   margin-top: 2px;
   font-size: 13px;
-  font-weight: 650;
-  color: var(--k);
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.row-meeting {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.row-meeting.pending {
+  color: var(--accent);
+}
+.row-meeting svg {
+  flex: none;
+  margin-top: 2px;
+}
+.unseen-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.row-marks {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  min-height: 15px;
+}
+.row-marks:empty {
+  display: none;
+}
+.flag-mark {
+  display: inline-grid;
+  color: var(--danger);
 }
 .row-gist {
   margin-top: 3px;
@@ -685,16 +856,14 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   border-radius: 6px;
   font-size: 12px;
   font-weight: 700;
-  background: var(--voicemail-soft);
-  color: var(--voicemail);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
-.flag.hot {
-  background: var(--blocked-soft);
-  color: var(--blocked);
-}
-.flag.care {
-  background: var(--care-soft);
-  color: var(--care);
+/* A "+2" is a count, not a flag. */
+.flag.more {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-3);
 }
 
 .list-foot {
@@ -711,7 +880,13 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   gap: 12px;
   padding: 14px var(--gutter-r) 14px var(--gutter-l);
 }
+.sk-lines {
+  display: grid;
+  gap: 8px;
+  padding-top: 4px;
+}
 .sk {
+  display: block;
   border-radius: 8px;
   background: linear-gradient(90deg, var(--line) 0%, color-mix(in srgb, var(--line) 50%, var(--surface)) 50%, var(--line) 100%);
   background-size: 200% 100%;
@@ -763,19 +938,19 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   padding: 10px 12px;
   border-radius: 12px;
   font-size: 14px;
-  background: var(--care-soft);
+  background: var(--accent-soft);
   color: var(--ink);
 }
 .notice svg {
   flex: none;
   margin-top: 1px;
-  color: var(--care);
+  color: var(--accent);
 }
 .notice.error {
-  background: var(--blocked-soft);
+  background: var(--danger-soft);
 }
 .notice.error svg {
-  color: var(--blocked);
+  color: var(--danger);
 }
 .notice .grow {
   flex: 1;
@@ -783,9 +958,9 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 .notice button {
   flex: none;
-  min-height: 32px;
-  padding: 0 10px;
-  font-size: 13px;
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 14px;
 }
 
 /* -- Call detail ------------------------------------------------------------------------------- */
@@ -813,10 +988,37 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 .detail-head .eyebrow {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink-2);
+}
+.detail-head .eyebrow .kind-glyph {
+  border-radius: 8px;
+}
+.contact-note {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   font-size: 14px;
-  font-weight: 700;
-  color: var(--k);
+  font-weight: 600;
+  color: var(--accent);
+}
+.contact-note .quiet {
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.quiet {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.detail-skeleton {
+  display: grid;
+  gap: 14px;
+}
+.detail-skeleton.head {
+  padding-top: 12px;
 }
 .detail-head h1 {
   font-size: 30px;
@@ -859,8 +1061,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   font-weight: 560;
 }
 .next-step {
-  display: flex;
-  gap: 10px;
+  display: block;
   margin-top: 14px;
   padding: 12px;
   border-radius: 10px;
@@ -909,13 +1110,26 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   gap: 3px;
   height: 10px;
 }
+/* Stages: ringing is hatched, the part that mattered (assistant, you, the message) is the accent, the rest
+   is a neutral. */
 .trace-seg {
   border-radius: 3px;
-  background: var(--k);
   min-width: 10px;
+}
+.trace-seg.strong,
+.trace-labels .dot.strong {
+  background: var(--accent);
+}
+.trace-seg.soft,
+.trace-labels .dot.soft {
+  background: var(--line-strong);
 }
 .trace-seg.ring {
   background: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 7px);
+}
+.trace-why {
+  margin-top: -6px;
+  margin-bottom: 18px;
 }
 .trace-labels {
   display: flex;
@@ -935,7 +1149,6 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   width: 10px;
   height: 10px;
   border-radius: 3px;
-  background: var(--k);
 }
 .trace-labels .dot.ring {
   background: repeating-linear-gradient(90deg, var(--line-strong) 0 3px, transparent 3px 5px);
@@ -959,6 +1172,10 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   flex-direction: column;
   gap: 10px;
 }
+/* A second turn by the same speaker sits close under the first. */
+.bubble.cont {
+  margin-top: -6px;
+}
 .bubble {
   max-width: 86%;
   padding: 10px 12px;
@@ -976,7 +1193,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 .bubble.assistant {
   align-self: flex-start;
-  background: var(--assistant-soft);
+  background: var(--accent-soft);
   border-bottom-left-radius: 4px;
 }
 .bubble.caller {
@@ -1007,8 +1224,8 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   border: 0;
   display: grid;
   place-items: center;
-  background: var(--voicemail);
-  color: var(--card);
+  background: var(--accent);
+  color: var(--accent-ink);
   cursor: pointer;
 }
 .player .play:active {
@@ -1016,7 +1233,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 .player input[type="range"] {
   width: 100%;
-  accent-color: var(--voicemail);
+  accent-color: var(--accent);
   margin: 0;
   height: 28px;
 }
@@ -1036,10 +1253,22 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   font-weight: 700;
   color: var(--ink-2);
   cursor: pointer;
+  position: relative;
+}
+/* A 44 px target around the small speed button. */
+.player .speed::after {
+  content: "";
+  position: absolute;
+  inset: -8px -6px;
 }
 
 /* -- Voicemail list ---------------------------------------------------------------------------- */
 
+.vm-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 0;
+}
 .vm-item {
   margin: 0 0 10px;
   padding: 14px;
@@ -1047,28 +1276,90 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   background: var(--card);
   border: 1px solid var(--line);
 }
+.vm-item.unseen {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
 .vm-top {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 10px;
 }
 .vm-top a {
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 650;
   font-size: 16px;
   text-decoration: none;
   min-width: 0;
   overflow-wrap: anywhere;
+  /* A full-height target for a short name. */
+  padding: 10px 0;
+  margin: -10px 0;
+}
+.vm-item.unseen .vm-top a {
+  font-weight: 780;
 }
 .vm-top .when {
+  margin-left: auto;
   font-size: 13px;
   color: var(--ink-3);
   white-space: nowrap;
 }
 .vm-why {
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.vm-top {
+  margin-bottom: 2px;
+}
+.vm-item .player {
+  margin-top: 10px;
+}
+.vm-who {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.vm-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
   margin-top: 8px;
+}
+.vm-facts .flags {
+  margin-top: 0;
+}
+/* The carrier's verification of the caller's number. */
+.verify {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.verify.good svg {
+  color: var(--kind-human);
+}
+.vm-text {
+  display: grid;
+  gap: 2px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vm-text-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+.vm-text.none {
   font-size: 13px;
   color: var(--ink-3);
 }
@@ -1145,9 +1436,34 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   background: var(--card);
   font-size: 16px;
 }
-.field .err {
+.field .err,
+.add-form > .err {
   font-size: 13px;
-  color: var(--blocked);
+  color: var(--danger);
+}
+.add-form > .err {
+  grid-column: 1 / -1;
+}
+@media (min-width: 640px) {
+  .add-form.two {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+.row-text {
+  min-width: 0;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  align-items: center;
+  font-size: 14px;
 }
 .rows {
   list-style: none;
@@ -1267,7 +1583,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   border-radius: 50%;
   border: 0;
   background: var(--answer);
-  color: var(--on-call);
+  color: #fff;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -1275,9 +1591,6 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 .call-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-.call-btn.end {
-  background: var(--decline);
 }
 /* Short phones (360 by 640 and smaller): a tighter keypad so the call button stays above the tabs. */
 @media (max-height: 740px) and (max-width: 1023px) {
@@ -1336,9 +1649,54 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     width: 40px;
     height: 28px;
   }
+  /* The label sits beside the icon here, so the count follows the label as a small pill instead of
+     riding the icon. */
+  .tab {
+    gap: 6px;
+    padding: 0 6px;
+  }
+  .tab .badge {
+    display: none;
+  }
+  .tab-count {
+    display: inline-block;
+    flex: none;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 18px;
+    text-align: center;
+  }
   .topbar {
     min-height: 48px;
     padding-bottom: 2px;
+  }
+  /* The list's head in one row (search, then the chips running to the right edge), and the waiting
+     holds side by side, so the first call shows on the first screen. */
+  .pane-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 6px;
+  }
+  .pane-head .search {
+    flex: 0 0 min(240px, 38%);
+    margin-bottom: 0;
+  }
+  .pane-head .chips {
+    flex: 1;
+    min-width: 0;
+    margin: 0 calc(-1 * var(--gutter-r)) 0 0;
+    padding: 2px var(--gutter-r) 2px 0;
+    scroll-padding-inline: 0 var(--gutter-r);
+  }
+  .day {
+    padding-top: 10px;
   }
   .single-pane > .notice {
     margin-bottom: 4px;
@@ -1404,6 +1762,46 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   .callbar-panel .dial-hint {
     display: none;
   }
+  /* With the keypad or the audio pickers open, the panel sits beside the caller and the controls
+     instead of under them, so the whole bar fits between the ribbon and the tab bar (568 by 320 too). */
+  .callbar.has-panel {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, auto);
+    grid-template-rows: auto auto;
+    column-gap: 14px;
+  }
+  .callbar.has-panel .callbar-info {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .callbar.has-panel .hang {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .callbar.has-panel .controls {
+    grid-column: 1 / 3;
+    grid-row: 2;
+  }
+  .callbar.has-panel .callbar-panel {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    align-self: center;
+    padding: 0;
+    border-left: 1px solid color-mix(in srgb, var(--call-bar-ink) 16%, transparent);
+    padding-left: 14px;
+  }
+  .callbar.has-panel .callbar-panel .keys {
+    gap: 6px;
+  }
+  .callbar.has-panel .callbar-panel .key {
+    width: 40px;
+    height: 40px;
+  }
+  .callbar.has-panel .callbar-panel .key .letters {
+    display: none;
+  }
+  .callbar.has-panel .callbar-panel .field select {
+    min-width: 200px;
+  }
 }
 
 /* -- Calling: in-call bar and incoming sheet -------------------------------------------------- */
@@ -1411,8 +1809,9 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 .callbar {
   position: fixed;
   z-index: 35;
-  left: 8px;
-  right: 8px;
+  /* Clear of a notch or rounded corner on either side when the phone is held sideways. */
+  left: max(8px, env(safe-area-inset-left, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px));
   bottom: calc(var(--tabbar-h) + var(--inset-bottom) + 6px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1475,7 +1874,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   background: color-mix(in srgb, var(--call-bar-ink) 20%, transparent);
 }
 .callbar .hang {
-  background: var(--decline);
+  background: var(--danger-fill);
   color: #fff;
 }
 .callbar-panel {
@@ -1549,7 +1948,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   gap: 10px;
   font-size: 14px;
   font-weight: 700;
-  color: var(--human);
+  color: var(--accent);
 }
 /* The pulse is a 26 px box: a 10 px dot in the middle and a ring that grows inside the box, never past
    it, so the ring can never reach the label. */
@@ -1567,11 +1966,11 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 .incoming .ring-label .pulse::before {
   inset: 8px;
-  background: var(--human);
+  background: var(--accent);
 }
 .incoming .ring-label .pulse::after {
   inset: 0;
-  border: 2px solid var(--human);
+  border: 2px solid var(--accent);
   opacity: 0;
   animation: pulse 1.6s ease-out infinite;
 }
@@ -1610,13 +2009,14 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   justify-content: center;
   gap: 8px;
   cursor: pointer;
-  color: #fff;
 }
 .answer-row .decline {
-  background: var(--decline);
+  background: var(--danger-fill);
+  color: #fff;
 }
 .answer-row .accept {
   background: var(--answer);
+  color: #fff;
 }
 .sound-note {
   display: flex;
@@ -1625,110 +2025,388 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   font-size: 13px;
   padding: 10px 12px;
   border-radius: 12px;
-  background: var(--voicemail-soft);
+  background: var(--accent-soft);
   color: var(--ink);
 }
 .sound-note svg {
   flex: none;
-  color: var(--voicemail);
+  color: var(--accent);
 }
 
-/* -- Dialog (settings) ------------------------------------------------------------------------- */
+/* -- Settings (a page) ------------------------------------------------------------------------- */
 
-dialog.dlg {
-  padding: 0;
-  border: 0;
-  background: var(--card);
-  color: var(--ink);
-  width: 100vw;
-  max-width: 100vw;
-  height: 100dvh;
-  max-height: 100dvh;
-  margin: 0;
-  box-shadow: var(--shadow-pop);
-}
-dialog.dlg::backdrop {
-  background: var(--scrim);
-}
-@media (min-width: 760px) {
-  dialog.dlg {
-    width: min(860px, calc(100vw - 48px));
-    height: min(640px, calc(100dvh - 48px));
-    margin: auto;
-    border-radius: 20px;
-  }
-}
-.dlg-body {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  height: 100%;
-}
-.dlg-head {
-  display: flex;
+/* The sections use the call list's own pane, rows and dividers (see App.tsx): no card or border of
+   their own. A section row is one line high, centered on its icon, with a chevron on a phone. */
+.settings-row {
   align-items: center;
-  justify-content: space-between;
-  padding: max(env(safe-area-inset-top), 12px) 12px 8px 20px;
 }
-.dlg-head h2 {
-  font-size: 20px;
-  font-weight: 780;
+.settings-row .row-sub {
+  display: block;
+  overflow-wrap: anywhere;
 }
-.settings {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  min-height: 0;
-}
-.settings-nav {
-  display: flex;
-  gap: 2px;
-  overflow-x: auto;
-  padding: 0 12px 10px;
-  border-bottom: 1px solid var(--line);
-  scrollbar-width: none;
-}
-.settings-nav button {
-  flex: none;
-  min-height: 40px;
-  padding: 0 10px;
-  font-size: 14px;
-  border-radius: 10px;
-  border: 0;
-  background: transparent;
+.settings-row .kind-glyph {
   color: var(--ink-2);
-  font-weight: 650;
-  cursor: pointer;
 }
-.settings-nav button[aria-selected="true"] {
-  background: var(--accent-soft);
-  color: var(--ink);
+.settings-row[aria-current="page"] .kind-glyph {
+  color: var(--accent);
 }
-.settings-panel {
-  overflow-y: auto;
-  padding: 20px 20px max(env(safe-area-inset-bottom), 24px);
+.settings-row .row-meta {
+  padding-top: 0;
 }
-@media (min-width: 760px) {
-  .dlg-body {
-    grid-template-rows: auto minmax(0, 1fr);
+.nav-chevron {
+  color: var(--ink-3);
+}
+@media (max-width: 1023px) {
+  /* On a phone nothing is selected in the list: it is a menu of pages. */
+  .settings-row[aria-current="page"] {
+    background: transparent;
   }
-  .settings {
-    grid-template-columns: 200px minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+  .settings-row[aria-current="page"] .kind-glyph {
+    color: var(--ink-2);
+  }
+  /* ...so every divider shows, also around the section a desktop would select. */
+  li + li > .settings-row[aria-current="page"]::before,
+  li:has(> .settings-row[aria-current="page"]) + li > .settings-row::before {
+    border-top-color: var(--line);
   }
   .settings-nav {
-    flex-direction: column;
-    padding: 4px 12px 12px;
-    border-bottom: 0;
-    border-right: 1px solid var(--line);
-  }
-  .settings-nav button {
-    text-align: left;
-    min-height: 40px;
+    padding-top: 4px;
   }
 }
+@media (min-width: 1024px) {
+  .nav-chevron {
+    display: none;
+  }
+}
+.settings-panel > section > .btn {
+  margin-top: 4px;
+}
+.group {
+  margin-bottom: 20px;
+}
+.group-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-3);
+  margin: 0 0 8px;
+}
+.group-body {
+  padding: 2px 14px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.group-body > .btn,
+.group-body > .seg,
+.group-body > .add-form,
+.group-body > .fields,
+.group-body > .group-text,
+.group-body > .status-row,
+.group-body > .quiet {
+  margin: 12px 0;
+}
+.group-body > .kv dt:first-of-type,
+.group-body > .kv dt:first-of-type + dd {
+  border-top: 0;
+}
+.fields {
+  display: grid;
+  gap: 12px;
+  max-width: 420px;
+}
+.group-text {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.status-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.status-row strong {
+  display: block;
+}
+.status-row p {
+  font-size: 14px;
+}
+.status-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.status-row.ok .status-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* -- Meetings (bookings) ----------------------------------------------------------------------- */
+
+/* The way to Meetings in the phone's top bar: a calendar with the number of holds to confirm. */
+.meetings-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--ink-2);
+}
+.meetings-btn[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.meetings-btn .badge {
+  top: 3px;
+  left: auto;
+  right: 1px;
+}
+/* The Meetings page: two groups of cards, waiting holds first. */
+.meeting-group {
+  margin-top: 18px;
+}
+.meeting-sub {
+  margin: -4px 0 10px;
+  font-size: 14px;
+}
+.meeting-none {
+  font-size: 14px;
+}
+.meeting-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.meeting-list > li.card {
+  margin: 0;
+}
+.booking-call {
+  justify-self: start;
+  margin-top: 4px;
+  padding: 10px 0;
+  margin-bottom: -10px;
+  font-weight: 650;
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .booking-call:hover {
+    text-decoration: underline;
+  }
+}
+.booking {
+  display: grid;
+  gap: 12px;
+}
+.booking-main {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.booking-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.booking-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+}
+.booking-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.booking-when {
+  font-weight: 600;
+  color: var(--ink);
+}
+.booking-why {
+  color: var(--ink-2);
+}
+/* Where the meeting stands: a label (not confirmed, confirmed, removed) and one short sentence. */
+.booking-state {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.booking-state-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.booking.waiting .booking-state-label svg {
+  color: var(--kind-missed);
+}
+.booking.done .booking-state-label svg {
+  color: var(--kind-human);
+}
+.booking.gone .booking-state-label svg {
+  color: var(--ink-3);
+}
+.group-title-note {
+  margin-left: auto;
+  font-weight: 500;
+}
+.booking-state-line {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+@media (min-width: 1024px) {
+  /* Meetings: waiting holds and coming meetings side by side, from the page's left edge like the
+     other desktop pages, instead of one narrow column in a wide pane. */
+  .single-pane.meetings-page {
+    max-width: 1120px;
+    margin: 0;
+  }
+  .meeting-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 28px;
+    align-items: start;
+  }
+}
+.booking-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.booking-ask {
+  flex-basis: 100%;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.meeting-card .booking-main {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+.meeting-card .booking-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+
+.action-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: -8px 0 20px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.action-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--danger);
+}
+.action-note.quiet-note svg {
+  color: var(--kind-voicemail);
+}
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.card-head a {
+  font-size: 14px;
+  font-weight: 650;
+  text-decoration: none;
+  padding: 10px 0;
+  margin: -10px 0;
+}
+.rows > li.gone .primary {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+}
+
+/* -- A caller's other calls -------------------------------------------------------------------- */
+
+.others {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.others li + li {
+  border-top: 1px solid var(--line);
+}
+.others a {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.others-when {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-3);
+}
+.others-what {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .others a:hover .others-what {
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+  }
+}
+
+/* -- Save contact ------------------------------------------------------------------------------ */
+
+.save-contact {
+  margin: -8px 0 22px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: var(--card);
+}
+.save-contact h2 {
+  font-size: 15px;
+  font-weight: 750;
+}
+.save-contact .facts {
+  margin: 10px 0 14px;
+}
+
+/* A section's heading is the page's heading: the same size as Calls, Voicemail and the rest. */
 .section-title {
-  font-size: 18px;
-  font-weight: 760;
+  font-size: 22px;
+  font-weight: 780;
+  letter-spacing: -0.02em;
   margin-bottom: 4px;
+}
+@media (min-width: 1024px) {
+  .section-title {
+    font-size: 26px;
+    letter-spacing: -0.025em;
+  }
 }
 .section-lede {
   color: var(--ink-2);
@@ -1743,11 +2421,14 @@ dialog.dlg::backdrop {
 .kv dt,
 .kv dd {
   margin: 0;
-  padding: 10px 0;
+  padding: 8px 0;
   border-top: 1px solid var(--line);
 }
+/* The label keeps 16 px from its value, also when it wraps ("In person offered"); the row line stays
+   unbroken because the space is padding, not a grid gap. */
 .kv dt {
   color: var(--ink-3);
+  padding-right: 16px;
 }
 .kv dd {
   overflow-wrap: anywhere;
@@ -1766,7 +2447,7 @@ dialog.dlg::backdrop {
   background: var(--accent);
 }
 .meter.over > span {
-  background: var(--blocked);
+  background: var(--danger);
 }
 .token-box {
   display: grid;
@@ -1795,104 +2476,69 @@ dialog.dlg::backdrop {
   background: var(--surface);
   border: 1px solid var(--line);
 }
-.seg button {
-  min-height: 36px;
+.seg button,
+.seg a {
+  display: inline-grid;
+  place-items: center;
+  min-height: 40px;
   padding: 0 14px;
   border-radius: 9px;
   border: 0;
   background: transparent;
   font-weight: 650;
   color: var(--ink-2);
+  text-decoration: none;
   cursor: pointer;
 }
-.seg button[aria-pressed="true"] {
+.seg button[aria-pressed="true"],
+.seg a[aria-current="page"] {
   background: var(--card);
   color: var(--ink);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
 }
-
-/* -- Menu, toasts, full screens ---------------------------------------------------------------- */
-
-.menu {
-  position: absolute;
-  z-index: 50;
-  min-width: 240px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-pop);
-}
-.menu .who {
-  padding: 10px 12px 8px;
-  font-size: 13px;
-  color: var(--ink-3);
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 4px;
-  overflow-wrap: anywhere;
-}
-.menu .who strong {
-  display: block;
-  color: var(--ink);
-  font-size: 14px;
-}
-.menu [role="menuitem"] {
+/* The screening lists switch fills the column on a phone. */
+.seg-wide {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 42px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  text-align: left;
-  font-weight: 600;
-  color: var(--ink);
-  text-decoration: none;
-  cursor: pointer;
+  margin: 0 0 14px;
 }
-.menu [role="menuitem"]:focus-visible,
-.menu [role="menuitem"]:hover {
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-  outline: none;
+.seg-wide a {
+  flex: 1;
+  text-align: center;
 }
-.menu .danger {
-  color: var(--blocked);
+@media (min-width: 640px) {
+  .seg-wide {
+    display: inline-flex;
+  }
+  .seg-wide a {
+    flex: none;
+  }
 }
 
+/* -- Toasts, full screens ---------------------------------------------------------------------- */
+
+/* Failures, in the page's flow at the top of the screen they happened on: they push content down and
+   never float over it. */
 .toasts {
-  position: fixed;
-  z-index: 80;
-  left: 50%;
-  bottom: calc(84px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
   display: grid;
   gap: 8px;
-  width: min(440px, calc(100vw - 24px));
+  margin: 8px var(--gutter-r) 0 var(--gutter-l);
 }
 @media (min-width: 1024px) {
   .toasts {
-    bottom: 24px;
-    left: auto;
-    right: 24px;
-    transform: none;
+    margin: 16px 40px 0;
   }
 }
 .toast {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 10px 10px 16px;
-  border-radius: 14px;
-  background: var(--call-bar);
-  color: var(--call-bar-ink);
-  box-shadow: var(--shadow-pop);
+  padding: 6px 4px 6px 14px;
+  border-radius: 12px;
   font-size: 14px;
 }
 .toast.error {
-  background: var(--decline);
-  color: #fff;
+  background: var(--danger-soft);
+  color: var(--ink);
 }
 .toast .grow {
   flex: 1;
@@ -1902,7 +2548,8 @@ dialog.dlg::backdrop {
   background: transparent;
   color: inherit;
   font-weight: 800;
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0 10px;
   border-radius: 8px;
   cursor: pointer;
@@ -1948,7 +2595,7 @@ dialog.dlg::backdrop {
 }
 .fake-mark {
   font-weight: 750;
-  color: var(--blocked);
+  color: var(--danger);
 }
 
 .preview-ribbon {
@@ -1961,10 +2608,11 @@ dialog.dlg::backdrop {
   height: var(--ribbon, 22px);
   display: grid;
   place-items: center;
-  background: var(--voicemail-soft);
-  color: var(--voicemail);
+  background: var(--card);
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 650;
   pointer-events: none;
 }
 

@@ -8,8 +8,12 @@ import { Icon } from "./icons";
 let playing: HTMLAudioElement | null = null;
 const SPEEDS = [1, 1.5, 2];
 
-export function AudioPlayer({ src, label, knownSecs }: { src: string; label: string; knownSecs?: number | null }) {
+export function AudioPlayer({ src, label, knownSecs, onPlay: played }: { src: string; label: string; knownSecs?: number | null; onPlay?: () => void }) {
   const audio = useRef<HTMLAudioElement>(null);
+  const playedRef = useRef(played);
+  useEffect(() => {
+    playedRef.current = played;
+  }, [played]);
   const [isPlaying, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState<number>(knownSecs ?? 0);
@@ -27,6 +31,7 @@ export function AudioPlayer({ src, label, knownSecs }: { src: string; label: str
       if (playing && playing !== el) playing.pause();
       playing = el;
       setPlaying(true);
+      playedRef.current?.();
     };
     const onPause = () => setPlaying(false);
     const onError = () => setFailed(true);
@@ -85,7 +90,7 @@ export function AudioPlayer({ src, label, knownSecs }: { src: string; label: str
           <button
             type="button"
             className="speed num"
-            aria-label={`Playback speed ${speed} times`}
+            aria-label={`${speed}x playback speed`}
             onClick={() => {
               const next = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length] ?? 1;
               setSpeed(next);

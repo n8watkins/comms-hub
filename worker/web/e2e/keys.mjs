@@ -7,8 +7,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const E2E_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", ".e2e");
-export const JWKS_PORT = 8871;
-export const WORKER_PORT = 8862;
+// Two runs at once (parallel worktrees) each set their own ports with these variables.
+export const JWKS_PORT = Number(process.env.HUB_E2E_JWKS_PORT ?? 8871);
+export const WORKER_PORT = Number(process.env.HUB_E2E_WORKER_PORT ?? 8862);
 export const TEAM = `http://127.0.0.1:${JWKS_PORT}`;
 export const AUD = "e2e-audience-0000";
 export const OWNER = "owner@example.test";

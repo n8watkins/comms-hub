@@ -59,6 +59,11 @@ function previewAudio(preview: boolean): Plugin {
       CALLS.forEach((c, i) => {
         if (c.recordingSecs) audio[c.id] = `data:audio/wav;base64,${fakeVoiceWav(c.recordingSecs, i + 1).toString("base64")}`;
       });
+      // The calls the preview adds to the recording (src/preview/extras.ts).
+      const { EXTRA_RECORDINGS } = (await import("./scripts/preview-extra-calls.mjs")) as { EXTRA_RECORDINGS: Array<{ id: string; recordingSecs: number }> };
+      EXTRA_RECORDINGS.forEach((c, i) => {
+        audio[c.id] = `data:audio/wav;base64,${fakeVoiceWav(c.recordingSecs, CALLS.length + i + 1).toString("base64")}`;
+      });
       return `export default ${JSON.stringify(audio)};`;
     },
   };

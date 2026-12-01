@@ -1,6 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+
+// The fake API answers after 260 ms and several screens chain two answers; on a loaded machine (six test
+// files in parallel beside a browser run) the default one-second wait for findBy queries ran out.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();
@@ -8,12 +12,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-// jsdom has no dialog methods; the settings dialog only needs them to exist.
-if (!HTMLDialogElement.prototype.showModal) {
-  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
-    this.setAttribute("open", "");
-  };
-  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
-    this.removeAttribute("open");
-  };
-}
+// jsdom does not scroll; the app's scroll memory only needs the call to exist.
+window.scrollTo = () => undefined;
+Element.prototype.scrollTo = () => undefined;
+Element.prototype.scrollIntoView = () => undefined;

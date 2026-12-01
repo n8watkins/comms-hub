@@ -127,7 +127,8 @@ export function IncomingSheet() {
     <div className="scrim">
       <div className="sheet incoming" role="alertdialog" aria-modal="true" aria-labelledby="in-h" aria-describedby="in-sub">
         <span className="ring-label">
-          <span className="pulse" aria-hidden="true" /> Incoming call to your line
+          <span className="pulse" aria-hidden="true" />
+          <span className="ring-text">Incoming call to your line</span>
         </span>
         <div>
           <h2 id="in-h">{title}</h2>

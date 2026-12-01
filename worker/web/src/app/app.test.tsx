@@ -25,7 +25,7 @@ describe("the Hub", () => {
     renderApp();
     await screen.findAllByRole("link", { name: /^Priya Sample/ });
     const rows = screen.getAllByRole("link", { name: /, (Hazel answered|You answered|Voicemail|Missed|Blocked),/ });
-    expect(rows).toHaveLength(17);
+    expect(rows).toHaveLength(18);
     expect(rows[0]).toHaveAccessibleName(/^Priya Sample, Hazel answered/);
     expect(rows[2]).toHaveAccessibleName(/^Dana Fictive, Voicemail/);
     expect(screen.getByRole("heading", { name: "Today", level: 2 })).toBeInTheDocument();

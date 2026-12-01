@@ -7,7 +7,7 @@ import { useCallList } from "../app/data";
 import { useHub } from "../app/hub";
 import { ago, clockTime, dayHeading, dayKey, durationWords, formatDuration, listTime } from "../lib/format";
 import { go, hrefFor, navigate } from "../lib/router";
-import { callerSubtitle, callerTitle, kindLabel, kindWithType } from "../lib/words";
+import { callerSubParts, callerTitle, kindLabel, kindWithType } from "../lib/words";
 import { Empty, Flags, KindGlyph, ListSkeleton, Notice } from "../ui/bits";
 import type { IconName } from "../ui/icons";
 
@@ -40,7 +40,7 @@ export function openCall(e: MouseEvent<HTMLAnchorElement>, id: string): void {
 export function CallRow({ call, selected }: { call: CallListItem; selected: boolean }) {
   const { assistant } = useHub();
   const title = callerTitle(call);
-  const sub = callerSubtitle(call);
+  const sub = callerSubParts(call);
   const length = call.kind === "voicemail" ? call.recordingSecs : call.durationSecs;
   const kind = kindLabel(call.kind, assistant);
   return (
@@ -56,7 +56,16 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
         <div className="row-name">
           <strong>{title}</strong>
         </div>
-        {sub ? <div className="row-sub">{sub}</div> : null}
+        {sub.org || sub.tel ? (
+          <div className="row-sub">
+            {sub.org ? (
+              <span className="org" title={sub.org}>
+                {sub.tel ? `${sub.org},` : sub.org}
+              </span>
+            ) : null}
+            {sub.tel ? <span className="tel num">{sub.tel}</span> : null}
+          </div>
+        ) : null}
         <span className="row-kind">{kindWithType(call, assistant)}</span>
         {call.gist ? <p className="row-gist">{call.gist}</p> : null}
         <Flags flags={call.flags} limit={2} />

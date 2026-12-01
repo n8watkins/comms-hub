@@ -7,7 +7,7 @@ import { useResource } from "../app/data";
 import { useCalling, useHub } from "../app/hub";
 import { durationWords, formatDuration, formatPhone, fullTime, pacificNote } from "../lib/format";
 import { COPY_BLOCKED, copyText, selectText } from "../lib/copy";
-import { callerSubtitle, callerTitle, capitalize, kindWithType, tidyName, whyWords } from "../lib/words";
+import { callerSubParts, callerTitle, capitalize, kindWithType, tidyName, whyWords } from "../lib/words";
 import { AudioPlayer } from "../ui/AudioPlayer";
 import { Empty, Flags, KindGlyph } from "../ui/bits";
 import { Icon } from "../ui/icons";
@@ -154,7 +154,7 @@ export function CallDetailPane({ id }: { id: string }) {
   }
 
   const title = callerTitle(call);
-  const sub = callerSubtitle(call);
+  const sub = callerSubParts(call);
   const why = whyWords(call, assistant);
   const pacific = pacificNote(call.startedAt);
   const length = call.durationSecs;
@@ -179,7 +179,12 @@ export function CallDetailPane({ id }: { id: string }) {
           {kindWithType(call, assistant)}
         </span>
         <h1 id="call-title">{title}</h1>
-        {sub ? <p className="who">{sub}</p> : null}
+        {sub.org || sub.tel ? (
+          <p className="who">
+            {sub.org ? (sub.tel ? `${sub.org}, ` : sub.org) : null}
+            {sub.tel ? <span className="nowrap">{sub.tel}</span> : null}
+          </p>
+        ) : null}
         <p className="when">
           <span className="num">{fullTime(call.startedAt)}</span>
           {pacific ? <span className="num"> ({pacific})</span> : null}

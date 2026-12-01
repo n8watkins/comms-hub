@@ -68,6 +68,31 @@ export const CALLS = [
     recordingSecs: 38,
   },
   {
+    // A long name and organization, to prove a row never cuts the name or the number.
+    id: "demo-0016-long-name",
+    minutesAgo: 96,
+    from: "+18885550188",
+    route: "assistant",
+    duration: 151,
+    summary: {
+      caller_name: "Maximiliana Featherstonehaugh-Example",
+      caller_type: "recruiter",
+      organization: "Northwind Traders International Recruiting Partners",
+      gist: "Staffing partner with two platform roles; asked for a résumé and a good time to talk.",
+      role: "Platform engineer",
+      callback: "+18885550188",
+      missing: ["pay range"],
+      suggested_next_step: "Send a résumé and offer two times this week.",
+      is_spam: false,
+      flags: [],
+      ended_by: "message_taken",
+    },
+    transcript: [
+      ["assistant", "Hi, you've reached N8 Builds. This is Hazel. Who's calling?", 2],
+      ["user", "Maximiliana from Northwind Traders, about two platform roles.", 7],
+    ],
+  },
+  {
     id: "demo-0003-sales",
     minutesAgo: 131,
     from: "+18005550163",

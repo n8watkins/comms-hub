@@ -4,7 +4,7 @@ import { useCallList } from "../app/data";
 import { useHub } from "../app/hub";
 import { ago, listTime } from "../lib/format";
 import { hrefFor } from "../lib/router";
-import { callerSubtitle, callerTitle, whyWords } from "../lib/words";
+import { callerSubParts, callerTitle, whyWords } from "../lib/words";
 import { AudioPlayer } from "../ui/AudioPlayer";
 import { Empty, ListSkeleton, Notice } from "../ui/bits";
 import { openCall } from "./Calls";
@@ -13,8 +13,8 @@ export function VoicemailScreen() {
   const { api, assistant, online } = useHub();
   const list = useCallList("voicemail");
   return (
-    <div className="single-pane" style={{ paddingLeft: 8, paddingRight: 8 }}>
-      <h1 style={{ paddingLeft: 8 }}>Voicemail</h1>
+    <div className="single-pane">
+      <h1>Voicemail</h1>
       {!online && list.calls ? <Notice icon="offline">You are offline. Messages from {ago(list.updatedAt)} are shown; playing needs a connection.</Notice> : null}
       {list.error && list.calls && online ? <Notice tone="error">{list.error}</Notice> : null}
       {list.calls === null ? (
@@ -41,7 +41,7 @@ export function VoicemailScreen() {
         <ul className="rows" style={{ paddingTop: 4 }}>
           {list.calls.map((c) => {
             const title = callerTitle(c);
-            const sub = callerSubtitle(c);
+            const sub = callerSubParts(c);
             const why = whyWords({ ...c, screening: null, endedBy: null }, assistant);
             return (
               <li key={c.id} style={{ display: "block", border: 0, padding: 0 }}>
@@ -57,7 +57,13 @@ export function VoicemailScreen() {
                   ) : (
                     <p className="vm-why">The recording is still being saved.</p>
                   )}
-                  {sub || why ? <p className="vm-why">{[sub, why].filter(Boolean).join(". ")}</p> : null}
+                  {sub.org || sub.tel || why ? (
+                    <p className="vm-why">
+                      {sub.org ? `${sub.org}${sub.tel ? ", " : ". "}` : null}
+                      {sub.tel ? <span className="nowrap">{sub.tel}.</span> : null}
+                      {why ? ` ${why}` : null}
+                    </p>
+                  ) : null}
                 </div>
               </li>
             );

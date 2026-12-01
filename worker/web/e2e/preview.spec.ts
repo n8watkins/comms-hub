@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { checkCallDetail, checkCallsList, checkPulseClear, checkRowsUncut, checkSinglePane } from "./layout";
 
 const dir = resolve(import.meta.dirname, "../dist-preview");
 const harness = resolve(dir, "harness-e2e.html");
@@ -44,6 +45,27 @@ async function reachable(page: Page, locator: ReturnType<Page["locator"]>): Prom
   return inside && onTop;
 }
 
+test.describe("preview build on a desktop", () => {
+  test.skip(({ viewport }) => (viewport?.width ?? 0) < 1024, "desktop only");
+
+  test("the rail and the panes reach the screen edges; the gutter is inside them", async ({ page }) => {
+    await open(page, "call-demo-0001-recruiter");
+    await expect(page.locator("#call-title")).toBeVisible();
+    const vp = page.viewportSize() ?? { width: 0, height: 0 };
+    const rail = await page.locator(".rail").boundingBox();
+    const detail = await page.locator(".pane-detail").boundingBox();
+    expect(rail?.x).toBe(0);
+    expect(Math.round((rail?.y ?? 0) + (rail?.height ?? 0))).toBe(vp.height);
+    expect(Math.round((detail?.x ?? 0) + (detail?.width ?? 0))).toBe(vp.width);
+    const railColor = await page.locator(".rail").evaluate((el) => getComputedStyle(el).backgroundColor);
+    const atEdge = await page.evaluate(() => {
+      const el = document.elementFromPoint(1, 300);
+      return el?.closest(".rail") !== null;
+    });
+    expect(atEdge, `the rail (${railColor}) is under the first pixel column`).toBe(true);
+  });
+});
+
 test.describe("preview build", () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) >= 1024, "phone layouts only");
 
@@ -74,6 +96,33 @@ test.describe("preview build", () => {
       window.location.hash = "blocked";
     });
     await expect(page.getByRole("heading", { name: "3 numbers" })).toBeVisible();
+  });
+
+  test("every screen's title, content and rows share the gutter, and rows cut nothing", async ({ page }) => {
+    const go = async (hash: string) => {
+      await page.evaluate((h) => {
+        window.location.hash = h;
+      }, hash);
+    };
+    await open(page, "calls");
+    await checkCallsList(page);
+    await checkRowsUncut(page);
+    await go("call-demo-0001-recruiter");
+    await checkCallDetail(page);
+    await go("voicemail");
+    await checkSinglePane(page, ".vm-item");
+    await go("blocked");
+    await checkSinglePane(page, "form.card");
+    await go("keypad");
+    await checkSinglePane(page, ".single-pane > .notice");
+  });
+
+  test("the incoming call's pulse ring keeps at least 8 px from its label", async ({ page }) => {
+    await open(page, "calls");
+    await expect(page.getByRole("link", { name: /^Priya Sample/ })).toBeVisible();
+    await page.evaluate(() => (window as unknown as { __hubDemo: { simulateIncoming: (n: string, m: string) => void } }).__hubDemo.simulateIncoming("+12135550142", "Priya Sample"));
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await checkPulseClear(page);
   });
 
   test("opens straight onto a call from its hash name", async ({ page }) => {

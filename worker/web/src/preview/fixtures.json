@@ -1,5 +1,5 @@
 {
- "capturedAt": "2026-12-01T08:40:25.639Z",
+ "capturedAt": "2026-12-01T09:51:03.587Z",
  "session": {
   "signedInAs": {
    "kind": "access",
@@ -12,12 +12,12 @@
  },
  "status": {
   "worker": {
-   "versionId": "7a348654-6528-4a74-a83a-e2bfa6335fc9",
+   "versionId": "65c042c5-932b-48f4-b84a-5cc5a31101bf",
    "versionTag": null,
-   "deployedAt": "2026-12-01T08:40:23.731Z"
+   "deployedAt": "2026-12-01T09:51:03.019Z"
   },
   "telnyx": {
-   "lastEventAt": "2026-12-01T08:30:14.017Z",
+   "lastEventAt": "2026-12-01T09:40:54.055Z",
    "seenRecently": true
   },
   "spend": {
@@ -25,17 +25,17 @@
    "centsPerMinute": 5.7,
    "today": {
     "period": "2026-12-01",
-    "calls": 1,
-    "minutes": 4,
-    "cents": 22.8,
+    "calls": 2,
+    "minutes": 7,
+    "cents": 39.9,
     "limitCents": 300,
     "over": false
    },
    "month": {
     "period": "2026-12",
-    "calls": 1,
-    "minutes": 4,
-    "cents": 22.8,
+    "calls": 2,
+    "minutes": 7,
+    "cents": 39.9,
     "limitCents": 2500,
     "over": false
    },
@@ -62,7 +62,7 @@
     "callerType": "recruiter",
     "callerTypeLabel": "Recruiter",
     "gist": "Recruiter with a senior full-stack contract at Northwind Health; wants a 20-minute screen this week.",
-    "startedAt": "2026-12-01T08:26:14.017Z",
+    "startedAt": "2026-12-01T09:36:54.055Z",
     "durationSecs": 214,
     "route": "assistant",
     "kind": "assistant",
@@ -81,7 +81,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T08:02:25.639Z",
+    "startedAt": "2026-12-01T09:13:03.587Z",
     "durationSecs": 412,
     "route": "human",
     "kind": "human",
@@ -100,7 +100,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T07:28:14.017Z",
+    "startedAt": "2026-12-01T08:38:54.055Z",
     "durationSecs": 52,
     "route": "voicemail",
     "kind": "voicemail",
@@ -111,6 +111,25 @@
     "recordingSecs": 38
    },
    {
+    "id": "demo-0016-long-name",
+    "from": "+18885550188",
+    "callerIdName": null,
+    "name": "Maximiliana Featherstonehaugh-Example",
+    "organization": "Northwind Traders International Recruiting Partners",
+    "callerType": "recruiter",
+    "callerTypeLabel": "Recruiter",
+    "gist": "Staffing partner with two platform roles; asked for a résumé and a good time to talk.",
+    "startedAt": "2026-12-01T08:14:54.055Z",
+    "durationSecs": 151,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
     "id": "demo-0003-sales",
     "from": "+18005550163",
     "callerIdName": "TAILSPIN MEDIA",
@@ -119,7 +138,7 @@
     "callerType": "sales",
     "callerTypeLabel": "Sales",
     "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
-    "startedAt": "2026-12-01T06:29:14.017Z",
+    "startedAt": "2026-12-01T07:39:54.055Z",
     "durationSecs": 41,
     "route": "assistant",
     "kind": "assistant",
@@ -147,7 +166,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T05:15:14.017Z",
+    "startedAt": "2026-12-01T06:25:54.055Z",
     "durationSecs": 6,
     "route": "voicemail",
     "kind": "missed",
@@ -166,7 +185,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T04:32:14.017Z",
+    "startedAt": "2026-12-01T05:42:54.055Z",
     "durationSecs": 0,
     "route": "blocked",
     "kind": "blocked",
@@ -185,7 +204,7 @@
     "callerType": "client",
     "callerTypeLabel": "Client",
     "gist": "Dental office wants their booking site rebuilt before a February launch.",
-    "startedAt": "2026-11-30T06:40:14.017Z",
+    "startedAt": "2026-11-30T07:50:54.055Z",
     "durationSecs": 287,
     "route": "assistant",
     "kind": "assistant",
@@ -204,7 +223,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-30T05:40:25.639Z",
+    "startedAt": "2026-11-30T06:51:03.587Z",
     "durationSecs": 1268,
     "route": "human",
     "kind": "human",
@@ -223,7 +242,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-30T03:40:14.017Z",
+    "startedAt": "2026-11-30T04:50:54.055Z",
     "durationSecs": 31,
     "route": "voicemail",
     "kind": "voicemail",
@@ -242,7 +261,7 @@
     "callerType": "meetup_contact",
     "callerTypeLabel": "Meetup contact",
     "gist": "Met at a JavaScript meetup; wants to compare notes on Cloudflare Workers.",
-    "startedAt": "2026-11-29T06:40:14.017Z",
+    "startedAt": "2026-11-29T07:50:54.055Z",
     "durationSecs": 133,
     "route": "assistant",
     "kind": "assistant",
@@ -261,7 +280,7 @@
     "callerType": "other",
     "callerTypeLabel": "Call",
     "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
-    "startedAt": "2026-11-29T03:40:14.017Z",
+    "startedAt": "2026-11-29T04:50:54.055Z",
     "durationSecs": 96,
     "route": "assistant",
     "kind": "assistant",
@@ -289,7 +308,7 @@
     "callerType": "other",
     "callerTypeLabel": "Call",
     "gist": "Looking for a pizza place; wrong number.",
-    "startedAt": "2026-11-28T05:40:14.017Z",
+    "startedAt": "2026-11-28T06:50:54.055Z",
     "durationSecs": 22,
     "route": "assistant",
     "kind": "assistant",
@@ -313,7 +332,7 @@
     "callerType": "collaborator",
     "callerTypeLabel": "Collaborator",
     "gist": "Wants to co-maintain the Telnyx webhook library and split the release work.",
-    "startedAt": "2026-11-27T06:40:14.017Z",
+    "startedAt": "2026-11-27T07:50:54.055Z",
     "durationSecs": 178,
     "route": "assistant",
     "kind": "assistant",
@@ -332,7 +351,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-26T06:40:14.017Z",
+    "startedAt": "2026-11-26T07:50:54.055Z",
     "durationSecs": 64,
     "route": "voicemail",
     "kind": "voicemail",
@@ -351,7 +370,7 @@
     "callerType": "robocall_or_scam",
     "callerTypeLabel": "Robocall",
     "gist": "Recorded message about a vehicle warranty.",
-    "startedAt": "2026-11-25T02:40:14.017Z",
+    "startedAt": "2026-11-25T03:50:54.055Z",
     "durationSecs": 18,
     "route": "assistant",
     "kind": "assistant",
@@ -379,7 +398,7 @@
     "callerType": "personal",
     "callerTypeLabel": "Personal",
     "gist": "Old classmate saying hello; no rush to call back.",
-    "startedAt": "2026-11-24T04:40:14.017Z",
+    "startedAt": "2026-11-24T05:50:54.055Z",
     "durationSecs": 65,
     "route": "assistant",
     "kind": "assistant",
@@ -398,7 +417,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-23T10:40:14.017Z",
+    "startedAt": "2026-11-23T11:50:54.055Z",
     "durationSecs": 0,
     "route": "blocked",
     "kind": "blocked",
@@ -419,7 +438,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T07:28:14.017Z",
+    "startedAt": "2026-12-01T08:38:54.055Z",
     "durationSecs": 52,
     "route": "voicemail",
     "kind": "voicemail",
@@ -438,7 +457,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T05:15:14.017Z",
+    "startedAt": "2026-12-01T06:25:54.055Z",
     "durationSecs": 6,
     "route": "voicemail",
     "kind": "missed",
@@ -457,7 +476,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-30T03:40:14.017Z",
+    "startedAt": "2026-11-30T04:50:54.055Z",
     "durationSecs": 31,
     "route": "voicemail",
     "kind": "voicemail",
@@ -476,7 +495,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-26T06:40:14.017Z",
+    "startedAt": "2026-11-26T07:50:54.055Z",
     "durationSecs": 64,
     "route": "voicemail",
     "kind": "voicemail",
@@ -497,7 +516,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T07:28:14.017Z",
+    "startedAt": "2026-12-01T08:38:54.055Z",
     "durationSecs": 52,
     "route": "voicemail",
     "kind": "voicemail",
@@ -516,7 +535,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-30T03:40:14.017Z",
+    "startedAt": "2026-11-30T04:50:54.055Z",
     "durationSecs": 31,
     "route": "voicemail",
     "kind": "voicemail",
@@ -535,7 +554,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-26T06:40:14.017Z",
+    "startedAt": "2026-11-26T07:50:54.055Z",
     "durationSecs": 64,
     "route": "voicemail",
     "kind": "voicemail",
@@ -556,8 +575,27 @@
     "callerType": "recruiter",
     "callerTypeLabel": "Recruiter",
     "gist": "Recruiter with a senior full-stack contract at Northwind Health; wants a 20-minute screen this week.",
-    "startedAt": "2026-12-01T08:26:14.017Z",
+    "startedAt": "2026-12-01T09:36:54.055Z",
     "durationSecs": 214,
+    "route": "assistant",
+    "kind": "assistant",
+    "fallbackReason": null,
+    "flags": [],
+    "isSpam": false,
+    "audio": "none",
+    "recordingSecs": null
+   },
+   {
+    "id": "demo-0016-long-name",
+    "from": "+18885550188",
+    "callerIdName": null,
+    "name": "Maximiliana Featherstonehaugh-Example",
+    "organization": "Northwind Traders International Recruiting Partners",
+    "callerType": "recruiter",
+    "callerTypeLabel": "Recruiter",
+    "gist": "Staffing partner with two platform roles; asked for a résumé and a good time to talk.",
+    "startedAt": "2026-12-01T08:14:54.055Z",
+    "durationSecs": 151,
     "route": "assistant",
     "kind": "assistant",
     "fallbackReason": null,
@@ -575,7 +613,7 @@
     "callerType": "sales",
     "callerTypeLabel": "Sales",
     "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
-    "startedAt": "2026-12-01T06:29:14.017Z",
+    "startedAt": "2026-12-01T07:39:54.055Z",
     "durationSecs": 41,
     "route": "assistant",
     "kind": "assistant",
@@ -603,7 +641,7 @@
     "callerType": "client",
     "callerTypeLabel": "Client",
     "gist": "Dental office wants their booking site rebuilt before a February launch.",
-    "startedAt": "2026-11-30T06:40:14.017Z",
+    "startedAt": "2026-11-30T07:50:54.055Z",
     "durationSecs": 287,
     "route": "assistant",
     "kind": "assistant",
@@ -622,7 +660,7 @@
     "callerType": "meetup_contact",
     "callerTypeLabel": "Meetup contact",
     "gist": "Met at a JavaScript meetup; wants to compare notes on Cloudflare Workers.",
-    "startedAt": "2026-11-29T06:40:14.017Z",
+    "startedAt": "2026-11-29T07:50:54.055Z",
     "durationSecs": 133,
     "route": "assistant",
     "kind": "assistant",
@@ -641,7 +679,7 @@
     "callerType": "other",
     "callerTypeLabel": "Call",
     "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
-    "startedAt": "2026-11-29T03:40:14.017Z",
+    "startedAt": "2026-11-29T04:50:54.055Z",
     "durationSecs": 96,
     "route": "assistant",
     "kind": "assistant",
@@ -669,7 +707,7 @@
     "callerType": "other",
     "callerTypeLabel": "Call",
     "gist": "Looking for a pizza place; wrong number.",
-    "startedAt": "2026-11-28T05:40:14.017Z",
+    "startedAt": "2026-11-28T06:50:54.055Z",
     "durationSecs": 22,
     "route": "assistant",
     "kind": "assistant",
@@ -693,7 +731,7 @@
     "callerType": "collaborator",
     "callerTypeLabel": "Collaborator",
     "gist": "Wants to co-maintain the Telnyx webhook library and split the release work.",
-    "startedAt": "2026-11-27T06:40:14.017Z",
+    "startedAt": "2026-11-27T07:50:54.055Z",
     "durationSecs": 178,
     "route": "assistant",
     "kind": "assistant",
@@ -712,7 +750,7 @@
     "callerType": "robocall_or_scam",
     "callerTypeLabel": "Robocall",
     "gist": "Recorded message about a vehicle warranty.",
-    "startedAt": "2026-11-25T02:40:14.017Z",
+    "startedAt": "2026-11-25T03:50:54.055Z",
     "durationSecs": 18,
     "route": "assistant",
     "kind": "assistant",
@@ -740,7 +778,7 @@
     "callerType": "personal",
     "callerTypeLabel": "Personal",
     "gist": "Old classmate saying hello; no rush to call back.",
-    "startedAt": "2026-11-24T04:40:14.017Z",
+    "startedAt": "2026-11-24T05:50:54.055Z",
     "durationSecs": 65,
     "route": "assistant",
     "kind": "assistant",
@@ -761,7 +799,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T08:02:25.639Z",
+    "startedAt": "2026-12-01T09:13:03.587Z",
     "durationSecs": 412,
     "route": "human",
     "kind": "human",
@@ -780,7 +818,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-30T05:40:25.639Z",
+    "startedAt": "2026-11-30T06:51:03.587Z",
     "durationSecs": 1268,
     "route": "human",
     "kind": "human",
@@ -801,7 +839,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-12-01T04:32:14.017Z",
+    "startedAt": "2026-12-01T05:42:54.055Z",
     "durationSecs": 0,
     "route": "blocked",
     "kind": "blocked",
@@ -820,7 +858,7 @@
     "callerType": null,
     "callerTypeLabel": null,
     "gist": null,
-    "startedAt": "2026-11-23T10:40:14.017Z",
+    "startedAt": "2026-11-23T11:50:54.055Z",
     "durationSecs": 0,
     "route": "blocked",
     "kind": "blocked",
@@ -841,7 +879,7 @@
     "callerType": "sales",
     "callerTypeLabel": "Sales",
     "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
-    "startedAt": "2026-12-01T06:29:14.017Z",
+    "startedAt": "2026-12-01T07:39:54.055Z",
     "durationSecs": 41,
     "route": "assistant",
     "kind": "assistant",
@@ -869,7 +907,7 @@
     "callerType": "other",
     "callerTypeLabel": "Call",
     "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
-    "startedAt": "2026-11-29T03:40:14.017Z",
+    "startedAt": "2026-11-29T04:50:54.055Z",
     "durationSecs": 96,
     "route": "assistant",
     "kind": "assistant",
@@ -897,7 +935,7 @@
     "callerType": "other",
     "callerTypeLabel": "Call",
     "gist": "Looking for a pizza place; wrong number.",
-    "startedAt": "2026-11-28T05:40:14.017Z",
+    "startedAt": "2026-11-28T06:50:54.055Z",
     "durationSecs": 22,
     "route": "assistant",
     "kind": "assistant",
@@ -921,7 +959,7 @@
     "callerType": "robocall_or_scam",
     "callerTypeLabel": "Robocall",
     "gist": "Recorded message about a vehicle warranty.",
-    "startedAt": "2026-11-25T02:40:14.017Z",
+    "startedAt": "2026-11-25T03:50:54.055Z",
     "durationSecs": 18,
     "route": "assistant",
     "kind": "assistant",
@@ -952,7 +990,7 @@
    "callerType": "recruiter",
    "callerTypeLabel": "Recruiter",
    "gist": "Recruiter with a senior full-stack contract at Northwind Health; wants a 20-minute screen this week.",
-   "startedAt": "2026-12-01T08:26:14.017Z",
+   "startedAt": "2026-12-01T09:36:54.055Z",
    "durationSecs": 214,
    "route": "assistant",
    "kind": "assistant",
@@ -962,7 +1000,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-12-01T08:26:17.017Z",
+   "answeredAt": "2026-12-01T09:36:57.055Z",
    "screening": "clear",
    "endedBy": "message_taken",
    "summary": {
@@ -1007,57 +1045,57 @@
     {
      "role": "assistant",
      "text": "Hi, you've reached N8 Builds. This is Hazel, the assistant. Who's calling?",
-     "at": "2026-12-01T08:26:16.017Z"
+     "at": "2026-12-01T09:36:56.055Z"
     },
     {
      "role": "caller",
      "text": "Hi Hazel, this is Priya from Contoso Talent. I'm calling about a contract role.",
-     "at": "2026-12-01T08:26:22.017Z"
+     "at": "2026-12-01T09:37:02.055Z"
     },
     {
      "role": "assistant",
      "text": "Thanks, Priya. What's the role, and who is it with?",
-     "at": "2026-12-01T08:26:28.017Z"
+     "at": "2026-12-01T09:37:08.055Z"
     },
     {
      "role": "caller",
      "text": "Senior full-stack engineer at Northwind Health. It's six months, contract to hire, hybrid two days a week in Irvine.",
-     "at": "2026-12-01T08:26:36.017Z"
+     "at": "2026-12-01T09:37:16.055Z"
     },
     {
      "role": "assistant",
      "text": "Got it. Did they share a pay range?",
-     "at": "2026-12-01T08:26:48.017Z"
+     "at": "2026-12-01T09:37:28.055Z"
     },
     {
      "role": "caller",
      "text": "Eighty-five to ninety-five an hour, depending on experience.",
-     "at": "2026-12-01T08:26:52.017Z"
+     "at": "2026-12-01T09:37:32.055Z"
     },
     {
      "role": "assistant",
      "text": "And what would you like the team to do next?",
-     "at": "2026-12-01T08:27:00.017Z"
+     "at": "2026-12-01T09:37:40.055Z"
     },
     {
      "role": "caller",
      "text": "I'd love a quick twenty-minute screen this week. Weekdays after two Pacific work best.",
-     "at": "2026-12-01T08:27:05.017Z"
+     "at": "2026-12-01T09:37:45.055Z"
     },
     {
      "role": "assistant",
      "text": "I'll pass that on. Is this number the best way to reach you?",
-     "at": "2026-12-01T08:27:17.017Z"
+     "at": "2026-12-01T09:37:57.055Z"
     },
     {
      "role": "caller",
      "text": "Yes, or email priya at contoso-talent dot example.",
-     "at": "2026-12-01T08:27:22.017Z"
+     "at": "2026-12-01T09:38:02.055Z"
     },
     {
      "role": "assistant",
      "text": "Perfect. Someone will get back to you. Thanks for calling.",
-     "at": "2026-12-01T08:27:30.017Z"
+     "at": "2026-12-01T09:38:10.055Z"
     }
    ],
    "blocked": false
@@ -1071,7 +1109,7 @@
    "callerType": null,
    "callerTypeLabel": null,
    "gist": null,
-   "startedAt": "2026-12-01T07:28:14.017Z",
+   "startedAt": "2026-12-01T08:38:54.055Z",
    "durationSecs": 52,
    "route": "voicemail",
    "kind": "voicemail",
@@ -1081,11 +1119,85 @@
    "audio": "ready",
    "recordingSecs": 38,
    "to": "+15555550199",
-   "answeredAt": "2026-12-01T07:28:19.017Z",
+   "answeredAt": "2026-12-01T08:38:59.055Z",
    "screening": "clear",
    "endedBy": null,
    "summary": null,
    "transcript": [],
+   "blocked": false
+  },
+  "demo-0016-long-name": {
+   "id": "demo-0016-long-name",
+   "from": "+18885550188",
+   "callerIdName": null,
+   "name": "Maximiliana Featherstonehaugh-Example",
+   "organization": "Northwind Traders International Recruiting Partners",
+   "callerType": "recruiter",
+   "callerTypeLabel": "Recruiter",
+   "gist": "Staffing partner with two platform roles; asked for a résumé and a good time to talk.",
+   "startedAt": "2026-12-01T08:14:54.055Z",
+   "durationSecs": 151,
+   "route": "assistant",
+   "kind": "assistant",
+   "fallbackReason": null,
+   "flags": [],
+   "isSpam": false,
+   "audio": "none",
+   "recordingSecs": null,
+   "to": "+15555550199",
+   "answeredAt": "2026-12-01T08:15:01.055Z",
+   "screening": "clear",
+   "endedBy": "message_taken",
+   "summary": {
+    "gist": "Staffing partner with two platform roles; asked for a résumé and a good time to talk.",
+    "nextStep": "Send a résumé and offer two times this week.",
+    "facts": [
+     {
+      "label": "Role",
+      "value": "Platform engineer"
+     },
+     {
+      "label": "Hiring company",
+      "value": ""
+     },
+     {
+      "label": "Where",
+      "value": ""
+     },
+     {
+      "label": "Type",
+      "value": ""
+     },
+     {
+      "label": "Pay",
+      "value": ""
+     },
+     {
+      "label": "Good times",
+      "value": ""
+     },
+     {
+      "label": "Reach them",
+      "value": "(888) 555-0188"
+     }
+    ],
+    "missing": [
+     "pay range"
+    ],
+    "blockFirst": false
+   },
+   "transcript": [
+    {
+     "role": "assistant",
+     "text": "Hi, you've reached N8 Builds. This is Hazel. Who's calling?",
+     "at": "2026-12-01T08:14:56.055Z"
+    },
+    {
+     "role": "caller",
+     "text": "Maximiliana from Northwind Traders, about two platform roles.",
+     "at": "2026-12-01T08:15:01.055Z"
+    }
+   ],
    "blocked": false
   },
   "demo-0003-sales": {
@@ -1097,7 +1209,7 @@
    "callerType": "sales",
    "callerTypeLabel": "Sales",
    "gist": "Cold pitch for paid directory listings; would not say how they got the number.",
-   "startedAt": "2026-12-01T06:29:14.017Z",
+   "startedAt": "2026-12-01T07:39:54.055Z",
    "durationSecs": 41,
    "route": "assistant",
    "kind": "assistant",
@@ -1116,7 +1228,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-12-01T06:29:21.017Z",
+   "answeredAt": "2026-12-01T07:40:03.055Z",
    "screening": "clear",
    "endedBy": "assistant_ended_early",
    "summary": {
@@ -1145,27 +1257,27 @@
     {
      "role": "assistant",
      "text": "Hi, you've reached N8 Builds. This is Hazel. Who's calling?",
-     "at": "2026-12-01T06:29:15.017Z"
+     "at": "2026-12-01T07:39:55.055Z"
     },
     {
      "role": "caller",
      "text": "Hey there, we're updating the business listing for N8 Builds, can you confirm the owner's email?",
-     "at": "2026-12-01T06:29:20.017Z"
+     "at": "2026-12-01T07:40:00.055Z"
     },
     {
      "role": "assistant",
      "text": "I can't share contact details. Who are you with?",
-     "at": "2026-12-01T06:29:27.017Z"
+     "at": "2026-12-01T07:40:07.055Z"
     },
     {
      "role": "caller",
      "text": "It's just a quick verification, it only takes a second.",
-     "at": "2026-12-01T06:29:32.017Z"
+     "at": "2026-12-01T07:40:12.055Z"
     },
     {
      "role": "assistant",
      "text": "I'll pass on that you called. Goodbye.",
-     "at": "2026-12-01T06:29:40.017Z"
+     "at": "2026-12-01T07:40:20.055Z"
     }
    ],
    "blocked": false
@@ -1179,7 +1291,7 @@
    "callerType": null,
    "callerTypeLabel": null,
    "gist": null,
-   "startedAt": "2026-12-01T05:15:14.017Z",
+   "startedAt": "2026-12-01T06:25:54.055Z",
    "durationSecs": 6,
    "route": "voicemail",
    "kind": "missed",
@@ -1205,7 +1317,7 @@
    "callerType": null,
    "callerTypeLabel": null,
    "gist": null,
-   "startedAt": "2026-12-01T04:32:14.017Z",
+   "startedAt": "2026-12-01T05:42:54.055Z",
    "durationSecs": 0,
    "route": "blocked",
    "kind": "blocked",
@@ -1231,7 +1343,7 @@
    "callerType": "client",
    "callerTypeLabel": "Client",
    "gist": "Dental office wants their booking site rebuilt before a February launch.",
-   "startedAt": "2026-11-30T06:40:14.017Z",
+   "startedAt": "2026-11-30T07:50:54.055Z",
    "durationSecs": 287,
    "route": "assistant",
    "kind": "assistant",
@@ -1241,7 +1353,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-11-30T06:40:19.017Z",
+   "answeredAt": "2026-11-30T07:51:01.055Z",
    "screening": "clear",
    "endedBy": "message_taken",
    "summary": {
@@ -1270,37 +1382,37 @@
     {
      "role": "assistant",
      "text": "Hi, you've reached N8 Builds. This is Hazel. How can I help?",
-     "at": "2026-11-30T06:40:16.017Z"
+     "at": "2026-11-30T07:50:56.055Z"
     },
     {
      "role": "caller",
      "text": "Hi, I'm Marco with Fabrikam Dental. We need our website rebuilt, with online booking.",
-     "at": "2026-11-30T06:40:21.017Z"
+     "at": "2026-11-30T07:51:01.055Z"
     },
     {
      "role": "assistant",
      "text": "Happy to pass that on. Is there a date you're working toward?",
-     "at": "2026-11-30T06:40:30.017Z"
+     "at": "2026-11-30T07:51:10.055Z"
     },
     {
      "role": "caller",
      "text": "We're opening a second office in February, so ideally before then.",
-     "at": "2026-11-30T06:40:35.017Z"
+     "at": "2026-11-30T07:51:15.055Z"
     },
     {
      "role": "assistant",
      "text": "When is a good time to call you back?",
-     "at": "2026-11-30T06:40:44.017Z"
+     "at": "2026-11-30T07:51:24.055Z"
     },
     {
      "role": "caller",
      "text": "Tuesday or Wednesday mornings are best.",
-     "at": "2026-11-30T06:40:48.017Z"
+     "at": "2026-11-30T07:51:28.055Z"
     },
     {
      "role": "assistant",
      "text": "Great. You'll hear back soon. Thanks, Marco.",
-     "at": "2026-11-30T06:40:54.017Z"
+     "at": "2026-11-30T07:51:34.055Z"
     }
    ],
    "blocked": false
@@ -1314,7 +1426,7 @@
    "callerType": null,
    "callerTypeLabel": null,
    "gist": null,
-   "startedAt": "2026-11-30T03:40:14.017Z",
+   "startedAt": "2026-11-30T04:50:54.055Z",
    "durationSecs": 31,
    "route": "voicemail",
    "kind": "voicemail",
@@ -1324,7 +1436,7 @@
    "audio": "ready",
    "recordingSecs": 17,
    "to": "+15555550199",
-   "answeredAt": "2026-11-30T03:40:21.017Z",
+   "answeredAt": "2026-11-30T04:51:03.055Z",
    "screening": "flagged",
    "endedBy": null,
    "summary": null,
@@ -1340,7 +1452,7 @@
    "callerType": "meetup_contact",
    "callerTypeLabel": "Meetup contact",
    "gist": "Met at a JavaScript meetup; wants to compare notes on Cloudflare Workers.",
-   "startedAt": "2026-11-29T06:40:14.017Z",
+   "startedAt": "2026-11-29T07:50:54.055Z",
    "durationSecs": 133,
    "route": "assistant",
    "kind": "assistant",
@@ -1350,7 +1462,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-11-29T06:40:23.017Z",
+   "answeredAt": "2026-11-29T07:50:57.055Z",
    "screening": "clear",
    "endedBy": "message_taken",
    "summary": {
@@ -1377,27 +1489,27 @@
     {
      "role": "assistant",
      "text": "Hi, this is Hazel, the assistant at N8 Builds. Who's calling?",
-     "at": "2026-11-29T06:40:15.017Z"
+     "at": "2026-11-29T07:50:55.055Z"
     },
     {
      "role": "caller",
      "text": "Hey, it's Jordan, we met at the JS meetup last week. Wanted to grab coffee and talk Workers.",
-     "at": "2026-11-29T06:40:20.017Z"
+     "at": "2026-11-29T07:51:00.055Z"
     },
     {
      "role": "assistant",
      "text": "Nice to meet you, Jordan. When works for you?",
-     "at": "2026-11-29T06:40:29.017Z"
+     "at": "2026-11-29T07:51:09.055Z"
     },
     {
      "role": "caller",
      "text": "Any evening next week.",
-     "at": "2026-11-29T06:40:33.017Z"
+     "at": "2026-11-29T07:51:13.055Z"
     },
     {
      "role": "assistant",
      "text": "I'll pass it on. Have a good one.",
-     "at": "2026-11-29T06:40:38.017Z"
+     "at": "2026-11-29T07:51:18.055Z"
     }
    ],
    "blocked": false
@@ -1411,7 +1523,7 @@
    "callerType": "other",
    "callerTypeLabel": "Call",
    "gist": "Says a business filing needs a signature; asked for a callback to a different number.",
-   "startedAt": "2026-11-29T03:40:14.017Z",
+   "startedAt": "2026-11-29T04:50:54.055Z",
    "durationSecs": 96,
    "route": "assistant",
    "kind": "assistant",
@@ -1430,7 +1542,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-11-29T03:40:17.017Z",
+   "answeredAt": "2026-11-29T04:50:59.055Z",
    "screening": "clear",
    "endedBy": "message_taken",
    "summary": {
@@ -1459,22 +1571,22 @@
     {
      "role": "assistant",
      "text": "Hi, you've reached N8 Builds. This is Hazel.",
-     "at": "2026-11-29T03:40:15.017Z"
+     "at": "2026-11-29T04:50:55.055Z"
     },
     {
      "role": "caller",
      "text": "This is the county records office. A business filing needs a signature urgently. Please call 951-555-0103.",
-     "at": "2026-11-29T03:40:20.017Z"
+     "at": "2026-11-29T04:51:00.055Z"
     },
     {
      "role": "assistant",
      "text": "Can you share a filing number so it can be looked up?",
-     "at": "2026-11-29T03:40:32.017Z"
+     "at": "2026-11-29T04:51:12.055Z"
     },
     {
      "role": "caller",
      "text": "You'll get it when you call back.",
-     "at": "2026-11-29T03:40:37.017Z"
+     "at": "2026-11-29T04:51:17.055Z"
     }
    ],
    "blocked": false
@@ -1488,7 +1600,7 @@
    "callerType": "other",
    "callerTypeLabel": "Call",
    "gist": "Looking for a pizza place; wrong number.",
-   "startedAt": "2026-11-28T05:40:14.017Z",
+   "startedAt": "2026-11-28T06:50:54.055Z",
    "durationSecs": 22,
    "route": "assistant",
    "kind": "assistant",
@@ -1503,7 +1615,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-11-28T05:40:19.017Z",
+   "answeredAt": "2026-11-28T06:51:01.055Z",
    "screening": "clear",
    "endedBy": "caller_hung_up",
    "summary": {
@@ -1530,12 +1642,12 @@
     {
      "role": "assistant",
      "text": "Hi, this is Hazel, the assistant at N8 Builds.",
-     "at": "2026-11-28T05:40:15.017Z"
+     "at": "2026-11-28T06:50:55.055Z"
     },
     {
      "role": "caller",
      "text": "Oh, is this Luigi's? No? Sorry, wrong number.",
-     "at": "2026-11-28T05:40:18.017Z"
+     "at": "2026-11-28T06:50:58.055Z"
     }
    ],
    "blocked": false
@@ -1549,7 +1661,7 @@
    "callerType": "collaborator",
    "callerTypeLabel": "Collaborator",
    "gist": "Wants to co-maintain the Telnyx webhook library and split the release work.",
-   "startedAt": "2026-11-27T06:40:14.017Z",
+   "startedAt": "2026-11-27T07:50:54.055Z",
    "durationSecs": 178,
    "route": "assistant",
    "kind": "assistant",
@@ -1559,7 +1671,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-11-27T06:40:21.017Z",
+   "answeredAt": "2026-11-27T07:51:03.055Z",
    "screening": "clear",
    "endedBy": "message_taken",
    "summary": {
@@ -1586,22 +1698,22 @@
     {
      "role": "assistant",
      "text": "Hi, you've reached N8 Builds. This is Hazel.",
-     "at": "2026-11-27T06:40:15.017Z"
+     "at": "2026-11-27T07:50:55.055Z"
     },
     {
      "role": "caller",
      "text": "Hi Hazel, Sam here. I maintain a library that overlaps with the N8 Builds webhook package.",
-     "at": "2026-11-27T06:40:19.017Z"
+     "at": "2026-11-27T07:50:59.055Z"
     },
     {
      "role": "assistant",
      "text": "What would you like to do together?",
-     "at": "2026-11-27T06:40:28.017Z"
+     "at": "2026-11-27T07:51:08.055Z"
     },
     {
      "role": "caller",
      "text": "Co-maintain it and split the release work. A half-hour call on a Friday would be great.",
-     "at": "2026-11-27T06:40:32.017Z"
+     "at": "2026-11-27T07:51:12.055Z"
     }
    ],
    "blocked": false
@@ -1615,7 +1727,7 @@
    "callerType": null,
    "callerTypeLabel": null,
    "gist": null,
-   "startedAt": "2026-11-26T06:40:14.017Z",
+   "startedAt": "2026-11-26T07:50:54.055Z",
    "durationSecs": 64,
    "route": "voicemail",
    "kind": "voicemail",
@@ -1625,7 +1737,7 @@
    "audio": "ready",
    "recordingSecs": 49,
    "to": "+15555550199",
-   "answeredAt": "2026-11-26T06:40:23.017Z",
+   "answeredAt": "2026-11-26T07:50:57.055Z",
    "screening": "clear",
    "endedBy": null,
    "summary": null,
@@ -1641,7 +1753,7 @@
    "callerType": "robocall_or_scam",
    "callerTypeLabel": "Robocall",
    "gist": "Recorded message about a vehicle warranty.",
-   "startedAt": "2026-11-25T02:40:14.017Z",
+   "startedAt": "2026-11-25T03:50:54.055Z",
    "durationSecs": 18,
    "route": "assistant",
    "kind": "assistant",
@@ -1660,7 +1772,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-11-25T02:40:17.017Z",
+   "answeredAt": "2026-11-25T03:50:59.055Z",
    "screening": "clear",
    "endedBy": "assistant_ended_early",
    "summary": {
@@ -1687,7 +1799,7 @@
     {
      "role": "caller",
      "text": "We've been trying to reach you about your vehicle's extended warranty.",
-     "at": "2026-11-25T02:40:16.017Z"
+     "at": "2026-11-25T03:50:56.055Z"
     }
    ],
    "blocked": false
@@ -1701,7 +1813,7 @@
    "callerType": "personal",
    "callerTypeLabel": "Personal",
    "gist": "Old classmate saying hello; no rush to call back.",
-   "startedAt": "2026-11-24T04:40:14.017Z",
+   "startedAt": "2026-11-24T05:50:54.055Z",
    "durationSecs": 65,
    "route": "assistant",
    "kind": "assistant",
@@ -1711,7 +1823,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-11-24T04:40:19.017Z",
+   "answeredAt": "2026-11-24T05:51:01.055Z",
    "screening": "clear",
    "endedBy": "message_taken",
    "summary": {
@@ -1738,12 +1850,12 @@
     {
      "role": "assistant",
      "text": "Hi, you've reached N8 Builds. This is Hazel.",
-     "at": "2026-11-24T04:40:15.017Z"
+     "at": "2026-11-24T05:50:55.055Z"
     },
     {
      "role": "caller",
      "text": "Hey, it's Alex from school. Just saying hi, no rush.",
-     "at": "2026-11-24T04:40:19.017Z"
+     "at": "2026-11-24T05:50:59.055Z"
     }
    ],
    "blocked": false
@@ -1757,7 +1869,7 @@
    "callerType": null,
    "callerTypeLabel": null,
    "gist": null,
-   "startedAt": "2026-11-23T10:40:14.017Z",
+   "startedAt": "2026-11-23T11:50:54.055Z",
    "durationSecs": 0,
    "route": "blocked",
    "kind": "blocked",
@@ -1783,7 +1895,7 @@
    "callerType": null,
    "callerTypeLabel": null,
    "gist": null,
-   "startedAt": "2026-12-01T08:02:25.639Z",
+   "startedAt": "2026-12-01T09:13:03.587Z",
    "durationSecs": 412,
    "route": "human",
    "kind": "human",
@@ -1793,7 +1905,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-12-01T08:02:25.639Z",
+   "answeredAt": "2026-12-01T09:13:03.587Z",
    "screening": "clear",
    "endedBy": null,
    "summary": null,
@@ -1809,7 +1921,7 @@
    "callerType": null,
    "callerTypeLabel": null,
    "gist": null,
-   "startedAt": "2026-11-30T05:40:25.639Z",
+   "startedAt": "2026-11-30T06:51:03.587Z",
    "durationSecs": 1268,
    "route": "human",
    "kind": "human",
@@ -1819,7 +1931,7 @@
    "audio": "none",
    "recordingSecs": null,
    "to": "+15555550199",
-   "answeredAt": "2026-11-30T05:40:25.639Z",
+   "answeredAt": "2026-11-30T06:51:03.587Z",
    "screening": "clear",
    "endedBy": null,
    "summary": null,
@@ -1831,21 +1943,21 @@
   {
    "number": "+18885550134",
    "note": "Daily robocalls",
-   "createdAt": "2026-11-23T00:40:14.017Z",
-   "lastCallAt": "2026-12-01T04:32:14.017Z",
+   "createdAt": "2026-11-23T01:50:54.055Z",
+   "lastCallAt": "2026-12-01T05:42:54.055Z",
    "calls": 2
   },
   {
    "number": "+18005550177",
    "note": "Listing sales, asked twice to stop",
-   "createdAt": "2026-11-19T08:40:14.017Z",
+   "createdAt": "2026-11-19T09:50:54.055Z",
    "lastCallAt": null,
    "calls": 0
   },
   {
    "number": "+12025550150",
    "note": null,
-   "createdAt": "2026-11-01T08:40:14.017Z",
+   "createdAt": "2026-11-01T09:50:54.055Z",
    "lastCallAt": null,
    "calls": 0
   }
@@ -1855,8 +1967,8 @@
    "id": "demoDevice01",
    "name": "Pixel 9",
    "prefix": "chd_q7Lm2x",
-   "createdAt": "2026-11-25T08:40:14.017Z",
-   "lastUsedAt": "2026-12-01T08:31:14.017Z",
+   "createdAt": "2026-11-25T09:50:54.055Z",
+   "lastUsedAt": "2026-12-01T09:41:54.055Z",
    "current": false
   }
  ]

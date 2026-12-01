@@ -22,7 +22,8 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "phone", use: { ...devices["Pixel 7"], browserName: "chromium" } },
+    { name: "phone", use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 }, browserName: "chromium" } },
+    { name: "phone-small", use: { ...devices["Pixel 7"], viewport: { width: 360, height: 640 }, browserName: "chromium" } },
     { name: "phone-landscape", use: { ...devices["Pixel 7 landscape"], viewport: { width: 844, height: 390 }, browserName: "chromium" } },
     { name: "desktop", use: { viewport: { width: 1440, height: 900 }, browserName: "chromium" } },
   ],

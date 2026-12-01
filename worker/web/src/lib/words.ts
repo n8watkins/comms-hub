@@ -48,9 +48,15 @@ export function callerTitle(call: Pick<CallListItem, "name" | "from">): string {
 
 /** The line under the name: organization (unless it is the name itself) and the number when a name is shown. */
 export function callerSubtitle(call: Pick<CallListItem, "name" | "organization" | "from">): string {
+  const { org, tel } = callerSubParts(call);
+  return [org, tel].filter((p): p is string => p !== null).join(", ");
+}
+
+/** The two parts of that line, so a list row can keep the number whole and let only the organization shorten. */
+export function callerSubParts(call: Pick<CallListItem, "name" | "organization" | "from">): { org: string | null; tel: string | null } {
   const org = call.organization && call.organization.toLowerCase() !== (call.name ?? "").toLowerCase() ? call.organization : null;
-  const parts = [org, call.name ? formatPhone(call.from) : null].filter((p): p is string => typeof p === "string" && p !== "");
-  return parts.join(", ");
+  const tel = call.name ? formatPhone(call.from) || null : null;
+  return { org, tel };
 }
 
 /** Why the call went where it did, in plain words; "" when there is nothing to explain. */

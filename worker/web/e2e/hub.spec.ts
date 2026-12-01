@@ -2,6 +2,25 @@
 // dataset, and a stand-in for Cloudflare Access (signed tokens checked against a local key set).
 
 import { expect, test } from "@playwright/test";
+import { checkCallDetail, checkCallsList, checkRowsUncut, checkSinglePane } from "./layout";
+
+test.describe("phone layout, measured", () => {
+  test.skip(({ viewport }) => (viewport?.width ?? 0) >= 1024, "phone sizes only");
+
+  test("every screen's title, content and rows share the gutter, and rows cut nothing", async ({ page }) => {
+    await page.goto("/");
+    await checkCallsList(page);
+    await checkRowsUncut(page);
+    await page.goto("/call/demo-0001-recruiter");
+    await checkCallDetail(page);
+    await page.goto("/voicemail");
+    await checkSinglePane(page, ".vm-item");
+    await page.goto("/blocked");
+    await checkSinglePane(page, "form.card");
+    await page.goto("/keypad");
+    await checkSinglePane(page, ".single-pane > .notice");
+  });
+});
 
 test("lists the calls from the server and opens one", async ({ page }) => {
   await page.goto("/");

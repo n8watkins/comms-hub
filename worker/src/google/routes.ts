@@ -13,7 +13,6 @@ import { findTimes, holdTime } from "./tools";
 import { parseInitialization, variablesForCall } from "./variables";
 import { normalizeSummary } from "../summaryfields";
 import type { CallMatch } from "./../calls";
-import type { Email } from "../summaryemail";
 
 export const VARIABLES_PATH = "/telnyx/variables";
 export const FIND_TIMES_PATH = "/telnyx/tools/find-times";
@@ -185,5 +184,3 @@ export async function summaryExtras(
   }
   return out;
 }
-
-export type { Email };

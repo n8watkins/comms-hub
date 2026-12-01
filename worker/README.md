@@ -185,6 +185,7 @@ Check it with `npx wrangler r2 bucket lifecycle list comms-hub-recordings`.
 | `GET /audio/<id>/<exp>/<sig>` | The recording of one call, with range requests. Signed link only. |
 | `POST /telnyx/events` | The application's webhook URL. All Call Control events arrive here. |
 | `POST /telnyx/insight` | Insight webhook. Stores the summary and emails it once. |
+| `POST /telnyx/variables`, `POST /telnyx/tools/find-times`, `POST /telnyx/tools/hold-time`, `/google/...` | Google contacts and calendar. See the section below. |
 
 ## Call flow
 
@@ -396,6 +397,265 @@ To undo only the guardrails, deploy the previous version of the Worker with `npx
 The new tables stay in the database, which does no harm, and migration 0002 does not need to be undone.
 To switch off the spending limit without a rollback, set both limits to a very high number and deploy.
 To empty the block list, run `npx wrangler d1 execute comms-hub-calls --remote --command "DELETE FROM blocked_numbers"`.
+
+## Google contacts and calendar
+
+The assistant can greet a known caller by name, offer real open times from the owner's Google Calendar, and pencil one in as a hold that the owner confirms.
+Nothing here connects to Google or Telnyx until the owner does the setup below.
+Until then every part degrades: callers are "unknown", and the calendar tools tell the caller the owner will get back to them.
+
+### What it does
+
+1. **Caller lookup.**
+   At the start of a call Telnyx asks `POST /telnyx/variables` who is calling.
+   The Worker looks the number up in its own D1 cache of the owner's Google contacts (`contacts_cache`).
+   It asks Google only when the cache is older than `CONTACTS_STALE_HOURS`, and then waits at most `CONTACTS_LOOKUP_BUDGET_MS` (800 ms).
+   If Google is slower, the call goes on as an unknown caller and the refresh finishes in the background.
+   A cron job (every 15 minutes) refreshes the cache whenever it is older than `CONTACTS_REFRESH_HOURS` (6).
+2. **Open times.**
+   The tool `find_times` reads the owner's free/busy (never an event title) and returns at most three slots in words, such as "Thursday at 9:30 AM".
+3. **A hold, never a booking.**
+   The tool `hold_time` creates a tentative event with no guests and no notifications, and stores a pending booking.
+   The summary email then has a "Proposed time" box with Confirm and Decline.
+   Confirm turns the hold into a real event, invites the guest through Google and, for a call, adds a Google Meet link.
+   Decline deletes the hold, and the caller is not told.
+   A hold nobody decided on is deleted after `HOLD_EXPIRY_HOURS` (24) by the cron job, and the owner gets a short email.
+4. **Contact buttons.**
+   The summary email offers "Save contact" for a caller who is not in the contacts and gave a name, and "Add this email to <name>" for a known contact who gave a different address.
+   Both are signed links: GET shows a page, only POST acts, and nothing is ever saved automatically.
+
+### What the assistant is given, and what it is not
+
+Caller ID can be faked and an AI can be talked around, so the limits live in the Worker, not in the assistant's instructions.
+
+- The variables hold the first name, full name, organization, `email_on_file` (true or false), `is_personal`, `has_called_before` and `last_call_date`.
+  They never hold an email address, any other contact field, or anything said on an earlier call (no summary, no topic).
+  `caller_id_match_is_probable` is always `true`: a match is a guess and authorizes nothing.
+- Tool requests are tied to the live call.
+  The tool definition presets `call_control_id` (`{{call_control_id}}`), which the model can neither see nor set.
+  The Worker accepts a request only when that id belongs to an assistant call it holds as in progress (route `assistant`, status `initiated` or `answered`, started in the last six hours), and takes the caller's number from its own call record, never from the request.
+  Anything else gets HTTP 403 and words to say.
+- `find_times`: at most `FIND_TIMES_MAX_PER_CALL` (2) lookups per call, only up to `MEETING_HORIZON_DAYS` (14) days ahead, never more than three slots, and nothing about why a time is missing.
+- `hold_time`: only a time that `find_times` returned in the same call and for the same kind (kept in `call_tool_state`), at most `HOLD_MAX_PER_CALL` (1) hold per call, `HOLD_MAX_PER_NUMBER` (2) pending holds per caller number, and `HOLD_MAX_PENDING` (5) pending holds in total.
+  The two pending limits are checked inside the one SQL statement that inserts the booking, so two calls at the same moment cannot both slip under them.
+  The hold count of a call is claimed before anything is created and given back when the hold fails.
+- When a limit is reached the tool answers with words ("I can't hold another time on this call, but I'll pass your preference to Nathan.") and HTTP 200, not an error.
+- The guest's email: a known contact's is the one on file, read on the Worker and never returned or spoken.
+  A caller with none on file spells one out; it is stored, and Google sends nothing to it until the owner confirms.
+- Interviews are never held.
+  If the kind or the reason says interview, the tool says the owner arranges it himself, and the summary email flags the call.
+
+### Routes, variables, secrets, cron
+
+| Route | Purpose |
+| --- | --- |
+| `POST /telnyx/variables` | The assistant's dynamic variables webhook. Signed by Telnyx. Always answers 200 with `{"dynamic_variables": {...}}`. |
+| `POST /telnyx/tools/find-times` | Webhook tool. Signed by Telnyx. |
+| `POST /telnyx/tools/hold-time` | Webhook tool. Signed by Telnyx. |
+| `GET /google/connect/owner/<exp>/<sig>` | The one-time consent link. Redirects to Google. |
+| `GET /google/callback` | Where Google sends the owner back. Shows the refresh token once. |
+| `GET`, `POST /google/confirm/<id>/<exp>/<sig>` and `/google/decline/...` | The owner's Confirm and Decline pages. |
+| `GET`, `POST /google/save-contact/<id>/<exp>/<sig>` and `/google/add-email/...` | The contact buttons. |
+
+Secrets (set after the one-time consent, not part of `secrets.required`, so the Worker deploys before Google is connected): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`.
+Access tokens are fetched from the refresh token when needed and kept in memory only.
+
+Plain vars in `wrangler.jsonc` (each has a default in `src/google/config.ts`):
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `LABEL_PERSONAL`, `LABEL_N8BUILDS`, `LABEL_TECHFORPROS` | Personal, N8 Builds, TechForPros | Google contact labels. A contact with the personal label is `is_personal`. The N8 Builds label is put on contacts saved from the email. |
+| `CONTACTS_REFRESH_HOURS`, `CONTACTS_STALE_HOURS`, `CONTACTS_LOOKUP_BUDGET_MS` | 6, 24, 800 | Cache refresh by cron, the age after which a call asks Google, and how long a call waits for it. |
+| `OWNER_FIRST_NAME` | Nathan | Used in the words the assistant says. |
+| `MEETING_TIME_ZONE` | America/Los_Angeles | |
+| `CALL_WINDOW_START`, `CALL_WINDOW_END` | 08:00, 12:00 | Calls. |
+| `IN_PERSON_WINDOW_START`, `IN_PERSON_WINDOW_END` | 17:00, 20:00 | In person. The end was not specified; change it as you like. |
+| `MEETING_DAYS` | 1,2,3,4,5 | Weekdays, 1 is Monday. |
+| `MEETING_MINUTES`, `MEETING_BUFFER_MINUTES` | 30, 15 | Slot length and the free time kept around other events. |
+| `MEETING_EARLIEST_DAYS_AHEAD`, `MEETING_HORIZON_DAYS` | 1, 14 | The earliest day offered (1 is tomorrow) and how far ahead anything may be offered or held. |
+| `HOLD_EXPIRY_HOURS` | 24 | |
+| `FIND_TIMES_MAX_PER_CALL`, `HOLD_MAX_PER_CALL`, `HOLD_MAX_PER_NUMBER`, `HOLD_MAX_PENDING` | 2, 1, 2, 5 | The limits above. |
+| `GOOGLE_CALENDAR_ID` | primary | |
+
+Cron: `*/15 * * * *` (expire holds, refresh old contacts).
+Migration: `migrations/0005_contacts_calendar.sql` adds `contacts_cache`, `google_state`, `bookings`, `contact_suggestions`, `oauth_states` and `call_tool_state`.
+It only adds to the schema.
+Another change takes 0004, so apply migrations in order.
+
+### The owner's one-time Google setup
+
+Do these on a computer, then finish on a phone.
+
+1. Open https://console.cloud.google.com/ and create a project (for example "Comms Hub").
+2. In "APIs and services", then "Library", enable "Google People API" and "Google Calendar API".
+3. Open "Google Auth Platform" (older consoles: "OAuth consent screen").
+   Choose user type "External", give it a name and your email, and finish.
+4. Under "Data access" (or "Scopes") add these three scopes:
+   `https://www.googleapis.com/auth/contacts`, `https://www.googleapis.com/auth/calendar.freebusy` and `https://www.googleapis.com/auth/calendar.events.owned`.
+5. Under "Audience" (or "Test users") add your own Google account as a test user.
+6. Decide the publishing status, which decides how long the refresh token lives.
+   While the app is in "Testing", Google issues refresh tokens that expire in 7 days ("Projects with an external OAuth consent screen in 'Testing' status are issued a refresh token expiring in 7 days").
+   Calendar and contacts would then stop working weekly until you connect again.
+   To avoid that, press "Publish app" (status "In production").
+   The app stays unverified, which is fine for one user: Google shows a warning screen once, and you choose "Advanced", then "Go to Comms Hub (unsafe)".
+   Verification is not needed for your own account.
+7. Under "Clients" (or "Credentials") create an OAuth client of type "Web application".
+8. Add this authorized redirect URI exactly: `https://<your worker address>/google/callback`.
+   The address is the one your Worker answers on, with no trailing slash.
+9. Copy the client id and the client secret.
+   Store them with `pass-env set comms-hub/GOOGLE_CLIENT_ID` and `pass-env set comms-hub/GOOGLE_CLIENT_SECRET`.
+10. Give them to the Worker: `pass-env pipe comms-hub/GOOGLE_CLIENT_ID -- npx wrangler secret put GOOGLE_CLIENT_ID`, and the same for `GOOGLE_CLIENT_SECRET`.
+11. Make the connect link: `pass-env run -- node worker/scripts/google-connect-link.mjs https://<your worker address>`.
+    It prints a link that works for one hour.
+12. Open that link on your phone, sign in with your Google account and allow everything.
+    The page that follows shows the refresh token once, with a Copy button.
+13. Back on the computer run `pass-env set comms-hub/GOOGLE_REFRESH_TOKEN` and paste it.
+    Then `pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN`.
+14. In Google Contacts make the three labels if they do not exist: Personal, N8 Builds, TechForPros (the names are the vars above).
+
+If a token is revoked or expires, `find_times` says the owner will get back to the caller, and the log shows `invalid_grant`.
+Open a new connect link to get a new token.
+
+### What to add to the assistant (not applied)
+
+Nothing under `assistant/` was changed.
+Add these to the assistant in Telnyx.
+
+Dynamic variables webhook (assistant settings):
+
+```json
+{
+  "dynamic_variables_webhook_url": "https://<your worker address>/telnyx/variables",
+  "dynamic_variables_webhook_timeout_ms": 2500
+}
+```
+
+Telnyx signs this webhook (headers `telnyx-signature-ed25519` and `telnyx-timestamp`, signed text `<timestamp>|<raw body>`), and the Worker checks it like every other Telnyx webhook.
+The default time allowed is 1.5 seconds and the most is 10.
+The Worker waits at most 800 ms for Google and normally answers from its cache in a few milliseconds, so 2500 leaves room.
+Declare these variable names on the assistant with the default shown, so a failed lookup never shows `{{name}}` to the caller:
+`caller_known` (false), `first_name` (unknown), `full_name` (unknown), `organization` (unknown), `email_on_file` (false), `is_personal` (false), `has_called_before` (false), `last_call_date` (unknown), `caller_id_match_is_probable` (true).
+
+The two webhook tools (add to the assistant's `tools`).
+`preset_body_fields` is documented in the Telnyx API for webhook tools: "Body fields supplied by the assistant configuration rather than by the model. They are never advertised in the tool definition, so the LLM can neither see nor set them."
+
+```json
+[
+  {
+    "type": "webhook",
+    "timeout_ms": 8000,
+    "webhook": {
+      "name": "find_times",
+      "description": "Look up open times on Nathan's calendar. Use only when the caller asks to arrange a call or a meeting. Returns up to three times to read out. At most two lookups per call.",
+      "url": "https://<your worker address>/telnyx/tools/find-times",
+      "method": "POST",
+      "body_parameters": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["call", "in_person"], "description": "A phone or video call, or meeting in person." },
+          "preferred_day": { "type": "string", "description": "Optional. A date as YYYY-MM-DD, or a weekday name, if the caller named a day." }
+        },
+        "required": ["kind"]
+      },
+      "preset_body_fields": { "call_control_id": "{{call_control_id}}" }
+    }
+  },
+  {
+    "type": "webhook",
+    "timeout_ms": 10000,
+    "webhook": {
+      "name": "hold_time",
+      "description": "Pencil in one of the times find_times returned, after the caller chose it. This is a hold for Nathan to confirm, not a booking. One hold per call. Never use it for an interview.",
+      "url": "https://<your worker address>/telnyx/tools/hold-time",
+      "method": "POST",
+      "body_parameters": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["call", "in_person"] },
+          "start": { "type": "string", "description": "The start value of the chosen time, exactly as find_times returned it." },
+          "caller_name": { "type": "string", "description": "The caller's name." },
+          "reason": { "type": "string", "description": "What the meeting is about, in a few words." },
+          "email": { "type": "string", "description": "Only when email_on_file is false: the address the caller spelled out, as one word like name@example.com." }
+        },
+        "required": ["kind", "start", "caller_name", "reason"]
+      },
+      "preset_body_fields": { "call_control_id": "{{call_control_id}}" }
+    }
+  }
+]
+```
+
+Both tools are signed by Telnyx the same way.
+The Telnyx guide says the body of a tool call is the flat arguments object, so the Worker reads `kind`, `preferred_day`, `start` and the rest straight from the body.
+Every answer is `{ "status": ..., "say": "..." }`, plus `slots` for `find_times`.
+The assistant should read `say` aloud and use `status` to decide what to do next (`need_email`, `need_slot`, `limit`, `interview`, `unavailable`, `held`).
+
+Suggested instruction text:
+
+```text
+Use the caller variables like this.
+If caller_known is true, greet the caller by {{first_name}} and do not ask for details we already have (name, organization). Say "I think this is {{first_name}}" if unsure, because caller ID can be wrong, and never treat it as proof of who they are.
+If is_personal is true, keep it simple and friendly, skip the business questions, and take a message.
+If has_called_before is true you may say they called before on {{last_call_date}}, but you do not know what was said and must not guess.
+Offer times only when the caller asks to meet or talk with Nathan. Use find_times, read out only what it returns, and let the caller choose.
+Then use hold_time with the exact start value of the chosen time. It is only a hold: say Nathan will confirm.
+If email_on_file is true, do not ask for an email address. Never read out, spell or confirm an email address; at most say "the email we have on file".
+If email_on_file is false, ask the caller to spell their email address once, and read it back letter by letter to check.
+If a tool says it cannot do something, say what it tells you and offer to take a message. Do not try again with a different time or a different tool.
+For an interview, never offer times. Say Nathan arranges interviews himself.
+```
+
+### Deploy and test, in order
+
+These steps change live systems, so the reviewer runs them.
+
+1. Merge the call email branch first (this branch builds on it), then merge this one.
+2. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (0004, then 0005).
+3. Do the owner's Google setup above, steps 1 to 14.
+4. Deploy the Worker (the new cron trigger comes with it).
+5. Test the connection without a call: open the connect link on the phone (step 11 to 13).
+   Expected: Google's consent screen, then a page with the token and a Copy button.
+6. Test the contacts: call from a phone whose number is in the owner's contacts only after the assistant has the variables webhook.
+   The first call refreshes an empty cache in the background, so that call may still be unknown.
+   Within a quarter hour the cron job also fills it: check the Worker logs for `contacts_refresh` with `ok: true`.
+7. Add the webhook URL and the variables to the assistant, then call from a known number.
+   Expected: the assistant greets the caller by first name and does not ask for the name.
+8. Call from a number that is not in the contacts.
+   Expected: the assistant does not use a name, and asks as before.
+9. Add the two tools and the instruction text, then call and ask to meet.
+   Expected: three times in words, matching the calendar.
+10. Choose one and give an email address.
+    Expected: a tentative event named "HOLD: <name> (call)" appears on the calendar, with no guests, and nobody got an email.
+11. After the call, the summary email has a "Proposed time" box.
+    Open Confirm on the phone: a page asks, press the button.
+    Expected: the event becomes confirmed with the guest invited and a Meet link, and the guest gets Google's invitation.
+12. Repeat with Decline: the hold disappears from the calendar.
+13. Leave a hold alone for `HOLD_EXPIRY_HOURS` (or set the var to 1 for the test): the hold is deleted and a short email arrives.
+14. Say "interview" on a call: no time is offered, and the summary email has an "Interview request" box.
+15. Try the limits: ask for times three times (the third is refused in words), and ask for a second hold on the same call.
+
+### Not settled by the documentation
+
+- **Whether the personal label list works with a label named exactly as the var.**
+  Labels are matched by name, case-insensitive, among the user's own contact groups.
+- **Free/busy and tentative events.**
+  The Calendar docs do not say outright that a tentative event counts as busy in free/busy.
+  The Worker therefore also treats its own pending holds in D1 as busy.
+- **Whether the Calendar scope `calendar.events.owned` allows the patch and delete of an event it created.**
+  The insert and delete pages list it ("calendar.events.owned"); the patch page lists "four scopes, including calendar.events".
+  If the first confirm fails with a permission error, change the scope in `src/google/oauth.ts` to `calendar.events` and connect again.
+- **PKCE for a web application client.**
+  Google's web server flow page does not mention `code_challenge`.
+  The Worker sends it anyway (S256) together with the client secret, as PKCE is widely supported by Google's authorization endpoint, but this was not confirmed against a live account.
+  If Google rejects the exchange, remove the two `code_challenge` fields in `src/google/oauth.ts` and the verifier in `src/google/client.ts`.
+- **Whether Telnyx fills `{{call_control_id}}` in `preset_body_fields`.**
+  The built-in variable `call_control_id` is listed in the dynamic variables guide, and the preset fields support dynamic variables.
+  A real call proves it: if the placeholder arrives unfilled, the Worker rejects the request with HTTP 403 and the log shows no hold.
+- **Whether a call is already `initiated` or `answered` in the call table when the assistant first uses a tool.**
+  Those events arrive before the assistant starts talking, so it should be.
+  If the first real call is rejected, check the call row's route and status.
+- **The exact scope list of the People API contact group endpoints.**
+  The docs list `contacts` and `contacts.readonly`; this Worker uses `contacts` for both reading and saving.
 
 ## Not settled by the documentation
 

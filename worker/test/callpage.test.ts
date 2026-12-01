@@ -312,6 +312,9 @@ describe("renderCallPage for a voicemail", () => {
     screening: "flagged",
     route: "voicemail",
     fallback_reason: null,
+    status: "completed",
+    answered_by: null,
+    human_leg_control_id: null,
   };
   const recording = { call_session_id: "sess-v", recording_id: "r", r2_key: "k", size_bytes: 1, content_type: "audio/mpeg", stored_at: "x", attempts: 1, last_attempt_at: null };
   const base = { call, summary: null, messages: [], recording, audioUrl: "https://hub.example.test/audio/sess-v/1/x", blockUrl: "https://hub.example.test/blocklist?x=1", blocked: false, assistantName: "Hazel", centsPerMinute: 5.7, nonce: "n" };

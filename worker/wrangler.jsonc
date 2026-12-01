@@ -30,9 +30,25 @@
     "ASSISTANT_NAME": "Hazel",
     "ASSISTANT_CENTS_PER_MINUTE": "5.7",
     "DAILY_LIMIT_CENTS": "300",
-    "MONTHLY_LIMIT_CENTS": "2500"
+    "MONTHLY_LIMIT_CENTS": "2500",
+    // Human-first routing (see README, "Ringing the owner first"). `off` keeps today's behavior:
+    // every call goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first.
+    "RING_MODE": "off",
+    // Seconds each phone rings (5 to 45).
+    "RING_APP_SECS": "15",
+    "RING_CELL_SECS": "20",
+    // No ringing between these times, America/Los_Angeles (24-hour HH:MM; equal values mean never quiet).
+    "QUIET_START": "21:00",
+    "QUIET_END": "08:00",
+    // `on` skips ringing at all times.
+    "DND": "off",
+    // Caller id on the cell: `caller` (the caller's own number) or `line` (the professional number).
+    "CELL_CALLER_ID": "caller",
+    // Voice of "Press 1 to accept". Empty means the receptionist's voice.
+    "RING_PROMPT_VOICE": ""
   },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
+  // Two more secrets are optional and so not listed here: APP_SIP_URI and OWNER_CELL (see README).
   "secrets": {
     "required": [
       "TELNYX_PUBLIC_KEY",

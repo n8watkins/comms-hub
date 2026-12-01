@@ -72,6 +72,9 @@ describe("voicemail transcript in the email", () => {
     screening: "clear",
     route: "voicemail",
     fallback_reason: "daily_limit",
+    status: "completed",
+    answered_by: null,
+    human_leg_control_id: null,
   };
   const ctx = { call, recordingSecs: 30, viewUrl: "https://hub.example.test/calls/sess-v/1/x", blockUrl: "https://hub.example.test/blocklist?x=1", assistantName: "Hazel" };
 

@@ -107,7 +107,23 @@ export function readRingConfig(env: RingEnv, log: Log): RingConfig {
   };
 }
 
-const minuteFormatter = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+/**
+ * True when the ring settings are all usable and every phone the mode names has its secret. For the deep
+ * health check: a typo would otherwise only mean that the owner's phone silently never rings.
+ */
+export function ringConfigValid(env: RingEnv): boolean {
+  let problems = 0;
+  const config = readRingConfig(env, () => {
+    problems += 1;
+  });
+  if (problems > 0) return false;
+  if (config.mode === "off") return true;
+  const needsApp = config.mode !== "cell";
+  const needsCell = config.mode !== "app";
+  return (!needsApp || config.appSipUri !== null) && (!needsCell || config.ownerCell !== null);
+}
+
+const minuteFormatter =new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
 
 /** True inside the quiet window, Los Angeles time. The window may wrap past midnight. */
 export function inQuietHours(now: Date, start: number, end: number): boolean {

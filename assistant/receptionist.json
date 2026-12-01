@@ -12,8 +12,9 @@
     "language": "en"
   },
   "telephony_settings": {
-    "time_limit_secs": 600,
-    "user_idle_timeout_secs": 45,
+    "time_limit_secs": 360,
+    "user_idle_reply_secs": 8,
+    "user_idle_timeout_secs": 20,
     "recording_settings": {
       "enabled": true,
       "channels": "dual",

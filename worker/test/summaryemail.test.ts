@@ -229,3 +229,65 @@ describe("older summaries and odd input", () => {
     expect(mail.html).not.toMatch(/spam|legitimate/i);
   });
 });
+
+describe("call flags", () => {
+  const flagged = (flags: unknown, extra: Record<string, unknown> = {}) => ({ ...recruiter, caller_type: "sales", suggested_next_step: "not given", flags, ...extra });
+
+  it("keeps only known flags, in a fixed order, from either summary shape", () => {
+    expect(normalizeSummary({ flags: ["abusive", "bogus", 5, "Sales Pitch", "abusive", "<b>x</b>"] }).flags).toEqual(["sales_pitch", "abusive"]);
+    expect(normalizeSummary({ flags: "sales_pitch" }).flags).toEqual([]);
+    expect(normalizeSummary({ company: "Old", reason: "Old shape" }).flags).toEqual([]);
+    expect(normalizeSummary({ ended_by: "assistant_ended_early" }).endedBy).toBe("assistant_ended_early");
+    expect(normalizeSummary({ ended_by: "whatever" }).endedBy).toBe("");
+  });
+
+  it("shows a Flagged row, puts Block first, and suggests blocking for a sales pitch", () => {
+    const mail = composeSummaryEmail(flagged(["sales_pitch", "asked_about_codes"], { ended_by: "assistant_ended_early" }), ctx());
+    expect(mail.subject.startsWith("Sales: Alex Example")).toBe(true);
+    expect(mail.subject.length).toBeLessThanOrEqual(SUBJECT_MAX);
+    expect(mail.html).toContain(">Flagged<");
+    expect(mail.html).toContain(">Sales pitch<");
+    expect(mail.html).toContain(">Asked about codes<");
+    expect(mail.html).toContain("Block this number if you do not want more calls from it.");
+    expect(mail.html.indexOf(">Block this number</a>")).toBeLessThan(mail.html.indexOf(">Full transcript</a>"));
+    expect(mail.text.indexOf("Block this number:")).toBeLessThan(mail.text.indexOf("Full transcript:"));
+    expect(mail.text).toContain("FLAGGED: Sales pitch, Asked about codes");
+    expect(mail.text).toContain("Hazel ended the call early.");
+  });
+
+  it("keeps the summary's own next step when it gave one", () => {
+    const mail = composeSummaryEmail(flagged(["robocall"], { suggested_next_step: "Ignore it." }), ctx());
+    expect(mail.html).toContain("Ignore it.");
+    expect(mail.html).not.toContain("Block this number if you do not");
+  });
+
+  it("uses the refused, abusive, robocall and AI prefixes within 70 characters", () => {
+    const prefixes: Array<[string, string]> = [
+      ["robocall", "Robocall:"],
+      ["abusive", "Abusive caller:"],
+      ["refused_to_identify", "Unknown caller would not identify:"],
+      ["possible_ai_caller", "Possible AI caller:"],
+    ];
+    for (const [flag, prefix] of prefixes) {
+      const mail = composeSummaryEmail(flagged([flag], { caller_name: "not given", organization: "not given" }), ctx());
+      expect(mail.subject.startsWith(prefix)).toBe(true);
+      expect(mail.subject.length).toBeLessThanOrEqual(SUBJECT_MAX);
+      expect(mail.subject).toContain("Id Name");
+    }
+  });
+
+  it("gives crisis and legal calls their own prefix and never the block-first treatment", () => {
+    for (const [flag, prefix] of [["crisis", "Crisis call:"], ["legal_or_official", "Legal or official:"]] as const) {
+      const mail = composeSummaryEmail(flagged([flag, "sales_pitch"]), ctx());
+      expect(mail.subject.startsWith(prefix)).toBe(true);
+      expect(mail.html.indexOf(">Full transcript</a>")).toBeLessThan(mail.html.indexOf(">Block this number</a>"));
+      expect(mail.html).not.toContain("Block this number if you do not");
+    }
+  });
+
+  it("escapes nothing it did not clean and shows no row when there are no flags", () => {
+    const mail = composeSummaryEmail({ ...recruiter, flags: [] }, ctx());
+    expect(mail.html).not.toContain(">Flagged<");
+    expect(mail.subject.startsWith("Recruiter:")).toBe(true);
+  });
+});

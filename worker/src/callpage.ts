@@ -24,7 +24,18 @@ import { copyRecording, getRecording, needsRetry, type RecordingDeps, type Recor
 import { assistantName, assistantNameCapitalized } from "./assistant";
 import { formatPhone } from "./phone";
 import { clean } from "./summary";
-import { TYPE_LABELS, factRows, normalizeSummary, type SummaryFields } from "./summaryfields";
+import { FLAG_LABELS, TYPE_LABELS, factRows, isBlockFirst, nextStepFor, normalizeSummary, type Flag, type SummaryFields } from "./summaryfields";
+
+function flagClass(flag: Flag): string {
+  if (flag === "crisis" || flag === "legal_or_official") return "flag care";
+  if (["sales_pitch", "robocall", "abusive", "refused_to_identify", "possible_ai_caller"].includes(flag)) return "flag hot";
+  return "flag";
+}
+
+function flagsHtml(flags: Flag[]): string {
+  if (flags.length === 0) return "";
+  return `<div class="flags"><b>Flagged</b>${flags.map((x) => `<span class="${flagClass(x)}">${escapeHtml(FLAG_LABELS[x])}</span>`).join("")}</div>`;
+}
 
 export interface CallPageDeps extends RecordingDeps {
   linkSecret: string;
@@ -106,6 +117,11 @@ audio{width:100%;margin:4px 0 0}
 .msg.assistant{background:var(--assistant)}
 .msg.caller{background:var(--caller)}
 .who{display:block;font-size:.8rem;font-weight:700;color:var(--muted);margin:0 0 2px}
+.flags{margin:10px 0 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.flags b{font-size:.75rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-right:2px}
+.flag{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.8rem;font-weight:700;background:#fef3c7;color:#78350f}
+.flag.hot{background:#fee2e2;color:#7f1d1d}
+.flag.care{background:#dbeafe;color:#1e3a8a}
 .btn{display:block;text-align:center;font-weight:700;text-decoration:none;padding:13px 16px;border-radius:10px;border:2px solid var(--danger);color:var(--danger);min-height:48px}
 `;
 
@@ -156,7 +172,7 @@ function summaryHtml(f: SummaryFields): string {
     .join("");
   return [
     f.gist ? `<p>${escapeHtml(f.gist)}</p>` : "",
-    f.nextStep ? `<div class="box next"><b>Next step</b>${escapeHtml(f.nextStep)}</div>` : "",
+    nextStepFor(f) ? `<div class="box next"><b>Next step</b>${escapeHtml(nextStepFor(f))}</div>` : "",
     `<dl>${rows}</dl>`,
     f.missing.length > 0 ? `<div class="box miss"><b>Still missing</b><ul>${f.missing.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul></div>` : "",
   ].join("");
@@ -223,7 +239,10 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
   const length = formatLength(call.duration_secs ?? call.recording_secs);
   const meta = [formatLocalTime(call.started_at ?? call.received_at), length].filter((p) => p !== "").join(" · ");
   const route = routeLabel(call.route, deps.assistantName);
-  const why = fallbackWords(call, deps.assistantName);
+  const endedEarly = summary?.endedBy === "assistant_ended_early" ? `${assistantNameCapitalized(deps.assistantName)} ended the call early` : "";
+  const why = [fallbackWords(call, deps.assistantName), endedEarly].filter((p) => p !== "").join(". ");
+  const blockButton = blockUrl ? `<section><a class="btn" href="${escapeHtml(blockUrl)}">${blocked ? "Unblock this number" : "Block this number"}</a></section>` : "";
+  const blockFirst = !blocked && summary !== null && isBlockFirst(summary);
   const label = summary ? TYPE_LABELS[summary.callerType] : "";
 
   const n = nonce();
@@ -239,13 +258,15 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
 ${label ? `<span class="pill${summary?.isSpam ? " warn" : ""}">${escapeHtml(summary?.isSpam ? `Possible spam · ${label}` : label)}</span>` : ""}
 <h1>${escapeHtml(name)}</h1>
 ${sub ? `<p class="sub">${escapeHtml(sub)}</p>` : ""}
+${summary ? flagsHtml(summary.flags) : ""}
 <p class="sub">${escapeHtml(meta)}</p>
 <p class="sub">${escapeHtml([route, why].filter((p) => p !== "").join(". "))}</p>
 </section>
+${blockFirst ? blockButton : ""}
 ${summary ? `<section><h2>Summary</h2>${summaryHtml(summary)}</section>` : ""}
 <section><h2>Recording</h2>${audioHtml(recording, audioUrl)}</section>
 <section><h2>Transcript</h2>${transcriptHtml(call, messages, deps.assistantName)}</section>
-${blockUrl ? `<section><a class="btn" href="${escapeHtml(blockUrl)}">${blocked ? "Unblock this number" : "Block this number"}</a></section>` : ""}
+${blockFirst ? "" : blockButton}
 </main></body></html>`;
 
   const res = page(html);

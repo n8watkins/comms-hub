@@ -153,6 +153,7 @@ export async function resetDb(): Promise<void> {
     env.DB.prepare("DELETE FROM transcript_messages"),
     env.DB.prepare("DELETE FROM call_recordings"),
     env.DB.prepare("DELETE FROM insights"),
+    env.DB.prepare("DELETE FROM insight_flags"),
     env.DB.prepare("DELETE FROM events"),
     env.DB.prepare("DELETE FROM blocked_numbers"),
     env.DB.prepare("DELETE FROM limit_alerts"),

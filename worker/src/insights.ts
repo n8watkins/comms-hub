@@ -5,6 +5,7 @@ import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
 import { readLimitConfig } from "./limits";
 import type { InsightEvent } from "./summary";
 import { composeSummaryEmail } from "./summaryemail";
+import { normalizeSummary } from "./summaryfields";
 
 /** A claim older than this is assumed abandoned (the Worker died mid-send) and may be retaken. */
 export const CLAIM_TTL_MS = 2 * 60 * 1000;
@@ -22,20 +23,27 @@ export async function handleInsight(
   const now = new Date();
 
   const match = await findCallForInsight(db, event.callHints);
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO insights (conversation_id, call_session_id, matched_by, insight_group_id, summary_json, received_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-    )
-    .bind(
-      event.conversationId,
-      match?.call.call_session_id ?? null,
-      match?.how ?? null,
-      event.insightGroupId,
-      JSON.stringify(event.summary),
-      now.toISOString(),
-    )
-    .run();
+  // Flags and how the call ended are read from the (untrusted) summary: only known values are kept.
+  const fields = normalizeSummary(event.summary);
+  await db.batch([
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO insights (conversation_id, call_session_id, matched_by, insight_group_id, summary_json, received_at, ended_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+      )
+      .bind(
+        event.conversationId,
+        match?.call.call_session_id ?? null,
+        match?.how ?? null,
+        event.insightGroupId,
+        JSON.stringify(event.summary),
+        now.toISOString(),
+        fields.endedBy || null,
+      ),
+    ...fields.flags.map((flag) =>
+      db.prepare("INSERT OR IGNORE INTO insight_flags (conversation_id, flag) VALUES (?1, ?2)").bind(event.conversationId, flag),
+    ),
+  ]);
 
   // Claim the email. Only one delivery can win; a repeat sees emailed_at set or a fresh claim.
   const stale = new Date(now.getTime() - CLAIM_TTL_MS).toISOString();

@@ -29,7 +29,65 @@ const OLD_TYPES: Record<string, CallerType> = {
   colleague_or_friend: "personal",
 };
 
-const NOT_GIVEN = new Set(["", "not given", "n/a", "na", "none", "unknown", "not specified", "not provided", "not mentioned", "unspecified"]);
+/** What the assistant noticed about the call, set by the insight. Only these values are ever kept. */
+export const FLAGS = [
+  "sales_pitch",
+  "robocall",
+  "refused_to_identify",
+  "abusive",
+  "off_topic",
+  "unintelligible",
+  "silent",
+  "wrong_number",
+  "legal_or_official",
+  "crisis",
+  "possible_ai_caller",
+  "recording_objection",
+  "deletion_request",
+  "asked_for_private_details",
+  "claimed_authority_or_urgency",
+  "asked_about_codes",
+] as const;
+export type Flag = (typeof FLAGS)[number];
+
+export const FLAG_LABELS: Record<Flag, string> = {
+  sales_pitch: "Sales pitch",
+  robocall: "Robocall",
+  refused_to_identify: "Would not say who they are",
+  abusive: "Abusive",
+  off_topic: "Off topic",
+  unintelligible: "Could not be understood",
+  silent: "Silent",
+  wrong_number: "Wrong number",
+  legal_or_official: "Legal or official",
+  crisis: "Crisis",
+  possible_ai_caller: "Possible AI caller",
+  recording_objection: "Objected to recording",
+  deletion_request: "Asked to delete their data",
+  asked_for_private_details: "Asked for private details",
+  claimed_authority_or_urgency: "Claimed authority or urgency",
+  asked_about_codes: "Asked about codes",
+};
+
+export const ENDED_BY = ["message_taken", "assistant_ended_early", "caller_hung_up", "timed_out"] as const;
+export type EndedBy = (typeof ENDED_BY)[number];
+
+/** Flags that mean the owner will probably want the number blocked. */
+const BLOCK_FIRST: readonly Flag[] = ["sales_pitch", "robocall", "abusive", "refused_to_identify", "possible_ai_caller"];
+/** Subject prefix per flag, in the order they win when several are set. */
+const SUBJECT_PREFIXES: ReadonlyArray<[Flag, string]> = [
+  ["crisis", "Crisis call:"],
+  ["legal_or_official", "Legal or official:"],
+  ["sales_pitch", "Sales:"],
+  ["robocall", "Robocall:"],
+  ["abusive", "Abusive caller:"],
+  ["refused_to_identify", "Unknown caller would not identify:"],
+  ["possible_ai_caller", "Possible AI caller:"],
+];
+
+export const BLOCK_NEXT_STEP = "Block this number if you do not want more calls from it.";
+
+const NOT_GIVEN =new Set(["", "not given", "n/a", "na", "none", "unknown", "not specified", "not provided", "not mentioned", "unspecified"]);
 
 /** Every field as short, link-free text; "" means the caller did not give it. */
 export interface SummaryFields {
@@ -49,6 +107,40 @@ export interface SummaryFields {
   missing: string[];
   nextStep: string;
   isSpam: boolean;
+  flags: Flag[];
+  endedBy: EndedBy | "";
+}
+
+function keyOf(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
+}
+
+/** Only known flag values survive; anything else (or a non-array) is dropped. Duplicates go and the order is fixed. */
+export function parseFlags(value: unknown): Flag[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set(value.slice(0, 40).map(keyOf));
+  return FLAGS.filter((f) => seen.has(f));
+}
+
+export function parseEndedBy(value: unknown): EndedBy | "" {
+  const key = keyOf(value);
+  return (ENDED_BY as readonly string[]).includes(key) ? (key as EndedBy) : "";
+}
+
+/** True when the owner is likely to want to block the number, so the Block button goes first. Never for crisis or official calls. */
+export function isBlockFirst(f: SummaryFields): boolean {
+  if (f.flags.includes("crisis") || f.flags.includes("legal_or_official")) return false;
+  return f.flags.some((x) => BLOCK_FIRST.includes(x));
+}
+
+/** The subject prefix for the most important flag, or "" when none has one. */
+export function flagPrefix(f: SummaryFields): string {
+  return SUBJECT_PREFIXES.find(([flag]) => f.flags.includes(flag))?.[1] ?? "";
+}
+
+/** The summary's own next step, or the block advice for a block-first call without one. */
+export function nextStepFor(f: SummaryFields): string {
+  return f.nextStep || (isBlockFirst(f) ? BLOCK_NEXT_STEP : "");
 }
 
 function given(value: unknown, max = 300): string {
@@ -86,6 +178,8 @@ export function normalizeSummary(summary: Record<string, unknown>): SummaryField
     missing,
     nextStep: given(summary.suggested_next_step, 300),
     isSpam: summary.is_spam === true || String(summary.is_spam).trim().toLowerCase() === "true",
+    flags: parseFlags(summary.flags),
+    endedBy: parseEndedBy(summary.ended_by),
   };
 }
 

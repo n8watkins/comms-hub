@@ -175,3 +175,26 @@ describe("summary text", () => {
     expect(mail.text).toContain("Wants: not given");
   });
 });
+
+describe("call flags in the history", () => {
+  it("stores known flags and how the call ended, so the history can be queried by flag", async () => {
+    const flagged = { ...summary, flags: ["sales_pitch", "bogus", "refused_to_identify"], ended_by: "assistant_ended_early" };
+    await post(body({}, [{ insight_id: "i1", result: JSON.stringify(flagged) }]));
+    const rows = await env.DB.prepare("SELECT flag FROM insight_flags WHERE conversation_id = 'conv-1' ORDER BY flag").all<{ flag: string }>();
+    expect(rows.results.map((r) => r.flag)).toEqual(["refused_to_identify", "sales_pitch"]);
+    const stored = await env.DB.prepare("SELECT ended_by FROM insights WHERE conversation_id = 'conv-1'").first<{ ended_by: string }>();
+    expect(stored?.ended_by).toBe("assistant_ended_early");
+    const byFlag = await env.DB.prepare("SELECT conversation_id FROM insight_flags WHERE flag = 'sales_pitch'").all();
+    expect(byFlag.results).toHaveLength(1);
+    expect(sent[0]?.subject.startsWith("Sales:")).toBe(true);
+  });
+
+  it("stores no flags for an old-shape summary and a duplicate delivery adds none", async () => {
+    await post(body());
+    await post(body());
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM insight_flags").first<{ n: number }>();
+    expect(n?.n).toBe(0);
+    const stored = await env.DB.prepare("SELECT ended_by FROM insights WHERE conversation_id = 'conv-1'").first<{ ended_by: string | null }>();
+    expect(stored?.ended_by).toBeNull();
+  });
+});

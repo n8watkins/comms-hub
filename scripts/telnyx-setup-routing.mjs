@@ -135,6 +135,38 @@ const insightProperties = {
   },
   suggested_next_step: str("One concrete action for the owner."),
   is_spam: { type: "boolean", description: "True only for automated robocalls, recorded messages and obvious scams." },
+  flags: {
+    type: "array",
+    items: {
+      type: "string",
+      enum: [
+        "sales_pitch",
+        "robocall",
+        "refused_to_identify",
+        "abusive",
+        "off_topic",
+        "unintelligible",
+        "silent",
+        "wrong_number",
+        "legal_or_official",
+        "crisis",
+        "possible_ai_caller",
+        "recording_objection",
+        "deletion_request",
+        "asked_for_private_details",
+        "claimed_authority_or_urgency",
+        "asked_about_codes",
+      ],
+    },
+    description:
+      "Flags for what actually happened in the call; an empty array is normal. sales_pitch: the caller tried to sell something. robocall: an automated or recorded call. refused_to_identify: the caller was asked who they are and would not say. abusive: the caller used insults, threats or harassment. off_topic: the caller kept asking about things unrelated to leaving a message. unintelligible: the assistant could not understand the caller. silent: the caller said nothing. wrong_number: the caller said they dialed the wrong number. legal_or_official: the caller said they are from a court, law enforcement, a government agency or a law firm. crisis: the caller described an emergency or said they are in distress. possible_ai_caller: the caller appeared to be another AI or automated agent. recording_objection: the caller objected to being recorded. deletion_request: the caller asked for their data or the call to be deleted. asked_for_private_details: the caller asked for personal or private information about the owner or others. claimed_authority_or_urgency: the caller claimed authority or urgency without giving a way to check it. asked_about_codes: the caller asked about verification codes, passwords or PINs.",
+  },
+  ended_by: {
+    type: "string",
+    enum: ["message_taken", "assistant_ended_early", "caller_hung_up", "timed_out"],
+    description:
+      "message_taken: the caller left a message and the call ended normally. assistant_ended_early: the assistant ended the call by rule before a message was taken. caller_hung_up: the caller hung up without finishing. timed_out: the call ended because of the time limit or silence.",
+  },
 };
 const insightBody = {
   name: INSIGHT_NAME,
@@ -148,6 +180,9 @@ const insightBody = {
     "Write the callback field exactly as the caller gave it (phone number, email, or both).",
     "Set is_spam to true only for automated robocalls, recorded messages and obvious scams.",
     "A human who is vague, brief or gives little detail is NOT spam.",
+    "Set flags only for what actually happened in the call, using the one-line definitions in the flags field; an empty flags array is normal and most calls have none.",
+    "Do not set a flag because the caller was vague, brief or unusual; a vague human is not spam and gets no flag.",
+    "Set ended_by to how the call ended.",
     "List in missing the important things the caller did not provide.",
     "Give one concrete suggested next step.",
   ].join(" "),

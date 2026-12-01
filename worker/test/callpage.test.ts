@@ -247,3 +247,31 @@ describe("block link from the page", () => {
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM blocked_numbers").first<{ n: number }>()).toEqual({ n: 0 });
   });
 });
+
+describe("flagged calls on the page", () => {
+  async function seedFlagged(flags: string[]) {
+    await seedCall();
+    await env.DB.prepare("INSERT INTO insights (conversation_id, call_session_id, matched_by, summary_json, received_at) VALUES ('c1', 'sess-1', 'id', ?1, '2026-12-01T10:03:00.000Z')")
+      .bind(JSON.stringify({ caller_name: "not given", caller_type: "sales", gist: "Tried to sell a service.", suggested_next_step: "not given", flags, ended_by: "assistant_ended_early" }))
+      .run();
+  }
+
+  it("shows a Flagged row, moves Block above the summary and suggests blocking", async () => {
+    await seedFlagged(["sales_pitch", "asked_for_private_details"]);
+    const html = await (await get(await view())).text();
+    expect(html).toContain("<b>Flagged</b>");
+    expect(html).toContain('<span class="flag hot">Sales pitch</span>');
+    expect(html).toContain('<span class="flag">Asked for private details</span>');
+    expect(html).toContain("Block this number if you do not want more calls from it.");
+    expect(html).toContain("Hazel ended the call early");
+    expect(html.indexOf("Block this number</a>")).toBeLessThan(html.indexOf("<h2>Summary</h2>"));
+  });
+
+  it("keeps Block last for crisis and official calls", async () => {
+    await seedFlagged(["crisis", "sales_pitch"]);
+    const html = await (await get(await view())).text();
+    expect(html).toContain('<span class="flag care">Crisis</span>');
+    expect(html).not.toContain("Block this number if you do not");
+    expect(html.indexOf("Block this number</a>")).toBeGreaterThan(html.indexOf("<h2>Transcript</h2>"));
+  });
+});

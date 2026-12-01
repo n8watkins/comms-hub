@@ -59,6 +59,15 @@ export function pill(label: string, colors: PillColors): string {
   return `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:${colors.bg};color:${colors.fg};font-size:12px;font-weight:700;line-height:18px">${escapeHtml(label)}</span>`;
 }
 
+/** A compact "Flagged" row of small pills, right under the caller line. */
+export function flagRow(pills: Array<{ label: string; colors: PillColors }>): string {
+  if (pills.length === 0) return "";
+  const items = pills
+    .map((p) => `<span style="display:inline-block;margin:0 6px 6px 0;padding:2px 9px;border-radius:999px;background:${p.colors.bg};color:${p.colors.fg};font-size:12px;font-weight:700;line-height:18px">${escapeHtml(p.label)}</span>`)
+    .join("");
+  return `<tr><td style="padding:0 24px 10px;font-family:${FONT};font-size:12px;line-height:18px;color:${MUTED}"><span style="display:inline-block;margin:0 8px 6px 0;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:${MUTED}">Flagged</span>${items}</td></tr>`;
+}
+
 export function box(title: string, innerHtml: string, tone: "next" | "missing"): string {
   const c =
     tone === "next"

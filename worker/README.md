@@ -434,8 +434,10 @@ The icons are small PNGs served by this Worker under `/brand/` (public, cached f
   Gmail's dark mode recolors an email's light backgrounds to dark but never touches images, and it does not reliably honor `prefers-color-scheme`, so one image has to read on white and on Gmail's dark gray.
   The tile carries its own dark background, so it does; the transparent cyan and navy mark would lose its navy 8 on dark.
 - The pages follow the device theme exactly, so they show the transparent mark in light and the tile in dark, through `<picture>` (`n8-mark-*` and `n8-tile-*`, 24, 48 and 72 px).
-- Listen and Read transcript carry `icon-listen-*` and `icon-transcript-*` (18 px drawn, 54 px files): #2f7ae5 on the outlined buttons, which keeps over 4:1 on white and on Gmail's dark surfaces, and white on the filled one.
-  The pages draw the same two icons as inline SVG.
+- The line icons are drawn once, as SVG, in `src/icons.ts`. The pages show them inline in the text color; the emails show PNG renderings of the same drawings (`src/iconfiles.ts`, `icon-<name>-<color>.png`), because Gmail strips SVG and has no web fonts.
+  - Action icons, 18 px drawn (54 px files): Listen (a play symbol), Read transcript (a page), Block (a ring with a slash, red #d23f31), Send to voicemail (the voicemail reels), Unblock (a ring with a check), Let Hazel answer (a speech bubble), Call back (a phone). Blue #2f7ae5 on outlined buttons and links, white on filled ones.
+  - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Callback, Called from and Phone (a phone), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the carrier's verdict (a shield), the contact match and Name (a person). "Type" and "Wants" have none, because any picture there would be a guess; in a table where other labels have icons they are indented so the words line up.
+  - The colors are fixed in the files and chosen to keep at least 3:1 on white and on Gmail's dark surfaces, since Gmail's dark mode never recolors images.
 - `n8builds-20.png` and `n8builds-40.png` are the chip icon of the emails sent before this design, kept so those still show it.
 
 With images off, the brand's name and the button labels still say everything.

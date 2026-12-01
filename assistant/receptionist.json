@@ -4,8 +4,8 @@
   "greeting": "Hi, you've reached Nathan Watkins. I'm Juno, his AI assistant, and this call is recorded. He can't take your call right now, but I can take a message or set up a time to talk. Who am I speaking with?",
   "enabled_features": ["telephony"],
   "voice_settings": {
-    "voice": "Telnyx.Ultra.1242fb95-7ddd-44ac-8a05-9e8a22a6137d",
-    "voice_speed": 1.1
+    "voice": "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877",
+    "voice_speed": 1.2
   },
   "transcription": {
     "model": "deepgram/flux",

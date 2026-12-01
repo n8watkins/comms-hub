@@ -23,7 +23,8 @@ import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 
 export const VOICEMAIL_GREETING =
   "You've reached Nathan Watkins. Please leave a message after the tone. This call is recorded.";
-export const VOICEMAIL_VOICE = "Telnyx.KokoroTTS.af";
+// The same voice Juno uses (assistant/receptionist.json), so the line sounds like one system.
+export const VOICEMAIL_VOICE = "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877";
 export const VOICEMAIL_MAX_SECONDS = 120;
 
 type Step = "ai" | "greeting" | "record";

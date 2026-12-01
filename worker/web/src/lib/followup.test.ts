@@ -16,8 +16,11 @@ describe("preview hash names", () => {
       { name: "calls", filter: "flagged" },
       { name: "call", id: "demo-0001-recruiter" },
       { name: "voicemail" },
-      { name: "blocked" },
+      { name: "blocked", list: "blocked" },
+      { name: "blocked", list: "voicemail" },
       { name: "keypad", number: "" },
+      { name: "settings", section: null },
+      { name: "settings", section: "google" },
     ];
     for (const view of views) {
       const hash = hashNameFor(view);
@@ -27,8 +30,17 @@ describe("preview hash names", () => {
   });
 
   it("never produces names the host reserves", () => {
-    for (const hash of ["#calls", "#voicemail", "#blocked", "#keypad", "#call-x", "#calls-missed"]) {
-      expect(hash).not.toMatch(/^#(settings|sidebar|customize|upgrade|downloads|comment-)/);
+    const views: View[] = [
+      { name: "calls", filter: "missed" },
+      { name: "call", id: "x" },
+      { name: "voicemail" },
+      { name: "blocked", list: "voicemail" },
+      { name: "keypad", number: "" },
+      { name: "settings", section: null },
+      { name: "settings", section: "line" },
+    ];
+    for (const view of views) {
+      expect(hashNameFor(view)).not.toMatch(/^#(settings|sidebar|customize|upgrade|downloads|comment-)/);
     }
   });
 

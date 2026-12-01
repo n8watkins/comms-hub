@@ -1,5 +1,10 @@
 /* Design tokens. Every color in the app comes from here, in a light and a dark set.
-   Each kind of call has its own hue, used the same way everywhere: a soft field and a strong ink.
+   Three roles and nothing else:
+   - neutrals (bg, surface, card, line, ink 1 to 3): everything at rest. The neutrals lean to the navy of
+     the n8builds.dev monogram, so the brand mark sits in the app without a frame.
+   - one accent, the monogram's blue: what is new, selected or the main action (Answer, Call, Confirm).
+   - one danger: what is flagged, destructive or failing (Decline, Hang up, Block, flags, errors).
+   A kind of call is told apart by its icon and its words, never by a color of its own.
    The contrast of every text token on every surface is checked in src/styles/tokens.test.ts. */
 
 @font-face {
@@ -17,73 +22,52 @@
   color-scheme: light;
   --font: "Recursive Hub", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
-  --bg: #eef2f5;
-  --surface: #f6f8fa;
+  --bg: #f2f5f9;
+  --surface: #f8fafc;
   --card: #ffffff;
-  --line: #d8dfe6;
-  --line-strong: #bcc7d2;
-  --ink: #0e2233;
-  --ink-2: #3a4f63;
-  --ink-3: #56697b;
-  --accent: #0a6560;
+  --line: #dde4ec;
+  --line-strong: #c2ccd8;
+  --ink: #0b1a33;
+  --ink-2: #3a4a63;
+  --ink-3: #56657c;
+
+  --accent: #0a63c2;
   --accent-ink: #ffffff;
-  --accent-soft: #d6ecea;
-  --focus: #0a6560;
+  --accent-soft: #e1edfb;
+  --focus: #0a63c2;
 
-  --assistant: #5640c2;
-  --assistant-soft: #ebe7fb;
-  --human: #116b3d;
-  --human-soft: #dcf1e5;
-  --voicemail: #8a5000;
-  --voicemail-soft: #fbeace;
-  --missed: #56697b;
-  --missed-soft: #e3e9ef;
-  --blocked: #a8231b;
-  --blocked-soft: #fbe2e0;
-  --care: #1d5aa6;
-  --care-soft: #dde9f8;
+  --danger: #b42318;
+  --danger-soft: #fce6e3;
+  /* Solid danger for filled buttons (Decline, Hang up) with white text. */
+  --danger-fill: #c62f22;
 
-  --answer: #157f46;
-  --decline: #c0352b;
-  --on-call: #ffffff;
-  --call-bar: #0e2233;
-  --call-bar-ink: #eef2f5;
+  --call-bar: #0b1a33;
+  --call-bar-ink: #eef3f9;
 
-  --shadow-pop: 0 1px 2px rgb(14 34 51 / 0.08), 0 12px 32px rgb(14 34 51 / 0.14);
-  --scrim: rgb(9 20 31 / 0.42);
+  --shadow-pop: 0 1px 2px rgb(11 26 51 / 0.08), 0 12px 32px rgb(11 26 51 / 0.14);
+  --scrim: rgb(6 14 28 / 0.45);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0a141e;
-    --surface: #0e1a26;
-    --card: #132232;
-    --line: #213447;
-    --line-strong: #2f4860;
-    --ink: #e5ecf2;
-    --ink-2: #b4c2cf;
-    --ink-3: #8fa1b2;
-    --accent: #4cc2b8;
-    --accent-ink: #052421;
-    --accent-soft: #113938;
-    --focus: #4cc2b8;
-    --assistant: #ad9cff;
-    --assistant-soft: #29244f;
-    --human: #62cf93;
-    --human-soft: #12372a;
-    --voicemail: #f1b55e;
-    --voicemail-soft: #3a2a12;
-    --missed: #9aabbc;
-    --missed-soft: #1b2938;
-    --blocked: #ff8b80;
-    --blocked-soft: #3d1b1c;
-    --care: #8fbaf3;
-    --care-soft: #172c47;
-    --answer: #2a9d5f;
-    --decline: #d9483c;
-    --call-bar: #e5ecf2;
-    --call-bar-ink: #0a141e;
+    --bg: #070d19;
+    --surface: #0b1424;
+    --card: #111c30;
+    --line: #1f2c44;
+    --line-strong: #2e3e5a;
+    --ink: #e8eef6;
+    --ink-2: #b6c2d3;
+    --ink-3: #8f9db3;
+    --accent: #4db5ff;
+    --accent-ink: #041325;
+    --accent-soft: #10284a;
+    --focus: #4db5ff;
+    --danger: #ff8d82;
+    --danger-soft: #3b1619;
+    --danger-fill: #d4372b;
+    --call-bar: #e8eef6;
+    --call-bar-ink: #070d19;
     --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 14px 36px rgb(0 0 0 / 0.5);
     --scrim: rgb(0 0 0 / 0.55);
   }
@@ -91,34 +75,23 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0a141e;
-  --surface: #0e1a26;
-  --card: #132232;
-  --line: #213447;
-  --line-strong: #2f4860;
-  --ink: #e5ecf2;
-  --ink-2: #b4c2cf;
-  --ink-3: #8fa1b2;
-  --accent: #4cc2b8;
-  --accent-ink: #052421;
-  --accent-soft: #113938;
-  --focus: #4cc2b8;
-  --assistant: #ad9cff;
-  --assistant-soft: #29244f;
-  --human: #62cf93;
-  --human-soft: #12372a;
-  --voicemail: #f1b55e;
-  --voicemail-soft: #3a2a12;
-  --missed: #9aabbc;
-  --missed-soft: #1b2938;
-  --blocked: #ff8b80;
-  --blocked-soft: #3d1b1c;
-  --care: #8fbaf3;
-  --care-soft: #172c47;
-  --answer: #2a9d5f;
-  --decline: #d9483c;
-  --call-bar: #e5ecf2;
-  --call-bar-ink: #0a141e;
+  --bg: #070d19;
+  --surface: #0b1424;
+  --card: #111c30;
+  --line: #1f2c44;
+  --line-strong: #2e3e5a;
+  --ink: #e8eef6;
+  --ink-2: #b6c2d3;
+  --ink-3: #8f9db3;
+  --accent: #4db5ff;
+  --accent-ink: #041325;
+  --accent-soft: #10284a;
+  --focus: #4db5ff;
+  --danger: #ff8d82;
+  --danger-soft: #3b1619;
+  --danger-fill: #d4372b;
+  --call-bar: #e8eef6;
+  --call-bar-ink: #070d19;
   --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 14px 36px rgb(0 0 0 / 0.5);
   --scrim: rgb(0 0 0 / 0.55);
 }

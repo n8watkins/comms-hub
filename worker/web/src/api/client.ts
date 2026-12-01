@@ -4,7 +4,9 @@
 import {
   ApiError,
   type BlockedNumber,
+  type Booking,
   type CallDetail,
+  type ContactInfo,
   type CallFilter,
   type CallPage,
   type CallingToken,
@@ -27,6 +29,39 @@ export interface Api {
   createDevice(name: string): Promise<{ device: Device; token: string }>;
   revokeDevice(id: string): Promise<void>;
   callingToken(): Promise<CallingToken>;
+  // -- Planned endpoints. Until the Worker has them, reads answer `null` ("not available on this
+  //    server") and the app hides what depends on them; writes fail with a plain sentence.
+  /** Meeting holds still waiting for the owner's decision, soonest first. */
+  pendingBookings(): Promise<Booking[] | null>;
+  decideBooking(id: string, decision: "confirm" | "decline"): Promise<Booking>;
+  /** Saves the caller of a call to Google Contacts from that call's suggestion. */
+  saveContact(callId: string): Promise<ContactInfo>;
+  /** Marks a call as seen, so it stops counting as new. */
+  markSeen(callId: string): Promise<void>;
+  /** Numbers sent straight to voicemail without the assistant. */
+  voicemailOnly(): Promise<BlockedNumber[] | null>;
+}
+
+const NOT_YET = "This server does not support that yet. Nothing was changed.";
+
+/** A read of a planned endpoint: a 404 means the Worker does not have it yet. */
+async function planned<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return null;
+    throw error;
+  }
+}
+
+/** A write to a planned endpoint: a 404 becomes a sentence the owner can act on. */
+async function plannedWrite<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) throw new ApiError(error.status, "not_supported", NOT_YET);
+    throw error;
+  }
 }
 
 const TIMEOUT_MS = 15_000;
@@ -95,4 +130,14 @@ export const httpApi: Api = {
     await request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
   callingToken: () => request<CallingToken>("/api/calling/token", { method: "POST" }),
+  pendingBookings: () => planned(async () => (await request<{ bookings: Booking[] }>("/api/bookings?status=pending")).bookings),
+  decideBooking: (id, decision) =>
+    plannedWrite(async () => (await request<{ booking: Booking }>(`/api/bookings/${encodeURIComponent(id)}/${decision}`, { method: "POST" })).booking),
+  saveContact: (callId) =>
+    plannedWrite(async () => (await request<{ contact: ContactInfo }>(`/api/calls/${encodeURIComponent(callId)}/contact`, { method: "POST" })).contact),
+  markSeen: async (callId) => {
+    // An older Worker has no unread state; there is nothing to mark.
+    await planned(() => request<void>(`/api/calls/${encodeURIComponent(callId)}/seen`, { method: "POST" }));
+  },
+  voicemailOnly: () => planned(async () => (await request<{ numbers: BlockedNumber[] }>("/api/voicemail-only")).numbers),
 };

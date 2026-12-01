@@ -1,6 +1,8 @@
-// Voicemail: every message, newest first, each playable right in the list.
+// Voicemail: every message, newest first, each playable right in the list. New messages are marked until
+// played or opened.
 
-import { useCallList } from "../app/data";
+import { useCallList, useMarkSeen, usePrefetchCall } from "../app/data";
+import { Icon } from "../ui/icons";
 import { useHub } from "../app/hub";
 import { ago, listTime } from "../lib/format";
 import { hrefFor } from "../lib/router";
@@ -12,6 +14,8 @@ import { openCall } from "./Calls";
 export function VoicemailScreen() {
   const { api, assistant, online } = useHub();
   const list = useCallList("voicemail");
+  const markSeen = useMarkSeen();
+  const prefetch = usePrefetchCall();
   return (
     <div className="single-pane">
       <h1>Voicemail</h1>
@@ -38,22 +42,31 @@ export function VoicemailScreen() {
           When a caller leaves a message, it appears here, ready to play.
         </Empty>
       ) : (
-        <ul className="rows" style={{ paddingTop: 4 }}>
+        <ul className="vm-list">
           {list.calls.map((c) => {
             const title = callerTitle(c);
             const sub = callerSubParts(c);
             const why = whyWords({ ...c, screening: null, endedBy: null }, assistant);
+            const unseen = c.seen === false;
             return (
-              <li key={c.id} style={{ display: "block", border: 0, padding: 0 }}>
-                <div className="vm-item">
+              <li key={c.id}>
+                <div className={`vm-item${unseen ? " unseen" : ""}`}>
                   <div className="vm-top">
-                    <a href={hrefFor({ name: "call", id: c.id })} onClick={(e) => openCall(e, c.id)}>
+                    {unseen ? <span className="unseen-dot" aria-hidden="true" /> : null}
+                    <a href={hrefFor({ name: "call", id: c.id })} onClick={(e) => openCall(e, c.id)} onPointerDown={() => prefetch(c.id)}>
+                      {unseen ? <span className="sr-only">New: </span> : null}
                       {title}
                     </a>
+                    {c.contact ? (
+                      <span className="in-contacts" title="In your Google contacts">
+                        <Icon name="contact" size={15} />
+                        <span className="sr-only">in your contacts</span>
+                      </span>
+                    ) : null}
                     <span className="when num">{listTime(c.startedAt)}</span>
                   </div>
                   {c.audio === "ready" ? (
-                    <AudioPlayer src={api.audioUrl(c.id)} label={`voicemail from ${title}`} knownSecs={c.recordingSecs} />
+                    <AudioPlayer src={api.audioUrl(c.id)} label={`voicemail from ${title}`} knownSecs={c.recordingSecs} onPlay={unseen ? () => markSeen(c.id) : undefined} />
                   ) : (
                     <p className="vm-why">The recording is still being saved.</p>
                   )}

@@ -8,12 +8,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-// jsdom has no dialog methods; the settings dialog only needs them to exist.
-if (!HTMLDialogElement.prototype.showModal) {
-  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
-    this.setAttribute("open", "");
-  };
-  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
-    this.removeAttribute("open");
-  };
-}
+// jsdom does not scroll; the app's scroll memory only needs the call to exist.
+window.scrollTo = () => undefined;
+Element.prototype.scrollTo = () => undefined;
+Element.prototype.scrollIntoView = () => undefined;

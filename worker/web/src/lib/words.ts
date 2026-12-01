@@ -41,21 +41,29 @@ export function tidyName(name: string): string {
   return name.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
-/** Who called, as the list shows it: the name they gave or their caller id, else the number. */
-export function callerTitle(call: Pick<CallListItem, "name" | "from">): string {
+type Who = Pick<CallListItem, "name" | "organization" | "from"> & { contact?: CallListItem["contact"] };
+
+/**
+ * Who called, as the list shows it: the name in the owner's contacts first (he chose it), then the name
+ * they gave or their caller id, else the number.
+ */
+export function callerTitle(call: Pick<CallListItem, "name" | "from"> & { contact?: CallListItem["contact"] }): string {
+  if (call.contact?.name) return call.contact.name;
   return call.name ? tidyName(call.name) : formatPhone(call.from) || "Unknown caller";
 }
 
 /** The line under the name: organization (unless it is the name itself) and the number when a name is shown. */
-export function callerSubtitle(call: Pick<CallListItem, "name" | "organization" | "from">): string {
+export function callerSubtitle(call: Who): string {
   const { org, tel } = callerSubParts(call);
   return [org, tel].filter((p): p is string => p !== null).join(", ");
 }
 
 /** The two parts of that line, so a list row can keep the number whole and let only the organization shorten. */
-export function callerSubParts(call: Pick<CallListItem, "name" | "organization" | "from">): { org: string | null; tel: string | null } {
-  const org = call.organization && call.organization.toLowerCase() !== (call.name ?? "").toLowerCase() ? call.organization : null;
-  const tel = call.name ? formatPhone(call.from) || null : null;
+export function callerSubParts(call: Who): { org: string | null; tel: string | null } {
+  const name = call.contact?.name ?? call.name ?? "";
+  const rawOrg = call.contact ? (call.contact.organization ?? call.organization) : call.organization;
+  const org = rawOrg && rawOrg.toLowerCase() !== name.toLowerCase() ? rawOrg : null;
+  const tel = name ? formatPhone(call.from) || null : null;
   return { org, tel };
 }
 

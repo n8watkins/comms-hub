@@ -121,6 +121,39 @@ export function ago(iso: string | null, now: Date = new Date()): string {
   return `${days} days ago`;
 }
 
+/** "in 5 min", "in 20 h", "in 2 days"; "now" once the time has passed. */
+export function untilWords(iso: string | null, now: Date = new Date()): string {
+  if (!iso) return "";
+  const ms = new Date(iso).getTime() - now.getTime();
+  if (Number.isNaN(ms)) return "";
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return "now";
+  if (min < 60) return `in ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 36) return `in ${h} h`;
+  return `in ${Math.round(h / 24)} days`;
+}
+
+// Intl writes a range as "2:00 - 2:30 PM" with an en or em dash between thin spaces; the app writes "to".
+const RANGE_DASH = new RegExp(`\\s*[${String.fromCharCode(0x2013, 0x2014)}-]\\s*`, "g");
+const THIN_SPACE = new RegExp(`[${String.fromCharCode(0x2009, 0x202f)}]`, "g");
+
+/** A meeting's time: "Thu, Dec 3, 2:00 to 2:30 PM" (or one time when there is no end). */
+export function meetingTime(start: string, end?: string | null, timeZone?: string): string {
+  const a = new Date(start);
+  if (Number.isNaN(a.getTime())) return "";
+  const f = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const b = end ? new Date(end) : null;
+  if (!b || Number.isNaN(b.getTime()) || b <= a) return f.format(a);
+  return f.formatRange(a, b).replace(RANGE_DASH, " to ").replace(THIN_SPACE, " ");
+}
+
+/** Money is always dollars and cents: "$0.17", "$3.00". */
 export function dollars(cents: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
+}
+
+/** A per-minute rate in dollars, keeping a fraction of a cent: "$0.057". */
+export function dollarsPerMinute(cents: number): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(cents / 100);
 }

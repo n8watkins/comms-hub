@@ -1,15 +1,44 @@
-// The block list: numbers whose calls are declined without ringing. The same list the signed email links
-// change, so it is always in step with them.
+// Screening lists. "Blocked": numbers whose calls are declined at once, with no voicemail and no cost;
+// the same list the signed email links change, so it is always in step with them. "Straight to
+// voicemail": numbers that skip the assistant but can still leave a message (planned on the server; shown
+// as coming soon until the Worker has it).
 
 import { useState, type FormEvent } from "react";
 import { useResource } from "../app/data";
 import { useHub } from "../app/hub";
 import { ago, dialable, formatPhone } from "../lib/format";
+import { go, hrefFor, type ScreenList } from "../lib/router";
 import { Empty, ListSkeleton, Notice } from "../ui/bits";
 import { Icon } from "../ui/icons";
 import { useBlockActions } from "./blocking";
 
-export function BlockedScreen() {
+const LISTS: Array<{ id: ScreenList; label: string }> = [
+  { id: "blocked", label: "Blocked" },
+  { id: "voicemail", label: "Straight to voicemail" },
+];
+
+function ListSwitch({ list }: { list: ScreenList }) {
+  return (
+    <nav className="seg seg-wide" aria-label="Screening lists">
+      {LISTS.map((l) => (
+        <a
+          key={l.id}
+          href={hrefFor({ name: "blocked", list: l.id })}
+          aria-current={l.id === list ? "page" : undefined}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+            e.preventDefault();
+            go({ name: "blocked", list: l.id }, { replace: true });
+          }}
+        >
+          {l.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+function BlockedList() {
   const { api, online } = useHub();
   const res = useResource("blocked", () => api.blocked());
   const actions = useBlockActions(res.reload);
@@ -31,9 +60,8 @@ export function BlockedScreen() {
   };
 
   return (
-    <div className="single-pane">
-      <h1>Blocked numbers</h1>
-      <p className="lede">Calls from these numbers are declined without ringing and cost nothing. Changes apply to the next call.</p>
+    <>
+      <p className="lede">Calls from these numbers are declined at once: no ringing, no voicemail and no cost. Changes apply to the next call.</p>
       <form className="card add-form" onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor="block-number">Number</label>
@@ -57,7 +85,7 @@ export function BlockedScreen() {
           <Icon name="blocked" size={18} /> Block number
         </button>
         {error ? (
-          <p id="block-err" className="field err" role="alert" style={{ gridColumn: "1 / -1" }}>
+          <p id="block-err" className="field err" role="alert">
             {error}
           </p>
         ) : null}
@@ -91,13 +119,13 @@ export function BlockedScreen() {
           <ul className="rows">
             {res.data.map((b) => (
               <li key={b.number}>
-                <div style={{ minWidth: 0 }}>
+                <div className="row-text">
                   <div className="primary num">{formatPhone(b.number)}</div>
                   <div className="secondary">
                     {[b.note, `blocked ${ago(b.createdAt)}`, b.calls > 0 ? `${b.calls} ${b.calls === 1 ? "call" : "calls"}, last ${ago(b.lastCallAt)}` : null].filter(Boolean).join(". ")}
                   </div>
                 </div>
-                <button type="button" className="btn" onClick={() => actions.unblock(b.number)} disabled={actions.busy || !online}>
+                <button type="button" className="btn" onClick={() => actions.unblock(b.number)} disabled={actions.busy || !online} aria-label={`Unblock ${formatPhone(b.number)}`}>
                   Unblock
                 </button>
               </li>
@@ -105,6 +133,52 @@ export function BlockedScreen() {
           </ul>
         </section>
       )}
+    </>
+  );
+}
+
+function VoicemailOnlyList() {
+  const { api } = useHub();
+  const res = useResource("voicemail-only", () => api.voicemailOnly());
+  return (
+    <>
+      <p className="lede">Calls from these numbers skip the assistant and go straight to your voicemail: no assistant time spent, and you still get their message.</p>
+      {res.data === null && !res.loading && !res.error ? (
+        <Empty icon="voicemailOnly" title="Coming in a server update">
+          This list needs a change on the server first. Until then, block a number to decline its calls, or let the assistant answer.
+        </Empty>
+      ) : res.loading ? (
+        <ListSkeleton rows={2} label="Loading the list" />
+      ) : res.error ? (
+        <Notice tone="error">{res.error.message}</Notice>
+      ) : res.data && res.data.length === 0 ? (
+        <Empty icon="voicemailOnly" title="No numbers here yet">
+          Numbers you send straight to voicemail appear here.
+        </Empty>
+      ) : (
+        <section className="card" aria-label="Numbers sent straight to voicemail">
+          <ul className="rows">
+            {(res.data ?? []).map((b) => (
+              <li key={b.number}>
+                <div className="row-text">
+                  <div className="primary num">{formatPhone(b.number)}</div>
+                  <div className="secondary">{[b.note, `added ${ago(b.createdAt)}`].filter(Boolean).join(". ")}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+export function BlockedScreen({ list }: { list: ScreenList }) {
+  return (
+    <div className="single-pane">
+      <h1>Screening</h1>
+      <ListSwitch list={list} />
+      {list === "blocked" ? <BlockedList /> : <VoicemailOnlyList />}
     </div>
   );
 }

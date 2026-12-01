@@ -1,33 +1,44 @@
 // The app shell: navigation (a rail on desktop, tabs on a phone), the current view, the in-call bar and
-// incoming sheet that stay above every view, settings, and the signed-out and error screens.
+// incoming sheet that stay above every view, and the signed-out and error screens. Every destination,
+// Settings included, is a page; the only overlays are the incoming call, the in-call bar and the
+// microphone prompt.
 
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useCalling, useHub } from "./hub";
-import { AccountMenu } from "./AccountMenu";
-import { back, go, hrefFor, openSettings, useRoute, type View } from "../lib/router";
+import { useCallList, usePrefetch } from "./data";
+import { back, currentRoute, go, hrefFor, useRoute, type View } from "../lib/router";
 import { CallsPane } from "../screens/Calls";
 import { CallDetailPane, NoCallSelected } from "../screens/CallDetail";
 import { VoicemailScreen } from "../screens/Voicemail";
 import { BlockedScreen } from "../screens/Blocked";
 import { KeypadScreen } from "../screens/Keypad";
-import { SettingsDialog } from "../screens/Settings";
+import { SECTION_INFO, SettingsScreen } from "../screens/Settings";
 import { CallBar, IncomingSheet, MicPrompt } from "../screens/calling";
 import { Empty, Toasts } from "../ui/bits";
 import { Icon, type IconName } from "../ui/icons";
+import { BRAND_NAME, BrandIcon } from "../ui/Brand";
 
-type Dest = "calls" | "voicemail" | "keypad" | "blocked";
+type Dest = "calls" | "voicemail" | "keypad" | "blocked" | "settings";
 
 const DESTS: Array<{ id: Dest; label: string; icon: IconName; view: View }> = [
   { id: "calls", label: "Calls", icon: "calls", view: { name: "calls", filter: "all" } },
   { id: "voicemail", label: "Voicemail", icon: "voicemail", view: { name: "voicemail" } },
   { id: "keypad", label: "Keypad", icon: "keypad", view: { name: "keypad", number: "" } },
-  { id: "blocked", label: "Blocked", icon: "blocked", view: { name: "blocked" } },
+  { id: "blocked", label: "Blocked", icon: "blocked", view: { name: "blocked", list: "blocked" } },
+  { id: "settings", label: "Settings", icon: "settings", view: { name: "settings", section: null } },
 ];
 
 function destOf(view: View): Dest | null {
   if (view.name === "calls" || view.name === "call") return "calls";
-  if (view.name === "voicemail" || view.name === "keypad" || view.name === "blocked") return view.name;
+  if (view.name === "voicemail" || view.name === "keypad" || view.name === "blocked" || view.name === "settings") return view.name;
   return null;
+}
+
+/** The screen a view shows, for scroll memory: filters of the call list are the same screen. */
+function screenKey(view: View): string {
+  if (view.name === "call") return `call:${view.id}`;
+  if (view.name === "settings") return `settings:${view.section ?? ""}`;
+  return view.name;
 }
 
 function link(view: View) {
@@ -38,14 +49,24 @@ function link(view: View) {
   };
 }
 
-const TITLES: Record<View["name"], string> = {
-  calls: "Calls",
-  call: "Call",
-  voicemail: "Voicemail",
-  blocked: "Blocked numbers",
-  keypad: "Keypad",
-  notFound: "Not found",
-};
+function titleOf(view: View): string {
+  switch (view.name) {
+    case "calls":
+      return "Calls";
+    case "call":
+      return "Call";
+    case "voicemail":
+      return "Voicemail";
+    case "blocked":
+      return "Call screening";
+    case "keypad":
+      return "Keypad";
+    case "settings":
+      return view.section ? SECTION_INFO[view.section].label : "Settings";
+    case "notFound":
+      return "Not found";
+  }
+}
 
 function LineChip() {
   const calling = useCalling();
@@ -58,20 +79,26 @@ function LineChip() {
     not_configured: "Calls off",
   };
   return (
-    <button type="button" className="line-chip" onClick={() => openSettings("calling")} aria-label={`Browser calling: ${words[calling.line]}. Open calling settings.`}>
+    <a
+      className="line-chip"
+      href={hrefFor({ name: "settings", section: "calling" })}
+      onClick={link({ name: "settings", section: "calling" })}
+      aria-label={`Browser calling: ${words[calling.line]}. Open calling settings.`}
+    >
       <span className={`line-dot ${calling.line}`} aria-hidden="true" />
       {words[calling.line]}
-    </button>
+    </a>
   );
 }
 
 function Wordmark() {
   return (
     <a className="wordmark" href={hrefFor({ name: "calls", filter: "all" })} onClick={link({ name: "calls", filter: "all" })}>
-      <span className="mark" aria-hidden="true">
-        <Icon name="line" size={18} />
+      <BrandIcon size={32} />
+      <span className="wordmark-text">
+        Comms Hub
+        <span className="wordmark-line">{BRAND_NAME}</span>
       </span>
-      Comms Hub
     </a>
   );
 }
@@ -84,6 +111,53 @@ function useScrolled(): boolean {
     return () => window.removeEventListener("scroll", on);
   }, []);
   return scrolled;
+}
+
+/**
+ * The page scroll follows the screen: a new screen starts at its top, and coming back to the call list
+ * (Back from a call, or the Calls tab) returns to where the owner was in it. A phone scrolls the window;
+ * a desktop scrolls each pane, and the detail pane starts at the top for each call.
+ */
+function useScrollMemory(view: View, pane: RefObject<HTMLDivElement | null>): void {
+  const saved = useRef(new Map<string, number>());
+  const key = screenKey(view);
+  const last = useRef(key);
+  useEffect(() => {
+    const on = () => saved.current.set(screenKey(currentRoute().view), window.scrollY);
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, []);
+  useLayoutEffect(() => {
+    if (last.current === key) return;
+    last.current = key;
+    const y = key === "calls" ? (saved.current.get(key) ?? 0) : 0;
+    window.scrollTo(0, y);
+    pane.current?.scrollTo(0, 0);
+  }, [key, pane]);
+}
+
+/** Desktop list keys: j and k move to the next and previous call. */
+function useListKeys(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.key !== "j" && e.key !== "k")) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      if (document.querySelector("[aria-modal='true']")) return;
+      const rows = [...document.querySelectorAll<HTMLAnchorElement>(".pane-list .call-row")];
+      if (rows.length === 0) return;
+      const at = rows.findIndex((r) => r.getAttribute("aria-current") === "page");
+      const next = rows[at === -1 ? 0 : Math.min(rows.length - 1, Math.max(0, at + (e.key === "j" ? 1 : -1)))];
+      if (!next) return;
+      e.preventDefault();
+      next.click();
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: "nearest" });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
 }
 
 function NotFound() {
@@ -105,28 +179,41 @@ function NotFound() {
 }
 
 function Shell() {
-  const { view, settings } = useRoute();
+  const { view } = useRoute();
   const calling = useCalling();
   const scrolled = useScrolled();
+  const detailPane = useRef<HTMLDivElement>(null);
   const dest = destOf(view);
   const twoPane = view.name === "calls" || view.name === "call";
   const hasBar = calling.call !== null && calling.call.phase !== "ringing_in";
+  // The call list and voicemail stay loaded on every screen: the tab badge counts new voicemail, and
+  // whatever opens next is already here.
+  const all = useCallList("all");
+  const voicemail = useCallList("voicemail");
+  const newVoicemail = voicemail.calls?.filter((c) => c.seen === false).length ?? 0;
+  usePrefetch(all.calls !== null && !all.stale);
+  useScrollMemory(view, detailPane);
+  useListKeys(twoPane);
 
   useEffect(() => {
     // The preview keeps its one title ("Comms Hub Preview"), which its host shows.
     if (__PREVIEW__) return;
-    document.title = view.name === "calls" ? "Comms Hub" : `${TITLES[view.name]}, Comms Hub`;
-  }, [view.name]);
+    document.title = view.name === "calls" ? "Comms Hub" : `${titleOf(view)}, Comms Hub`;
+  }, [view]);
 
-  // Escape on a call returns to its list (when no dialog is open).
+  // Escape on a call returns to its list; on a settings section, to the list of sections.
   useEffect(() => {
-    if (view.name !== "call") return;
+    if (view.name !== "call" && !(view.name === "settings" && view.section)) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !settings && !document.querySelector("[aria-modal='true']")) go({ name: "calls", filter: "all" });
+      if (e.key !== "Escape" || document.querySelector("[aria-modal='true']")) return;
+      const t = e.target as HTMLElement | null;
+      if (t && ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
+      if (view.name === "call") go({ name: "calls", filter: "all" });
+      else if (window.matchMedia("(max-width: 1023px)").matches) back({ name: "settings", section: null });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view.name, settings]);
+  }, [view]);
 
   let content: ReactNode;
   if (twoPane) {
@@ -135,55 +222,60 @@ function Shell() {
         <div className="main pane-list">
           <CallsPane filter={view.name === "calls" ? view.filter : "all"} selectedId={view.name === "call" ? view.id : null} />
         </div>
-        <div className="main pane-detail">{view.name === "call" ? <CallDetailPane key={view.id} id={view.id} /> : <NoCallSelected />}</div>
+        <div className="main pane-detail" ref={detailPane}>
+          {view.name === "call" ? <CallDetailPane key={view.id} id={view.id} /> : <NoCallSelected />}
+        </div>
       </>
     );
   } else {
     content = (
       <main className="main">
         {view.name === "voicemail" ? <VoicemailScreen /> : null}
-        {view.name === "blocked" ? <BlockedScreen /> : null}
+        {view.name === "blocked" ? <BlockedScreen list={view.list} /> : null}
         {view.name === "keypad" ? <KeypadScreen initial={view.number} /> : null}
+        {view.name === "settings" ? <SettingsScreen section={view.section} /> : null}
         {view.name === "notFound" ? <NotFound /> : null}
       </main>
     );
   }
 
+  const backTo: { label: string; view: View } | null =
+    view.name === "call"
+      ? { label: "Calls", view: { name: "calls", filter: "all" } }
+      : view.name === "settings" && view.section
+        ? { label: "Settings", view: { name: "settings", section: null } }
+        : null;
+
   return (
-    <div className={`app${twoPane ? "" : " single"}${hasBar ? " has-callbar" : ""}`} data-view={view.name}>
+    <div className={`app${twoPane ? "" : " single"}${hasBar ? " has-callbar" : ""}`} data-view={view.name} data-section={view.name === "settings" ? (view.section ?? "") : undefined}>
       {__PREVIEW__ ? <div className="preview-ribbon">Preview with made-up calls; nothing here is real</div> : null}
       <nav className="rail" aria-label="Main">
         <Wordmark />
         {DESTS.map((d) => (
           <a key={d.id} className="rail-link" href={hrefFor(d.view)} aria-current={dest === d.id ? "page" : undefined} onClick={link(d.view)}>
             <Icon name={d.icon} /> {d.label}
+            {d.id === "voicemail" && newVoicemail > 0 ? (
+              <span className="count num" aria-label={`${newVoicemail} new`}>
+                {newVoicemail}
+              </span>
+            ) : null}
           </a>
         ))}
-        <button type="button" className="rail-link" style={{ border: 0, background: "transparent", font: "inherit", cursor: "pointer", textAlign: "left" }} onClick={() => openSettings("line")}>
-          <Icon name="settings" /> Settings
-        </button>
         <div className="rail-foot">
           <LineChip />
-          <AccountMenu placement="above" />
         </div>
       </nav>
 
       <header className={`topbar phone-only${scrolled ? " scrolled" : ""}`}>
-        {view.name === "call" ? (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            style={{ marginLeft: -10, paddingLeft: 8 }}
-            onClick={() => back({ name: "calls", filter: "all" })}
-          >
-            <Icon name="back" size={20} /> Calls
+        {backTo ? (
+          <button type="button" className="btn btn-ghost topbar-back" onClick={() => back(backTo.view)}>
+            <Icon name="back" size={20} /> {backTo.label}
           </button>
         ) : null}
         <h1 className="title" style={view.name === "call" ? { visibility: "hidden" } : undefined}>
-          {TITLES[view.name]}
+          {view.name === "call" ? "Call" : titleOf(view)}
         </h1>
         <LineChip />
-        <AccountMenu />
       </header>
 
       {content}
@@ -193,8 +285,13 @@ function Shell() {
           <a key={d.id} className="tab" href={hrefFor(d.view)} aria-current={dest === d.id ? "page" : undefined} onClick={link(d.view)}>
             <span className="tab-icon">
               <Icon name={d.icon} size={22} />
+              {d.id === "voicemail" && newVoicemail > 0 ? (
+                <span className="badge num" aria-label={`${newVoicemail} new`}>
+                  {newVoicemail}
+                </span>
+              ) : null}
             </span>
-            {d.label}
+            <span className="tab-label">{d.label}</span>
           </a>
         ))}
       </nav>
@@ -202,9 +299,20 @@ function Shell() {
       <CallBar />
       <IncomingSheet />
       <MicPrompt />
-      <SettingsDialog section={settings} />
       <Toasts />
     </div>
+  );
+}
+
+function BrandPanelHead() {
+  return (
+    <span className="wordmark" style={{ pointerEvents: "none" }}>
+      <BrandIcon size={36} />
+      <span className="wordmark-text">
+        Comms Hub
+        <span className="wordmark-line">{BRAND_NAME}</span>
+      </span>
+    </span>
   );
 }
 
@@ -212,12 +320,7 @@ function SignedOut({ expired }: { expired: boolean }) {
   return (
     <main className="fullscreen">
       <div className="panel">
-        <span className="wordmark" style={{ pointerEvents: "none" }}>
-          <span className="mark" aria-hidden="true">
-            <Icon name="line" size={18} />
-          </span>
-          Comms Hub
-        </span>
+        <BrandPanelHead />
         <h1>{expired ? "Your sign-in has ended" : "Sign in to your line"}</h1>
         <p>{expired ? "For your privacy, sessions end after a while. Sign in again to see your calls; nothing was lost." : "Your calls, voicemail and transcripts are private. Sign in with the account this Hub belongs to."}</p>
         <a className="btn btn-primary" href="/" onClick={() => window.location.assign("/")}>
@@ -232,6 +335,7 @@ function StartError({ message, retry }: { message: string; retry: () => void }) 
   return (
     <main className="fullscreen">
       <div className="panel">
+        <BrandPanelHead />
         <h1>The Hub could not start</h1>
         <p>{message} Your calls and voicemail are safe on the server.</p>
         <button type="button" className="btn btn-primary" onClick={retry}>
@@ -246,12 +350,7 @@ function Splash() {
   return (
     <main className="fullscreen" aria-busy="true">
       <div className="panel" role="status">
-        <span className="wordmark" style={{ pointerEvents: "none" }}>
-          <span className="mark" aria-hidden="true">
-            <Icon name="line" size={18} />
-          </span>
-          Comms Hub
-        </span>
+        <BrandPanelHead />
         <span className="sr-only">Opening your line</span>
       </div>
     </main>

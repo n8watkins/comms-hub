@@ -27,6 +27,71 @@ export interface CallListItem {
   isSpam: boolean;
   audio: AudioStatus;
   recordingSecs: number | null;
+  // -- Planned fields, shaped after the contacts and bookings tables (migration 0005). Optional: the
+  //    Worker does not send them yet, and the app shows nothing for them until it does.
+  /** The caller's Google contact, matched by number (contacts_cache). */
+  contact?: ContactInfo | null;
+  /** The meeting the assistant proposed or held on this call (bookings). */
+  booking?: Booking | null;
+  /** False until the owner opens the call. Missing means "seen", so an older Worker shows no unread marks. */
+  seen?: boolean;
+}
+
+/** A Google contact as the app shows it. The email address stays on the server. */
+export interface ContactInfo {
+  name: string;
+  organization: string | null;
+  /** In the owner's personal contact label, not a business contact. */
+  personal: boolean;
+}
+
+/**
+ * A "Save contact" (the caller is not in the contacts and gave a name) or "Add this email" suggestion
+ * for one call (contact_suggestions).
+ */
+export interface ContactSuggestion {
+  kind: "new" | "email";
+  name: string;
+  organization: string | null;
+  /** True when the caller gave an email address on the call; the address itself stays on the server. */
+  hasEmail: boolean;
+  status: "open" | "done";
+}
+
+export type BookingStatus = "pending" | "confirmed" | "declined" | "expired" | "interview";
+
+/** A meeting the assistant proposed: a tentative hold on the calendar until the owner decides. */
+export interface Booking {
+  id: string;
+  status: BookingStatus;
+  kind: "call" | "in_person" | "interview";
+  startsAt: string | null;
+  endsAt: string | null;
+  guestName: string;
+  /** True when an invitation can go out (an address from the contacts or given on the call). */
+  hasGuestEmail: boolean;
+  emailIsNew: boolean;
+  reason: string;
+  /** The hold is released at this time unless the owner decides. */
+  expiresAt: string | null;
+  /** The call it came from, when known. */
+  callId: string | null;
+  callerNumber: string | null;
+}
+
+export interface GoogleStatus {
+  /** The Worker holds a Google refresh token. */
+  connected: boolean;
+  contacts: { count: number; refreshedAt: string | null } | null;
+  calendar: { name: string } | null;
+  meetings: {
+    timeZone: string;
+    /** 1 = Monday ... 7 = Sunday. */
+    days: number[];
+    callWindow: [string, string];
+    inPersonWindow: [string, string];
+    holdExpiryHours: number;
+  } | null;
 }
 
 export interface CallDetail extends CallListItem {
@@ -43,6 +108,8 @@ export interface CallDetail extends CallListItem {
   } | null;
   transcript: Array<{ role: "assistant" | "caller" | "other"; text: string; at: string | null }>;
   blocked: boolean;
+  /** Planned: the open contact suggestion for this call, if any. */
+  contactSuggestion?: ContactSuggestion | null;
 }
 
 export interface CallPage {
@@ -79,6 +146,8 @@ export interface LineStatus {
   } | null;
   ringing: { mode: string | null; quietStart: string | null; quietEnd: string | null; doNotDisturb: boolean | null };
   calling: { configured: boolean };
+  /** Planned: Google contacts and calendar. Missing on a Worker that does not report it yet. */
+  google?: GoogleStatus;
 }
 
 export interface Session {

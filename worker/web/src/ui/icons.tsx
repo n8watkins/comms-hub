@@ -33,7 +33,12 @@ export type IconName =
   | "signOut"
   | "backspace"
   | "line"
-  | "sound";
+  | "sound"
+  | "calendar"
+  | "contact"
+  | "contactAdd"
+  | "search"
+  | "voicemailOnly";
 
 const PATHS: Record<IconName, ReactNode> = {
   calls: (
@@ -165,6 +170,37 @@ const PATHS: Record<IconName, ReactNode> = {
   line: (
     <>
       <path d="M3 12h4l2-5 3 10 2.5-7 1.5 2H21" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+      <path d="M3.5 10h17M8 3v4M16 3v4" />
+    </>
+  ),
+  contact: (
+    <>
+      <circle cx="10" cy="8.5" r="3.5" />
+      <path d="M3.5 20c.7-3.4 3.3-5.3 6.5-5.3 1.4 0 2.7.4 3.7 1.1M15 18l2 2 4-4.5" />
+    </>
+  ),
+  contactAdd: (
+    <>
+      <circle cx="10" cy="8.5" r="3.5" />
+      <path d="M3.5 20c.7-3.4 3.3-5.3 6.5-5.3 1.4 0 2.7.4 3.7 1.1M18 14v6M15 17h6" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="m15 15 5 5" />
+    </>
+  ),
+  voicemailOnly: (
+    <>
+      <circle cx="6.5" cy="13" r="3" />
+      <circle cx="15.5" cy="13" r="3" />
+      <path d="M6.5 16h9M18 4l3 3-3 3M21 7h-6" />
     </>
   ),
 };

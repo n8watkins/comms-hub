@@ -80,23 +80,29 @@ describe("router", () => {
     expect(p("/keypad", "number=2135550142").view).toEqual({ name: "keypad", number: "2135550142" });
     expect(p("/call/../x").view).toEqual({ name: "notFound" });
     expect(p("/elsewhere").view).toEqual({ name: "notFound" });
+    expect(p("/blocked", "list=voicemail").view).toEqual({ name: "blocked", list: "voicemail" });
+    expect(p("/settings").view).toEqual({ name: "settings", section: null });
+    expect(p("/settings/google").view).toEqual({ name: "settings", section: "google" });
+    expect(p("/settings/nope").view).toEqual({ name: "notFound" });
   });
 
-  it("keeps settings in the query", () => {
-    expect(p("/", "settings=devices").settings).toBe("devices");
-    expect(p("/", "settings=nope").settings).toBe("line");
-    expect(p("/").settings).toBeNull();
+  it("opens Settings as a page from links made when it was a dialog", () => {
+    expect(p("/", "settings=devices").view).toEqual({ name: "settings", section: "devices" });
+    expect(p("/voicemail", "settings=nope").view).toEqual({ name: "settings", section: "line" });
   });
 
   it("writes URLs that read back the same", () => {
     for (const view of [
       { name: "calls", filter: "missed" },
       { name: "call", id: "abc" },
-      { name: "blocked" },
+      { name: "blocked", list: "blocked" },
+      { name: "blocked", list: "voicemail" },
       { name: "keypad", number: "+12135550142" },
+      { name: "settings", section: null },
+      { name: "settings", section: "calling" },
     ] as const) {
-      const url = new URL(hrefFor(view, "calling"), "https://hub.example.test");
-      expect(parseRoute(url.pathname, url.searchParams)).toEqual({ view, settings: "calling" });
+      const url = new URL(hrefFor(view), "https://hub.example.test");
+      expect(parseRoute(url.pathname, url.searchParams)).toEqual({ view });
     }
   });
 });

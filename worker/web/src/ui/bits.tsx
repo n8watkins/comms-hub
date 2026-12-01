@@ -15,15 +15,13 @@ export const KIND_ICON: Record<CallKind, IconName> = {
 
 export function KindGlyph({ kind, size = 44 }: { kind: CallKind; size?: number }) {
   return (
-    <span className={`kind-glyph kind-${kind}`} style={size !== 44 ? { width: size, height: size, borderRadius: size / 3 } : undefined}>
+    <span className="kind-glyph" aria-hidden="true" style={size !== 44 ? { width: size, height: size, borderRadius: size / 3 } : undefined}>
       <Icon name={KIND_ICON[kind]} size={Math.round(size * 0.48)} />
     </span>
   );
 }
 
-const HOT = new Set(["sales_pitch", "robocall", "abusive", "refused_to_identify", "possible_ai_caller"]);
-const CARE = new Set(["crisis", "legal_or_official"]);
-
+/** Flags are the one place the danger color marks content: each one is something to look at. */
 export function Flags({ flags, limit }: { flags: FlagItem[]; limit?: number }) {
   if (flags.length === 0) return null;
   const shown = limit ? flags.slice(0, limit) : flags;
@@ -31,11 +29,15 @@ export function Flags({ flags, limit }: { flags: FlagItem[]; limit?: number }) {
   return (
     <div className="flags" aria-label="Flags">
       {shown.map((f) => (
-        <span key={f.code} className={`flag${HOT.has(f.code) ? " hot" : CARE.has(f.code) ? " care" : ""}`}>
+        <span key={f.code} className="flag">
           {f.label}
         </span>
       ))}
-      {more > 0 ? <span className="flag">+{more}</span> : null}
+      {more > 0 ? (
+        <span className="flag more" aria-label={`${more} more`}>
+          +{more}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -55,12 +57,12 @@ export function Empty({ icon, title, children, action }: { icon: IconName; title
 
 export function ListSkeleton({ rows = 6, label = "Loading calls" }: { rows?: number; label?: string }) {
   return (
-    <div role="status" aria-live="polite">
+    <div role="status" aria-live="polite" className="skeleton-list">
       <span className="sr-only">{label}</span>
       {Array.from({ length: rows }, (_, i) => (
         <div className="skeleton-row" key={i} aria-hidden="true">
           <span className="sk" style={{ width: 44, height: 44, borderRadius: 14 }} />
-          <span style={{ display: "grid", gap: 8, paddingTop: 4 }}>
+          <span className="sk-lines">
             <span className="sk" style={{ height: 14, width: `${55 + ((i * 17) % 35)}%` }} />
             <span className="sk" style={{ height: 12, width: `${35 + ((i * 23) % 40)}%` }} />
           </span>

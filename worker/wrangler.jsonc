@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "comms-hub-calls",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "comms-hub-calls",
+      // Replace with the id printed by `wrangler d1 create comms-hub-calls` (see README).
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "send_email": [{ "name": "EMAIL" }],
+  // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
+  "secrets": {
+    "required": [
+      "TELNYX_PUBLIC_KEY",
+      "TELNYX_API_KEY",
+      "ASSISTANT_ID",
+      "EMAIL_TO",
+      "EMAIL_FROM"
+    ]
+  }
+}

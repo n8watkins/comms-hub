@@ -9,6 +9,17 @@ const encoder = new TextEncoder();
 
 const REQUIRED_SECRETS = ["TELNYX_PUBLIC_KEY", "TELNYX_API_KEY", "ASSISTANT_ID", "EMAIL_TO", "EMAIL_FROM", "LINK_SECRET", "HEALTH_TOKEN"] as const;
 
+/** One query per migration that fails until that migration is applied. Add a line with each new migration. */
+export const MIGRATION_PROBES = [
+  "SELECT 1 FROM blocked_numbers, limit_alerts LIMIT 1", // 0002
+  "SELECT caller_name FROM calls LIMIT 1", // 0003
+  "SELECT 1 FROM transcript_messages, call_recordings LIMIT 1", // 0003
+  "SELECT app_ring_secs, human_leg_control_id FROM calls LIMIT 1", // 0004
+  "SELECT 1 FROM bookings, contacts_cache, call_tool_state LIMIT 1", // 0005
+  "SELECT ended_by FROM insights LIMIT 1", // 0006
+  "SELECT 1 FROM insight_flags LIMIT 1", // 0006
+] as const;
+
 /** Compares two strings in constant time by comparing their SHA-256 digests. */
 async function sameSecret(a: string, b: string): Promise<boolean> {
   const [da, db] = await Promise.all([
@@ -42,8 +53,8 @@ export async function handleDeepHealth(request: Request, env: Env): Promise<Resp
   }
   const checks: Record<string, boolean> = {
     d1: await tryQuery(env.DB, "SELECT 1"),
-    // The guardrail tables exist only after migration 0002 was applied.
-    migrations: (await tryQuery(env.DB, "SELECT 1 FROM blocked_numbers LIMIT 1")) && (await tryQuery(env.DB, "SELECT 1 FROM limit_alerts LIMIT 1")),
+    // Every migration is applied: one probe per migration, for a table or column it adds.
+    migrations: (await Promise.all(MIGRATION_PROBES.map((sql) => tryQuery(env.DB, sql)))).every(Boolean),
     email_binding: typeof (env.EMAIL as { send?: unknown } | undefined)?.send === "function",
     limits_config: limitConfigValid(env),
     // Human-first routing: the variables are usable and the mode's phones have their secrets.

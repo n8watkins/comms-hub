@@ -4,6 +4,7 @@
 
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
+import { MIGRATION_PROBES } from "../src/health";
 
 interface Migration {
   name: string;
@@ -103,6 +104,15 @@ describe("migrations", () => {
     );
     expect(await columns("insights")).toContain("ended_by");
     expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+  });
+
+  it("are each detected by the deep health check, which fails until the last one is applied", async () => {
+    const probesPass = async () => (await Promise.all(MIGRATION_PROBES.map((sql) => db.prepare(sql).first().then(() => true, () => false)))).every(Boolean);
+    for (const name of NAMES) {
+      expect([name, await probesPass()]).toEqual([name, false]);
+      await apply(name);
+    }
+    expect(await probesPass()).toBe(true);
   });
 
   it("keep every row and column of a live database through both rebuilds of the calls table", async () => {

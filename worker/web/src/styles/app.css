@@ -339,6 +339,24 @@ dd > .line-dot {
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
+  container: tabbar / inline-size;
+}
+/* Sideways with labels beside the icons, a bar narrower than the five labels (a small phone with a notch
+   on each side) shows the icons alone rather than cut labels; the labels stay for screen readers. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  @container tabbar (max-width: 560px) {
+    .tab-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    .tab {
+      padding: 0 10px;
+    }
+  }
 }
 .tab {
   display: flex;
@@ -1634,11 +1652,12 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     gap: 6px;
     padding: 0 6px;
   }
-  .badge {
+  .tab .badge {
     display: none;
   }
   .tab-count {
     display: inline-block;
+    flex: none;
     min-width: 18px;
     height: 18px;
     padding: 0 5px;

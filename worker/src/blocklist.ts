@@ -24,6 +24,7 @@ import {
   verifyListsLink,
   type LinkAction,
 } from "./links";
+import { NUMBER_ACTION_ICON, svgIcon } from "./icons";
 import { kicker, note, outcome, ownerPage, postButton, type PageButtonTone } from "./pagekit";
 import { formatPhone } from "./phone";
 
@@ -160,7 +161,7 @@ function readFields(get: (name: string) => string | null): SignedFields | null {
 
 /** The POST form for a signed action. Block is red (the only red button); the others are the calm blue. */
 function form(fields: SignedFields, label: string, tone: PageButtonTone = fields.action === "block" ? "danger" : "primary"): string {
-  return postButton(LINK_PATH, label, tone, { action: fields.action, number: fields.number, exp: String(fields.exp), sig: fields.sig });
+  return postButton(LINK_PATH, label, tone, { action: fields.action, number: fields.number, exp: String(fields.exp), sig: fields.sig }, NUMBER_ACTION_ICON[fields.action]);
 }
 
 /** The number as the owner reads it, kept on one line. */
@@ -312,7 +313,7 @@ export async function handleListsRoute(request: Request, env: PageEnv): Promise<
     return `<ul class="rows">${out.join("")}</ul>`;
   };
   const section = async (title: string, explain: string, items: ListedNumber[], action: LinkAction, label: string, empty: string): Promise<string> =>
-    `<h2>${escapeHtml(title)} <span class="count">${items.length}</span></h2><p class="note">${escapeHtml(explain)}</p>${items.length > 0 ? await rows(items, action, label) : `<p class="empty">${escapeHtml(empty)}</p>`}`;
+    `<h2 class="ih">${svgIcon(action === "unblock" ? "block" : "voicemail")}${escapeHtml(title)} <span class="count">${items.length}</span></h2><p class="note">${escapeHtml(explain)}</p>${items.length > 0 ? await rows(items, action, label) : `<p class="empty">${escapeHtml(empty)}</p>`}`;
   const body = [
     `<h1>Block and voicemail lists</h1>`,
     await section("Blocked", "Rejected before anyone answers. No voicemail, no cost.", blocked, "unblock", "Unblock", "No numbers are blocked."),

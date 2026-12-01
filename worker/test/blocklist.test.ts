@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { isBlocked } from "../src/blocklist";
+import { svgIcon } from "../src/icons";
 import { buildLink, buildListsLink, hubCallUrl, signLink, verifyLink } from "../src/links";
 import { FakeTelnyx, makeEnv, makeKeys, makeWorker, resetDb, tamperSignature, TEST_LINK_SECRET } from "./helpers";
 
@@ -80,7 +81,7 @@ describe("GET /blocklist", () => {
     expect(html).toContain('<form method="post" action="/blocklist">');
     expect(html).toContain('<input type="hidden" name="number" value="+15555550100">');
     // Block is the one red button; the page uses the shared tokens, light and dark.
-    expect(html).toContain('<button class="btn danger" type="submit">Block</button>');
+    expect(html).toContain(`<button class="btn danger" type="submit">${svgIcon("block")}Block</button>`);
     expect(html).toContain("@media (prefers-color-scheme:dark)");
     expect(html).toContain('<meta name="viewport"');
     expect(await isBlocked(env.DB, NUMBER)).toBe(false);
@@ -220,7 +221,7 @@ describe("the voicemail list through signed links", () => {
     const html = await (await get(await link("voicemail"))).text();
     expect(html).toContain('<h1>Send <span class="nw">(555) 555-0100</span> to voicemail?</h1>');
     expect(html).toContain("From now on, calls from this number skip Hazel and go straight to voicemail. You still get an email for each message. About $0.01 a call.");
-    expect(html).toContain('<button class="btn" type="submit">Send to voicemail</button>');
+    expect(html).toContain(`<button class="btn" type="submit">${svgIcon("voicemail")}Send to voicemail</button>`);
     expect(html).toContain('<p class="kicker">Voicemail list</p>');
     expect(await listed("voicemail_numbers")).toBe(0);
   });
@@ -231,7 +232,7 @@ describe("the voicemail list through signed links", () => {
     const html = await (await worker.fetch(postForm(await link("voicemail")), testEnv)).text();
     expect(html).toContain("<h1>Sent to voicemail</h1>");
     expect(html).toContain("(555) 555-0100</span> now goes straight to voicemail. Hazel will not answer it.");
-    expect(html).toContain('<button class="btn secondary" type="submit">Let Hazel answer</button>');
+    expect(html).toContain(`<button class="btn secondary" type="submit">${svgIcon("answer")}Let Hazel answer</button>`);
     expect(await listed("voicemail_numbers")).toBe(1);
     expect(await listed("blocked_numbers")).toBe(0);
     // The undo takes it off again.
@@ -271,12 +272,13 @@ describe("GET /lists/<expiry>/<signature>", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     const html = await res.text();
     expect(html).toContain("<h1>Block and voicemail lists</h1>");
-    expect(html).toContain('<h2>Blocked <span class="count">1</span></h2>');
-    expect(html).toContain('<h2>Straight to voicemail <span class="count">2</span></h2>');
+    // Each list heading carries its action's icon, and each undo button its own.
+    expect(html).toContain(`<h2 class="ih">${svgIcon("block")}Blocked <span class="count">1</span></h2>`);
+    expect(html).toContain(`<h2 class="ih">${svgIcon("voicemail")}Straight to voicemail <span class="count">2</span></h2>`);
     expect(html).toContain('<span class="num">(555) 555-0101</span><span class="when">Added Tue, Dec 1</span>');
     expect(html.indexOf("(555) 555-0102")).toBeLessThan(html.indexOf("(555) 555-0103"));
-    expect(html.match(/<button class="btn secondary" type="submit">Unblock<\/button>/g)).toHaveLength(1);
-    expect(html.match(/<button class="btn secondary" type="submit">Let Hazel answer<\/button>/g)).toHaveLength(2);
+    expect(html.split(`<button class="btn secondary" type="submit">${svgIcon("unblock")}Unblock</button>`).length - 1).toBe(1);
+    expect(html.split(`<button class="btn secondary" type="submit">${svgIcon("answer")}Let Hazel answer</button>`).length - 1).toBe(2);
     expect(html).not.toMatch(/ style="/);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM voicemail_numbers").first<number>("n")).toBe(2);
   });

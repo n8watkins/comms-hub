@@ -63,7 +63,7 @@ export function composeHoldExpiredEmail(holds: ExpiredHold[], now: Date = new Da
   const rows = [
     strip({ line, assetOrigin, time: formatLocalTime(now.toISOString()), outcome, meta: ["Removed from your calendar"] }),
     one ? identity(one.guestName, []) : "",
-    one?.callerNumber ? contactTable([{ label: "Callback", value: formatPhone(one.callerNumber), tel: one.callerNumber }]) : "",
+    one?.callerNumber ? contactTable([{ label: "Callback", value: formatPhone(one.callerNumber), tel: one.callerNumber }], assetOrigin) : "",
     paragraph(intro),
     ...panels.flatMap((p) => [p.html, historyLink(p.h.historyUrl ?? null)]),
     footnote(["Reach out to them if you still want to meet."]),

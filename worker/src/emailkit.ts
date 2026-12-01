@@ -18,7 +18,8 @@
 //   7. Listen and Read transcript with their icons, then "Open in call history", then quiet links.
 
 import { assistantNameCapitalized } from "./assistant";
-import { BUTTON_ICON_SIZE, ICON_SIZE, iconUrl, type Line } from "./lines";
+import { FIELD_ICON, ICON_COLORS, NUMBER_ACTION_ICON, type IconName } from "./icons";
+import { BUTTON_ICON_SIZE, DETAIL_ICON_SIZE, ICON_SIZE, iconUrl, type Line } from "./lines";
 import { TIME_ZONE } from "./limits";
 import { FONT_STACK, LIGHT as C, RADIUS, TAP, TYPE } from "./tokens";
 
@@ -286,23 +287,64 @@ export function verificationColor(words: string): string {
   return C.ink2;
 }
 
+// -- Icons --------------------------------------------------------------------------------------------
+
+/** The gap between an icon and its words. */
+const ICON_GAP = 6;
+
+/**
+ * An email icon: one of the PNG files rendered from icons.ts, served by this Worker, inline with the text
+ * and nudged down so its middle sits on the text's middle. "" without an origin (the words still say it).
+ */
+export function iconImg(assetOrigin: string | null | undefined, name: IconName, color: keyof typeof ICON_COLORS, size: number, gap = ICON_GAP): string {
+  const src = iconUrl(assetOrigin, `icon-${name}-${color}.png`);
+  if (!src) return "";
+  const drop = Math.round(size / 4);
+  return `<img src="${escapeHtml(src)}" width="${size}" height="${size}" alt="" style="display:inline-block;width:${size}px;height:${size}px;border:0;vertical-align:-${drop}px;margin-right:${gap}px">`;
+}
+
+/** The muted icon beside a field label ("Callback", "Role", ...), or "" for a field that has none. */
+function labelIcon(assetOrigin: string | null | undefined, label: string): string {
+  const name = FIELD_ICON[label];
+  return name ? iconImg(assetOrigin, name, "gray", DETAIL_ICON_SIZE) : "";
+}
+
+/** Labels line up: a field without an icon is indented by an icon's width when the others have one. */
+const LABEL_INDENT = DETAIL_ICON_SIZE + ICON_GAP;
+/** The label column: wide enough for the icon and "Hiring company" on one line. */
+const LABEL_W = 128;
+
+function labelCell(assetOrigin: string | null | undefined, label: string, top: string): string {
+  const icon = labelIcon(assetOrigin, label);
+  const indent = !icon && iconUrl(assetOrigin, "x") ? `padding-left:${LABEL_INDENT}px;` : "";
+  const width = iconUrl(assetOrigin, "x") ? LABEL_W : 104;
+  return `<td valign="top" width="${width}" style="width:${width}px;${top}font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2};white-space:nowrap;${indent}">${icon}${escapeHtml(label)}</td>`;
+}
+
+/** The carrier's verdict, with the shield icon, in its color. */
+function verdictHtml(words: string, assetOrigin: string | null | undefined): string {
+  return `${iconImg(assetOrigin, "verified", "gray", 14, 5)}${escapeHtml(words)}`;
+}
+
 /** The carrier's verdict on its own line, for when the number itself is the heading. */
-export function verificationLine(words: string): string {
+export function verificationLine(words: string, assetOrigin?: string | null): string {
   if (!words) return "";
-  return `<tr><td style="padding:2px ${PAD}px 0;font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${verificationColor(words)}">${escapeHtml(words)}</td></tr>`;
+  return `<tr><td style="padding:2px ${PAD}px 0;font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${verificationColor(words)}">${verdictHtml(words, assetOrigin)}</td></tr>`;
 }
 
 /**
  * Whose contact the number is, and what the caller said, for the owner's eyes only; when the two names
  * disagree, a mild outlined note (never a flag).
  */
-export function contactMatchRows(m: { matches: string; said: string; differs: boolean }, differsLabel: string): string {
+export function contactMatchRows(m: { matches: string; said: string; differs: boolean }, differsLabel: string, assetOrigin?: string | null): string {
   if (!m.matches) return "";
-  const lines = [m.matches, m.said].filter((l) => l !== "").map((l) => `<div>${escapeHtml(l)}</div>`).join("");
+  const icon = iconImg(assetOrigin, "contact", "gray", DETAIL_ICON_SIZE);
+  const indent = icon ? `padding-left:${LABEL_INDENT}px` : "";
+  const lines = [`<div>${icon}${escapeHtml(m.matches)}</div>`, m.said ? `<div${indent ? ` style="${indent}"` : ""}>${escapeHtml(m.said)}</div>` : ""].join("");
   const note = m.differs
-    ? `<div style="margin-top:6px"><span style="display:inline-block;padding:2px 10px;border:1px solid #aab2c0;border-radius:999px;font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${C.ink}">${escapeHtml(differsLabel)}</span></div>`
+    ? `<div style="margin-top:6px;${indent}"><span style="display:inline-block;padding:2px 10px;border:1px solid #aab2c0;border-radius:999px;font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${C.ink}">${escapeHtml(differsLabel)}</span></div>`
     : "";
-  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT};font-size:${TYPE.label}px;line-height:21px;color:${C.ink2}">${lines}${note}</td></tr>`;
+  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2}">${lines}${note}</td></tr>`;
 }
 
 /** A labeled contact detail. `tel` (E.164) makes the value a tap-to-call link; `note` sits under it. */
@@ -316,7 +358,7 @@ export interface ContactRow {
 const E164 = /^\+[1-9]\d{6,14}$/;
 
 /** The contact details, once, right under the name: Callback, Called from, Email. Nothing when there are none. */
-export function contactTable(rows: ContactRow[]): string {
+export function contactTable(rows: ContactRow[], assetOrigin?: string | null): string {
   const shown = rows.filter((r) => r.value !== "");
   if (shown.length === 0) return "";
   const body = shown
@@ -324,8 +366,8 @@ export function contactTable(rows: ContactRow[]): string {
       const value = r.tel && E164.test(r.tel)
         ? `<a href="tel:${escapeHtml(r.tel)}" style="color:${C.action};text-decoration:none;font-weight:600;white-space:nowrap">${escapeHtml(r.value)}</a>`
         : escapeHtml(r.value);
-      const note = r.note ? `<div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${verificationColor(r.note)}">${escapeHtml(r.note)}</div>` : "";
-      return `<tr><td valign="top" width="104" style="width:104px;padding:3px 12px 3px 0;font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2}">${escapeHtml(r.label)}</td><td valign="top" style="padding:3px 0;font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${value}${note}</td></tr>`;
+      const note = r.note ? `<div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${verificationColor(r.note)}">${verdictHtml(r.note, assetOrigin)}</div>` : "";
+      return `<tr>${labelCell(assetOrigin, r.label, "padding:3px 12px 3px 0;")}<td valign="top" style="padding:3px 0;font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${value}${note}</td></tr>`;
     })
     .join("");
   return `<tr><td style="padding:10px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${body}</table></td></tr>`;
@@ -351,11 +393,7 @@ export interface IconSource {
 
 function buttonIcon(b: Button, assetOrigin: string | null | undefined): string {
   if (!b.icon) return "";
-  const file = `icon-${b.icon}-${b.tone === "secondary" ? "blue" : "white"}.png`;
-  const src = iconUrl(assetOrigin, file);
-  if (!src) return "";
-  // Inline with the text, nudged down so its middle sits on the text's middle.
-  return `<img src="${escapeHtml(src)}" width="${BUTTON_ICON_SIZE}" height="${BUTTON_ICON_SIZE}" alt="" style="display:inline-block;width:${BUTTON_ICON_SIZE}px;height:${BUTTON_ICON_SIZE}px;border:0;vertical-align:-4px;margin-right:8px">`;
+  return iconImg(assetOrigin, b.icon, b.tone === "secondary" ? "blue" : "white", BUTTON_ICON_SIZE, 8);
 }
 
 function buttonHtml(b: Button, assetOrigin?: string | null): string {
@@ -439,6 +477,11 @@ function explainHtml(a: NumberAction): string {
   return text.startsWith(label) ? `<span style="color:${C.ink};font-weight:600">${label}</span>${text.slice(label.length)}` : text;
 }
 
+/** The action's icon: red for Block, the action blue for the rest. */
+function actionIcon(a: NumberAction, assetOrigin: string | null | undefined): string {
+  return iconImg(assetOrigin, NUMBER_ACTION_ICON[a.kind], a.kind === "block" ? "red" : "blue", BUTTON_ICON_SIZE, 7);
+}
+
 const NUMBER_ACTION_LOOK: Record<NumberAction["kind"], string> = {
   block: `color:${C.danger};border:2px solid #e8b4ae`,
   unblock: `color:${C.action};border:2px solid #b9c6da`,
@@ -451,14 +494,14 @@ const NUMBER_ACTION_LOOK: Record<NumberAction["kind"], string> = {
  * one plain line for each. The same look and place on every call email; the pills wrap onto two lines
  * only on the narrowest phones.
  */
-export function numberActionsHtml(actions: NumberAction[], divider = true, prominent = true): string {
+export function numberActionsHtml(actions: NumberAction[], divider = true, prominent = true, assetOrigin?: string | null): string {
   if (actions.length === 0) return "";
-  if (!prominent) return quietNumberActions(actions, divider);
-  // 11 + 20 + 11 + 2 x 2 = 46 px tall. 14 px labels keep both pills on one line down to a 320 px phone.
+  if (!prominent) return quietNumberActions(actions, divider, assetOrigin);
+  // 11 + 20 + 11 + 2 x 2 = 46 px tall, each with its icon (the ring with a slash, the voicemail reels).
   const pills = actions
     .map(
       (a) =>
-        `<a href="${escapeHtml(a.href)}" style="display:inline-block;margin:0 8px 8px 0;background:${C.card};${NUMBER_ACTION_LOOK[a.kind]};border-radius:${RADIUS.control}px;padding:11px 13px;font-family:${FONT};font-size:${TYPE.label}px;line-height:20px;font-weight:700;text-decoration:none;white-space:nowrap">${escapeHtml(a.label)}</a>`,
+        `<a href="${escapeHtml(a.href)}" style="display:inline-block;margin:0 8px 8px 0;background:${C.card};${NUMBER_ACTION_LOOK[a.kind]};border-radius:${RADIUS.control}px;padding:11px 13px;font-family:${FONT};font-size:${TYPE.label}px;line-height:20px;font-weight:700;text-decoration:none;white-space:nowrap">${actionIcon(a, assetOrigin)}${escapeHtml(a.label)}</a>`,
     )
     .join("");
   const lines = actions.map(explainHtml).join("<br>");
@@ -470,11 +513,12 @@ export function numberActionsHtml(actions: NumberAction[], divider = true, promi
  * The same two actions on an ordinary call: two text links on one line (each still a 44 px tap target),
  * then the explanations as one quiet sentence pair. Same place as the buttons, much less weight.
  */
-function quietNumberActions(actions: NumberAction[], divider: boolean): string {
+function quietNumberActions(actions: NumberAction[], divider: boolean, assetOrigin?: string | null): string {
+  // The icon sits outside the underline: an image inside an underlined link gets a stray line under it.
   const links = actions
     .map(
       (a, i) =>
-        `<a href="${escapeHtml(a.href)}" style="display:inline-block;padding:10px 0;margin-right:${i < actions.length - 1 ? 20 : 0}px;font-family:${FONT};font-size:${TYPE.label}px;line-height:${TAP - 20}px;font-weight:700;color:${a.kind === "block" ? C.danger : C.action};text-decoration:underline;white-space:nowrap">${escapeHtml(a.label)}</a>`,
+        `<span style="display:inline-block;margin-right:${i < actions.length - 1 ? 22 : 0}px;white-space:nowrap">${actionIcon(a, assetOrigin)}<a href="${escapeHtml(a.href)}" style="display:inline-block;padding:10px 0;font-family:${FONT};font-size:${TYPE.label}px;line-height:${TAP - 20}px;font-weight:700;color:${a.kind === "block" ? C.danger : C.action};text-decoration:underline">${escapeHtml(a.label)}</a></span>`,
     )
     .join("");
   const top = divider ? `margin-top:12px;padding-top:4px;border-top:1px solid ${C.line}` : "margin-top:2px";
@@ -486,10 +530,10 @@ export function numberActionsText(actions: NumberAction[]): string[] {
 }
 
 /** The next step, with the number actions inside it; "This number" when there is no step to suggest. */
-export function nextStepPanel(text: string, actions: NumberAction[], tone: PanelTone = "neutral", prominent = true): string {
+export function nextStepPanel(text: string, actions: NumberAction[], tone: PanelTone = "neutral", prominent = true, assetOrigin?: string | null): string {
   if (!text && actions.length === 0) return "";
   // Without words above them, the actions need no divider.
-  return panel(text ? "Next step" : "This number", text ? noOrphan(escapeHtml(text)) : "", tone, null, numberActionsHtml(actions, text !== "", prominent));
+  return panel(text ? "Next step" : "This number", text ? noOrphan(escapeHtml(text)) : "", tone, null, numberActionsHtml(actions, text !== "", prominent, assetOrigin));
 }
 
 /** Smaller secondary lines inside a panel, under its main text (details of a proposed time). */
@@ -505,13 +549,13 @@ export function box(title: string, innerHtml: string, tone: "next" | "missing"):
 }
 
 /** Label and value rows. Rows with no value are left out; with no rows at all, nothing is shown. */
-export function factsTable(rows: Array<[string, string]>): string {
+export function factsTable(rows: Array<[string, string]>, assetOrigin?: string | null): string {
   const given = rows.filter(([, value]) => value !== "" && value.toLowerCase() !== "not given");
   if (given.length === 0) return "";
   const body = given
     .map(
       ([label, value], i) =>
-        `<tr><td valign="top" width="104" style="width:104px;padding:8px 12px 8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2}">${escapeHtml(label)}</td><td valign="top" style="padding:8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${noOrphan(escapeHtml(value))}</td></tr>`,
+        `<tr>${labelCell(assetOrigin, label, `padding:8px 12px 8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}`)}<td valign="top" style="padding:8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${noOrphan(escapeHtml(value))}</td></tr>`,
     )
     .join("");
   return `<tr><td style="padding:12px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${body}</table></td></tr>`;

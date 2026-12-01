@@ -119,7 +119,7 @@ describe("voicemail transcript in the email", () => {
       contactName: "Jordan Sample",
       actions: [{ kind: "block", label: "Block", href: "https://hub.example.test/blocklist?b=1", explain: "Block rejects calls before anyone answers: no voicemail, no cost." }],
     });
-    expect(mail.html).toMatch(/text-decoration:underline;white-space:nowrap">Block<\/a>/);
+    expect(mail.html).toMatch(/text-decoration:underline">Block<\/a>/);
     expect(mail.html).toContain(">Jordan Sample</div>");
     expect(mail.text).toContain("Jordan Sample\nNumber matches your contact: Jordan Sample\nCallback: (555) 555-0100 (No verification sent)");
   });
@@ -170,7 +170,7 @@ describe("voicemail email", () => {
     // call.initiated carried (shaken_stir_attestation "A").
     expect(mail.text).toContain("Alex Example\nCallback: (555) 555-0100 (Number verified by carrier)\n");
     // A call flagged as spam gets the number actions as buttons.
-    expect(mail.html).toMatch(/border:2px solid #e8b4ae;[^"]*"[^>]*>Block<\/a>/);
+    expect(mail.html).toMatch(/border:2px solid #e8b4ae;[^"]*"><img src="https:\/\/hub\.example\.test\/brand\/icon-block-red\.png"[^>]*>Block<\/a>/);
     // No transcript is wired in yet: no What they said block and no Read transcript button.
     expect(mail.html).not.toContain("What they said");
     expect(mail.html).not.toContain(">Read transcript</a>");

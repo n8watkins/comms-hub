@@ -36,7 +36,8 @@ import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
 import { flagItems, isSilent, showMissing, typeWords, type CallMedia } from "./summaryemail";
 import { NAME_DIFFERS, carrierWords, contactDetails, contactMatch, factRows, nextStepFor, normalizeSummary, type SummaryFields } from "./summaryfields";
-import { SHARED_CSS, brandHtml, nonce, numberActionsPage, tokenVars } from "./pagekit";
+import { SHARED_CSS, brandHtml, fieldIcon, nonce, numberActionsPage, tokenVars } from "./pagekit";
+import { svgIcon } from "./icons";
 import { DARK, FONT_STACK, LIGHT, RADIUS, TAP } from "./tokens";
 import { VOICEMAIL_PENDING, voicemailWords, type VoicemailTranscript } from "./voicemail";
 
@@ -96,10 +97,19 @@ export async function callMedia(db: D1Database, sessionId: string): Promise<Call
 
 // -- The page -----------------------------------------------------------------------------------
 
-/** The same two icons as the email buttons, drawn inline so they follow the text color. */
-const PLAY_ICON = `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.9" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M9.6 7.6v8.8l7.4-4.4z" fill="currentColor"/></svg>`;
-const PAUSE_ICON = `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.9" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M9 8h2.2v8H9zM12.8 8H15v8h-2.2z" fill="currentColor"/></svg>`;
-const DOC_ICON = `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="5.1" y="3.1" width="13.8" height="17.8" rx="2.4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+/** The same icons as the email buttons (icons.ts), drawn inline so they follow the text color. */
+const PLAY_ICON = svgIcon("listen");
+const PAUSE_ICON = svgIcon("pause", 18, "ico off");
+const DOC_ICON = svgIcon("transcript");
+/** A field label with its muted icon; a label without one is indented so the words line up. */
+function dtHtml(label: string): string {
+  const icon = fieldIcon(label);
+  return `<dt${icon ? "" : ' class="noi"'}>${icon}${escapeHtml(label)}</dt>`;
+}
+
+/** The shield before the carrier's verdict, and the person before the contact match. */
+const VERDICT_ICON = svgIcon("verified", 14, "dico");
+const MATCH_ICON = svgIcon("contact", 16, "dico");
 
 const CSS = `
 :root{${tokenVars(LIGHT)};color-scheme:light dark}
@@ -130,7 +140,7 @@ p,dd,li{margin:0;text-wrap:pretty}
 .meta{display:block;font-size:13px;line-height:18px;color:var(--ink2);margin-top:2px}
 .nw{white-space:nowrap}
 .sub{color:var(--ink2);font-size:15px;line-height:22px}
-.contact{margin:10px 0 0;display:grid;grid-template-columns:104px 1fr}
+.contact{margin:10px 0 0;display:grid;grid-template-columns:128px 1fr}
 .contact dt,.contact dd{padding:3px 0;border:0}
 .contact a{color:var(--action);font-weight:600;text-decoration:none;white-space:nowrap}
 .flag{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;line-height:18px;font-weight:700;border:1px solid #aab2c0;color:var(--ink);background:var(--card)}
@@ -141,15 +151,15 @@ p,dd,li{margin:0;text-wrap:pretty}
 .panel h2{font-size:13px;line-height:18px;margin:0 0 4px}
 .panel.warn{background:var(--warn-soft);color:var(--warn-ink)}
 .panel ul{margin:0;padding-left:1.2rem}
-dl{margin:0;display:grid;grid-template-columns:104px 1fr}
+dl{margin:0;display:grid;grid-template-columns:128px 1fr}
 dt,dd{margin:0;padding:8px 0;border-top:1px solid var(--line);line-height:22px}
 dt:first-of-type,dd:first-of-type{border-top:0}
-dt{color:var(--ink2);font-size:14px;padding-right:12px}
+dt{color:var(--ink2);font-size:14px;padding-right:12px;white-space:nowrap}
+dt.noi{padding-left:22px}
+.match .dico{margin-right:6px}.match p+p,.match .differs{margin-left:22px}
 dd{font-size:15px;overflow-wrap:anywhere}
 .details .panel{margin-top:12px}
 h2.ih{display:flex;align-items:center;gap:8px}
-.ico{display:inline-block;flex:none;vertical-align:-4px}
-.ico.off{display:none}
 .icons{display:inline-flex}
 .listen{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:${TAP + 4}px;margin:0;padding:12px 10px;border-radius:${RADIUS.control}px;border:2px solid #b9c6da;background:var(--card);color:var(--action);font:700 15px/20px ${FONT_STACK};cursor:pointer}
 @media (prefers-color-scheme:dark){.listen{border-color:var(--line)}}
@@ -228,7 +238,7 @@ function audioHtml(recording: RecordingRow | null, audioUrl: string | null, leng
   if (!(recording?.stored_at && audioUrl)) return `<p class="none">The recording is still being saved. Reload this page in a minute.</p>`;
   const len = lengthSecs !== null && lengthSecs > 0 ? relative(lengthSecs) : "";
   return `<audio id="rec" controls preload="metadata" src="${escapeHtml(audioUrl)}"${lengthSecs ? ` data-len="${Math.round(lengthSecs)}"` : ""}></audio>
-<div id="player" class="player" hidden><button id="play" class="listen" type="button" aria-pressed="false"><span class="icons">${PLAY_ICON}${PAUSE_ICON.replace('class="ico"', 'class="ico off"')}</span><span class="lbl">Listen</span><span class="len">${escapeHtml(len)}</span></button>
+<div id="player" class="player" hidden><button id="play" class="listen" type="button" aria-pressed="false"><span class="icons">${PLAY_ICON}${PAUSE_ICON}</span><span class="lbl">Listen</span><span class="len">${escapeHtml(len)}</span></button>
 <div id="seek" class="seek" hidden><input id="pos" type="range" min="0" max="${Math.round(lengthSecs ?? 0)}" step="0.1" value="0" aria-label="Position in the recording"><span id="tm">0:00 / ${escapeHtml(len || "0:00")}</span></div></div>`;
 }
 
@@ -310,15 +320,12 @@ export function renderCallPage(input: CallPageInput): string {
       ? `<dl class="contact">${contacts
           .map(
             (c) =>
-              `<dt>${escapeHtml(c.label)}</dt><dd>${c.tel ? `<a href="tel:${escapeHtml(c.tel)}">${escapeHtml(c.value)}</a>` : escapeHtml(c.value)}${c.note ? `<span class="note${vClass(c.note)}">${escapeHtml(c.note)}</span>` : ""}</dd>`,
+              `${dtHtml(c.label)}<dd>${c.tel ? `<a href="tel:${escapeHtml(c.tel)}">${escapeHtml(c.value)}</a>` : escapeHtml(c.value)}${c.note ? `<span class="note${vClass(c.note)}">${VERDICT_ICON}${escapeHtml(c.note)}</span>` : ""}</dd>`,
           )
           .join("")}</dl>`
       : "";
   const matchHtml = match.matches
-    ? `<div class="match">${[match.matches, match.said]
-        .filter((l) => l !== "")
-        .map((l) => `<p>${escapeHtml(l)}</p>`)
-        .join("")}${match.differs ? `<span class="differs">${escapeHtml(NAME_DIFFERS)}</span>` : ""}</div>`
+    ? `<div class="match"><p>${MATCH_ICON}${escapeHtml(match.matches)}</p>${match.said ? `<p>${escapeHtml(match.said)}</p>` : ""}${match.differs ? `<span class="differs">${escapeHtml(NAME_DIFFERS)}</span>` : ""}</div>`
     : "";
   const listed = input.state?.blocked ? "This number is blocked." : input.state?.voicemail ? "This number goes straight to voicemail." : "";
   // Buttons where they may well be wanted (flagged, silent, spam, on a list); quiet links on an ordinary call.
@@ -344,7 +351,7 @@ ${details
   .filter((parts) => parts.some((p) => p !== ""))
   .map((parts) => `<p class="sub">${nw(parts)}</p>`)
   .join("\n")}
-${numberIsHeading && verification ? `<p class="vnote${vClass(verification)}">${escapeHtml(verification)}</p>` : ""}
+${numberIsHeading && verification ? `<p class="vnote${vClass(verification)}">${VERDICT_ICON}${escapeHtml(verification)}</p>` : ""}
 ${matchHtml}
 ${contactHtml}
 ${about ? `<p class="about">${escapeHtml(about)}</p>` : ""}
@@ -365,7 +372,7 @@ ${nextHtml}
   const missing = summary && !silent && showMissing(summary) ? summary.missing : [];
   const detailsHtml =
     facts.length > 0 || missing.length > 0
-      ? `<section class="card details"><h2>Details</h2>${facts.length > 0 ? `<dl>${facts.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl>` : ""}${
+      ? `<section class="card details"><h2>Details</h2>${facts.length > 0 ? `<dl>${facts.map(([k, v]) => `${dtHtml(k)}<dd>${escapeHtml(v)}</dd>`).join("")}</dl>` : ""}${
           missing.length > 0 ? `<div class="panel warn"><h2>Still missing</h2><ul>${missing.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul></div>` : ""
         }</section>`
       : "";

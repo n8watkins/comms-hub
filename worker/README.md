@@ -15,14 +15,16 @@ On `call.initiated` the Worker decides, in this order:
 
 1. Blocked number: the call is rejected without being answered (`reject`, SIP 603), so it costs nothing.
    The call is stored with route `blocked`.
-2. Spam flag: Telnyx's screening marked the call as likely spam, so the caller gets voicemail.
-3. Spending limit: the estimated assistant spend for today or this month is at its limit, so the caller gets voicemail (`fallback_reason` `daily_limit` or `monthly_limit`) and the owner gets one email per period.
-4. Ring the owner (only when `RING_MODE` is not `off`, outside quiet hours and with `DND` `off`): the caller's leg is left unanswered and keeps hearing ringback while the Worker dials the owner's phone app, then his cell with "press 1 to accept".
+2. Voicemail list: the caller gets voicemail straight away (`fallback_reason` `voicemail_list`), with no assistant and no ringing.
+   The block list is checked first, so a number on both lists is blocked.
+3. Spam flag: Telnyx's screening marked the call as likely spam, so the caller gets voicemail.
+4. Spending limit: the estimated assistant spend for today or this month is at its limit, so the caller gets voicemail (`fallback_reason` `daily_limit` or `monthly_limit`) and the owner gets one email per period.
+5. Ring the owner (only when `RING_MODE` is not `off`, outside quiet hours and with `DND` `off`): the caller's leg is left unanswered and keeps hearing ringback while the Worker dials the owner's phone app, then his cell with "press 1 to accept".
    When the owner accepts, the two are bridged and the call gets route `human`.
    Nothing else happens on that call: no assistant, no summary, no tools, no Google request, no email.
-5. The assistant: the caller is answered with the assistant attached (route `assistant`).
+6. The assistant: the caller is answered with the assistant attached (route `assistant`).
    At its start Telnyx asks `POST /telnyx/variables` for the caller card (who this probably is, from the owner's Google contacts), and during the call the assistant may use the two calendar tools (`find_times`, `hold_time`).
-6. Voicemail fallback: if the assistant cannot be attached, or cannot start, the caller hears the voicemail greeting and may leave a message of up to two minutes (route `voicemail`).
+7. Voicemail fallback: if the assistant cannot be attached, or cannot start, the caller hears the voicemail greeting and may leave a message of up to two minutes (route `voicemail`).
    The caller is never left in silence.
 
 After the call:
@@ -32,7 +34,7 @@ After the call:
 - A voicemail: the recording is copied to R2 and the owner gets one voicemail email.
 - Every call has a private call page behind a signed link.
 
-If D1 cannot be read or written, a call is still handled: the block list and the spending limit fail open, ringing the owner is skipped (the call goes straight to the assistant), and the call flow carries its state in `client_state`.
+If D1 cannot be read or written, a call is still handled: the block list, the voicemail list and the spending limit fail open, ringing the owner is skipped (the call goes straight to the assistant), and the call flow carries its state in `client_state`.
 
 ## Guardrails
 
@@ -43,7 +45,7 @@ A call from a blocked number gets one command, `reject` with `cause` `CALL_REJEC
 If the reject command fails, the Worker logs it and still answers 200: a 5xx would send the event to the failover Worker, which would answer the call.
 
 Blocking and unblocking happen through signed links.
-A link has four fields: the action (`block` or `unblock`), the number, an expiry (30 days for email links, one day for the button on a result page) and an HMAC-SHA256 signature made with `LINK_SECRET`, checked in constant time.
+A link has four fields: the action (`block`, `unblock`, `voicemail` or `unvoicemail`), the number, an expiry (30 days for email links, one day for the button on a result page) and an HMAC-SHA256 signature made with `LINK_SECRET`, checked in constant time.
 Opening the link (GET) only shows a confirmation page with the number as the owner reads it ("Block (555) 555-0100?") and a button.
 Only the button, which sends a POST with the same signed fields, changes the list, so an email scanner that opens links cannot block a number.
 After a change, the page says what happened and offers the opposite action.
@@ -51,6 +53,23 @@ After a change, the page says what happened and offers the opposite action.
 To block a number that never called, make a link by hand: `pass-env run -- node scripts/comms-block.mjs block +15555550100 <this Worker's base URL>`.
 The script only computes the signature and calls no network service.
 Use `unblock` to make an unblock link.
+
+### Voicemail list
+
+The table `voicemail_numbers` (migration 0008) holds the numbers that skip the assistant: E.164, an optional note and a UTC creation time.
+A call from a listed number is answered with the voicemail greeting, as on the other voicemail paths, and stored with route `voicemail` and `fallback_reason` `voicemail_list`.
+The owner's phones are not rung and the spending limit is not checked; the caller may leave a message, and the owner gets the voicemail email as usual.
+It costs about $0.01 a call (a short answered call, the greeting and the recording), where Block costs nothing.
+
+The list is enforced by the Worker on `call.initiated`, never by the assistant, and only after the block list: a number on both lists is rejected.
+A D1 failure, or a database without migration 0008, fails open: the call goes on as if the number were on neither list.
+
+Every call email and the call page offer the two actions side by side, Block and Send to voicemail, with a plain line on what each does; for a number already on a list, its undo (Unblock, Let Hazel answer) takes its place.
+They use the same signed links as the block list (actions `voicemail` and `unvoicemail`): GET shows a confirmation page, only the POST changes the list.
+Putting a number on one list takes it off the other.
+
+`GET /lists/<expiry>/<signature>` shows both lists, each number with its undo button, and changes nothing.
+The link is signed over `lists`, `owner` and the expiry, so no other signature is valid for it; the result pages and the call page link it (or the Hub's `/blocked` page when `HUB_URL` is set).
 
 ### Spending limit
 
@@ -72,7 +91,7 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0006 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0006, and 0008, is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
 
@@ -349,43 +368,60 @@ Colors mean one thing everywhere: action blue for the thing to tap next, danger 
 `test/tokens.test.ts` checks every text color against WCAG AA in light and dark.
 Phone numbers go through `formatPhone` ("(555) 555-0142"), the assistant's name through `ASSISTANT_NAME`, and the line through `lineFor` (`src/lines.ts`).
 Caller ID names sent in capitals read in title case.
-Every value is untrusted text: links are removed, text is cut to a safe length and HTML is escaped, and the only links are the ones this Worker signs.
+Every value is untrusted text: links are removed, text is cut to a safe length and HTML is escaped, and the only links are the ones this Worker signs, the Hub's call history, and `tel:` links to checked E.164 numbers.
+Money is always dollars and cents ("$0.17", never "17 cents"), in the emails, the plain text and the pages.
 
 ### The layout every call email shares
 
-Emails are table-based HTML with inline styles (`src/emailkit.ts`) and a plain-text alternative, at most 560 px wide.
+Emails are table-based HTML with inline styles (`src/emailkit.ts`) and a plain-text alternative, at most 560 px wide, checked at 390 and 320 px.
 Top to bottom:
 
-1. Status strip: the line chip (icon and name) and the local time, then one panel with what happened ("Message taken", "Hazel ended the call early", "Caller hung up", "Hit the time limit", "Ended after silence", "No one spoke", "Voicemail: daily spending limit reached", "You answered on your cell", ...), with the length, the estimated cost and how long the owner's phones rang.
-2. Who called: the name, then the caller type and organization, then the number.
-3. "Flagged" with the flags as pills, most serious first (filled for block and care flags, outlined for notes).
-4. The gist, then "Next step", with Block inside it when blocking is the advice.
-5. Panels added by Google: "Proposed time" with Confirm and Decline inside it, or "Interview request".
-6. The facts that were given (never "not given" rows), then "Still missing" when following up makes sense.
-7. Listen and Read transcript as an equal-width pair, only for what exists, landing on `#recording` and `#transcript` of the call page.
-8. Quiet links: Save contact or Add this email (blue), then Block this number (red) when it is not the main action.
+1. Brand row: the line's icon and its name as an address ("n8builds.dev"), and the local time.
+2. "Flagged", when there are flags: a block of its own with the heading first and the flags as pills under it, most serious first (filled for block and care flags, outlined for notes).
+   It is red when a flag is block-worthy, violet for crisis and official calls, amber for notes only.
+3. What happened ("Message taken", "Hazel ended the call early", "Caller hung up", "Hit the time limit", "Ended after silence", "No one spoke", "Voicemail: on your voicemail list", "Voicemail: daily spending limit reached", "You answered on your cell", ...), with the length, the estimated cost and how long the owner's phones rang.
+4. Who called: the name, the caller type and organization, then the contact details once, labeled: Callback (the number the caller asked to be called back on, or else the number they called from), Called from (only when different) and Email.
+   When there is no name, the number is the heading and is not repeated.
+5. The gist (for a silent call: "Hazel answered and greeted the caller, heard nothing back, and ended the call."), then "Next step" ("This number" when there is no step to suggest).
+   Inside it, always in the same place and with the same look, the two number actions as outlined buttons, Block and Send to voicemail (or their undo), with a plain line for each.
+6. Panels added by Google: "Proposed time" with Confirm and Decline inside it, or "Interview request".
+7. The facts that were given (never "not given" rows), then "Still missing" when following up makes sense.
+8. Listen and Read transcript, each with its icon (a play symbol, a page), as an equal-width pair, only for what exists, landing on `#recording` and `#transcript` of the call page.
+9. "Open in call history": the call in the Hub when `HUB_URL` is set, otherwise the signed call page.
+10. Quiet links: Save contact or Add this email.
 
-Each email has exactly one filled button: Confirm when there is a proposed time, Block on a call the owner will probably block, Read transcript otherwise, and Listen on a voicemail.
-The inbox preview line is the line, the outcome and the most useful next words (the proposed time when there is one).
+Each email has at most one filled button: Confirm when there is a proposed time, Read transcript on an ordinary call, Listen on a voicemail, and none on a call to block (Block in the next step is the action).
+The inbox preview line is the line, "Flagged: ..." when there are flags, the outcome and the most useful next words (the proposed time when there is one).
 
 ### The emails
 
 - Summary email, once per assistant call (claimed in `insights`).
   The subject is `<Caller type>: <Name> (<Organization>) <very short gist>`, cut at a word boundary to about 70 characters, with a flag prefix for block-first, crisis and official calls.
   A call where nobody spoke gets "No message: silent call from <number>" and "Nothing to do".
-- Voicemail email, once per saved voicemail of two seconds or more (claimed in `calls.voicemail_claimed_at`), with "What they said" when a transcript is supplied and Listen as the main action.
-- Spending-limit email, once per period (claimed in `limit_alerts`), with the "All lines" chip.
-- Hold-expired email, once per cron run that expired holds (each hold is claimed by an atomic status change), with a panel per hold and a `tel:` Call back button.
-  The cron job has no request origin, so its line chip is text only.
+- Voicemail email, once per saved voicemail of two seconds or more (claimed in `calls.voicemail_claimed_at`), with why it was voicemail when that says more than the outcome, "What they said" when a transcript is supplied, "Listen to the message." as the next step with the number actions, and Listen as the main action.
+- Spending-limit email, once per period (claimed in `limit_alerts`), with "All lines" in place of the brand.
+- Hold-expired email, once per cron run that expired holds (each hold is claimed by an atomic status change), with a panel per hold, a `tel:` Call back button and "Open in call history" for each call.
+  It has no Block or Send to voicemail: these are people the owner chose to meet.
+  The cron job has no request origin, so the brand icon and the call page link need `WORKER_URL`; without it the brand is text only and only the Hub can be linked.
 
-The line icon is a 20 px chip image served by this Worker at `/brand/n8builds-20.png` and `/brand/n8builds-40.png` (public, cached for a year).
-Emails use the 40 px file drawn at 20 px; Gmail fetches it through its image proxy.
-With images off, the chip keeps its color and the name, so the line is still clear.
+The icons are small PNGs served by this Worker under `/brand/` (public, cached for a year); Gmail fetches them through its image proxy.
+
+- The brand in emails is the square tile (navy tile, white n, blue 8), `n8-tile-72.png` drawn at 24 px.
+  Gmail's dark mode recolors an email's light backgrounds to dark but never touches images, and it does not reliably honor `prefers-color-scheme`, so one image has to read on white and on Gmail's dark gray.
+  The tile carries its own dark background, so it does; the transparent cyan and navy mark would lose its navy 8 on dark.
+- The pages follow the device theme exactly, so they show the transparent mark in light and the tile in dark, through `<picture>` (`n8-mark-*` and `n8-tile-*`, 24, 48 and 72 px).
+- Listen and Read transcript carry `icon-listen-*` and `icon-transcript-*` (18 px drawn, 54 px files): #2f7ae5 on the outlined buttons, which keeps over 4:1 on white and on Gmail's dark surfaces, and white on the filled one.
+  The pages draw the same two icons as inline SVG.
+- `n8builds-20.png` and `n8builds-40.png` are the chip icon of the emails sent before this design, kept so those still show it.
+
+With images off, the brand's name and the button labels still say everything.
 A second line (TechForPros) is an entry in `LINES` plus its number in `LINE_BY_NUMBER` in `src/lines.ts`.
 
 ### The call page
 
-`GET /calls/<session id>/<expiry>/<signature>` shows one call in the same order and words as the email: the status strip, who called, flags, the gist and the next step; then the recording (`#recording`), the details, and the transcript as a conversation (`#transcript`), or "What they said" for a voicemail.
+`GET /calls/<session id>/<expiry>/<signature>` shows one call in the same order and words as the email: the brand, Flagged, what happened, who called with the contact details, the gist and the next step with Block and Send to voicemail (and a link to both lists); then the recording (`#recording`), the details, and the transcript as a conversation (`#transcript`), or "What they said" for a voicemail; then "Open in call history" when `HUB_URL` is set.
+The recording is offered as in the emails: a Listen button with the play icon and the length, which plays and pauses the audio and shows a seek bar once playing.
+A small script does that, allowed by the page's nonce; without it the browser's own player shows instead.
 A call the owner answered shows "You answered on the app" or "on your cell" with the ring times, says there is no summary or transcript, and has no empty sections.
 The section an email button points to is outlined when the page opens on it.
 The link is signed with `LINK_SECRET` over `view`, the call session id and the expiry; email links last 30 days.
@@ -394,8 +430,8 @@ A wrong, expired or tampered link, a call that does not exist, and any method ot
 
 ### The pages behind the email links
 
-Block and unblock, Confirm and Decline, Save contact and Add email, and the Google connect pages use the same card, tokens and buttons as the call page (`src/pagekit.ts`), light and dark, phone first.
-Each shows a small label ("Block list", "Proposed time", "Google"), what it is about in a panel, and one full-width button; after the change, a green outcome and the same panel.
+Block and unblock, Send to voicemail and its undo, the lists page, Confirm and Decline, Save contact and Add email, and the Google connect pages use the same card, brand, tokens and buttons as the call page (`src/pagekit.ts`), light and dark, phone first.
+Each shows the brand, a small label ("Block list", "Voicemail list", "Proposed time", "Google"), what it is about, and one full-width button; after the change, a green outcome and the undo.
 All of them send `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and a Content-Security-Policy with a per-response nonce (`default-src 'none'`, `form-action 'self'`, `frame-ancestors 'none'`).
 Only the Google token page has a script (its Copy button), allowed by the same nonce.
 
@@ -418,7 +454,8 @@ After 90 days the call page shows the transcript and says there is no recording.
 | --- | --- |
 | `GET /health` | Returns `ok`. No data, no authentication. |
 | `GET /health/deep` | Authenticated check of D1, migrations and configuration (see "Deep health check"). |
-| `GET`, `POST /blocklist` | Signed block and unblock links. GET shows a confirmation page, POST changes the list. |
+| `GET`, `POST /blocklist` | Signed links for the block list and the voicemail list. GET shows a confirmation page, POST changes the list. |
+| `GET /lists/<exp>/<sig>` | Both lists, each number with its undo. Signed link only. |
 | `GET /calls/<id>/<exp>/<sig>` | The private page for one call. Signed link only, otherwise 403. |
 | `GET /audio/<id>/<exp>/<sig>` | The recording of one call, with range requests. Signed link only. |
 | `GET /brand/<file>` | The line icons. Public, cached. |
@@ -496,6 +533,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0004_ring_human_first.sql` | Rebuilds `calls` again (same columns and rows) so `route` may be `human`, and adds `answered_by`, `app_ring_secs`, `cell_ring_secs`, `human_leg_control_id`. |
 | `0005_contacts_calendar.sql` | `contacts_cache`, `google_state`, `bookings`, `contact_suggestions`, `oauth_states`, `call_tool_state`. |
 | `0006_call_flags.sql` | `insight_flags` (one row per flag); adds `insights.ended_by`. |
+| `0008_voicemail_list.sql` | `voicemail_numbers`, the voicemail list. (0007 is the Hub web app's, on its own branch.) |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -530,6 +568,8 @@ A missing or unusable value falls back to its default and is logged.
 | `FIND_TIMES_MAX_PER_CALL`, `HOLD_MAX_PER_CALL`, `HOLD_MAX_PER_NUMBER`, `HOLD_MAX_PENDING` | `2`, `1`, `2`, `5` | The tool limits. |
 | `HOLD_EXPIRY_HOURS` | `24` | A hold nobody decided on is deleted after this. |
 | `GOOGLE_CALENDAR_ID` | `primary` | |
+| `HUB_URL` | empty | The Hub web app's address (`https://...`). When set, every email and the call page link "Open in call history" to `<HUB_URL>/call/<session id>`, and the lists link goes to `<HUB_URL>/blocked`; empty means the emails link the signed call page. |
+| `WORKER_URL` | empty | This Worker's own address (`https://...`), for the cron job's "Hold expired" email only: its brand icon and the call page link. Empty means a text-only brand there. |
 
 After changing `wrangler.jsonc`, run `npm run types` to regenerate `worker-configuration.d.ts`.
 
@@ -601,7 +641,7 @@ The Worker is already live with migrations 0001 and 0002; skip a step whose resu
 5. Create the failover Worker's KV namespace (skip if `../failover/wrangler.jsonc` already has a real id): `npx wrangler kv namespace create comms-hub-failover-state`.
 6. Fill the placeholders and commit them: the printed KV id into `kv_namespaces[0].id` in `../failover/wrangler.jsonc`, and this Worker's address into `vars.MAIN_URL` there.
    `database_id` in `wrangler.jsonc` is already the live database.
-7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (0003 to 0006, in order).
+7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (0003 to 0006, then 0008, in order).
    The running code keeps working against the new schema.
    Check with `npx wrangler d1 migrations list comms-hub-calls --remote`: nothing left to apply.
 8. Deploy this Worker with its secrets: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (from the repository root).
@@ -641,6 +681,11 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
   The page must ask to confirm, and nothing changes until you press Block.
   Call from that phone: the call must be rejected at once, and the row must say `blocked`.
   Press Unblock on the result page, call again, and the assistant must answer.
+- Voicemail list: from a call email of your test phone, press Send to voicemail, then the button on the page.
+  Call from that phone: no phone of yours may ring, you must hear the voicemail greeting, and the row must say `voicemail` with `fallback_reason` `voicemail_list`.
+  Leave a message: the voicemail email must say "Voicemail: on your voicemail list" and offer "Let Hazel answer".
+  Press it, call again, and the assistant must answer.
+  Open "See your block and voicemail lists" from a result page: both lists, each number with its undo.
 - Spending limit: temporarily deploy with `DAILY_LIMIT_CENTS` set to `1`, place one call to the assistant, then a second one.
   The second call must hear the voicemail greeting, the row must have `fallback_reason` `daily_limit`, and exactly one "daily spending limit reached" email must arrive.
   Put the real limit back and deploy again.
@@ -649,7 +694,8 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
 ### Emails, call page and recordings
 
 - Summary: call, talk to Hazel as a recruiter would (name, company, role, pay, a callback number), and hang up.
-  The email must open with the N8 Builds chip and icon, the outcome, length and cost, then the gist, the next step, the facts given and what is missing, with a subject of about 70 characters at most.
+  The email must open with the n8builds.dev icon and name, the outcome, length and cost in dollars, then the contact details once, the gist, the next step with Block and Send to voicemail, the facts given and what is missing, with a subject of about 70 characters at most.
+  Check it in Gmail on the phone in light and in dark mode: the icon must read on both.
   Call and say nothing: the email must say "No one spoke".
 - Flags: call as a salesperson pitching a service: the subject must have the block prefix, the "Flagged" pills must show, and Block must be the red button inside Next step.
   Run the routing setup first (step 11), or the insight has no flags.

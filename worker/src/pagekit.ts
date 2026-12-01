@@ -49,7 +49,7 @@ export const SHARED_CSS = `
 .numacts{margin:14px 0 0;padding:14px 0 0;border-top:1px solid var(--line)}
 .numacts.bare{margin-top:10px;padding-top:0;border-top:0}
 .numacts .pills{display:flex;flex-wrap:wrap;gap:8px}
-.pill{display:inline-block;min-height:${TAP + 2}px;padding:11px 16px;border-radius:${RADIUS.control}px;border:2px solid var(--line);background:var(--card);color:var(--action);font-weight:700;font-size:15px;line-height:20px;text-decoration:none;white-space:nowrap}
+.pill{display:inline-block;min-height:${TAP + 2}px;padding:11px 13px;border-radius:${RADIUS.control}px;border:2px solid var(--line);background:var(--card);color:var(--action);font-weight:700;font-size:14px;line-height:20px;text-decoration:none;white-space:nowrap}
 .pill.block{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--card))}
 .pill:focus-visible{outline:3px solid var(--action);outline-offset:2px}
 .numacts p{margin:10px 0 0;font-size:13px;line-height:19px;color:var(--ink2)}

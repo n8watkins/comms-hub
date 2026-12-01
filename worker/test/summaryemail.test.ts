@@ -176,7 +176,8 @@ describe("body", () => {
     const top = mail.html.indexOf("n8builds.dev");
     expect(top).toBeGreaterThan(-1);
     expect(top).toBeLessThan(mail.html.indexOf("Alex Example</div>"));
-    expect(mail.html).toContain(">Tue, Dec 1, 2:14 PM PST<");
+    // The time may break only between the day and the clock.
+    expect(mail.html).toContain('<span style="white-space:nowrap">Tue, Dec 1,</span> <span style="white-space:nowrap">2:14 PM PST</span>');
     expect(mail.html).toContain("Message&nbsp;taken");
     expect(mail.html).toContain('<span style="white-space:nowrap">2 min 5 s call</span> &middot; <span style="white-space:nowrap">about $0.17</span>');
     // The brand icon is the tile, which reads on white and on Gmail's dark recoloring alike.
@@ -221,8 +222,9 @@ describe("body", () => {
     expect(both.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/1\/x#recording"[^>]*>Listen<\/a>/);
     expect(both.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/1\/x#transcript"[^>]*>Read transcript<\/a>/);
     // Read transcript is the one filled button on a normal call; Listen is outlined; nothing is black.
-    expect(both.html).toMatch(/background:#0b5cc9;[^"]*"[^>]*>Read transcript</);
-    expect(both.html).toMatch(/background:#ffffff;color:#0b5cc9[^"]*"[^>]*>Listen</);
+    // The pair's color and border sit on the cells, so both stay one height when a label wraps.
+    expect(both.html).toMatch(/bgcolor="#0b5cc9" style="background:#0b5cc9;border:2px solid #0b5cc9;[^"]*"><a [^>]*color:#ffffff">Read transcript</);
+    expect(both.html).toMatch(/bgcolor="#ffffff" style="background:#ffffff;border:2px solid #b9c6da;[^"]*"><a [^>]*color:#0b5cc9">Listen</);
     expect(both.html).not.toMatch(/background:#111827/);
     const audioOnly = composeSummaryEmail(recruiter, ctx({ media: { recording: true, transcript: false } }));
     expect(audioOnly.html).toContain(">Listen</a>");

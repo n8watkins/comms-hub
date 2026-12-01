@@ -104,7 +104,7 @@ describe("GET /calls/...", () => {
     // The number once, labeled, as a tap-to-call link.
     expect(html).toContain('<dl class="contact"><dt>Callback</dt><dd><a href="tel:+15555550100">(555) 555-0100</a></dd></dl>');
     expect(html.split("(555) 555-0100").length - 1).toBe(1);
-    expect(html).toContain('<span class="time">Tue, Dec 1, 2:00 AM PST</span>');
+    expect(html).toContain('<span class="time"><span class="nw">Tue, Dec 1,</span> <span class="nw">2:00 AM PST</span></span>');
     expect(html).toContain('<span class="nw">2 min 5 s call</span> &middot; <span class="nw">about $0.17</span>');
     expect(html).toContain("<b>Hazel answered</b>");
     // The brand: the transparent mark in light, the tile in dark.

@@ -5,7 +5,7 @@ describe("limit email HTML", () => {
   it("uses the same kit: an all-lines chip, the reached limit as the outcome, amounts as the quiet line", () => {
     const mail = composeLimitEmail("daily", { key: "2026-12-01", calls: 3, minutes: 53, cents: 302.1, limitCents: 300, over: true }, new Date("2026-12-01T22:14:00Z"));
     expect(mail.html).toContain(">All lines</td>");
-    expect(mail.html).toContain(">Tue, Dec 1, 2:14 PM PST<");
+    expect(mail.html).toContain('>Tue, Dec 1,</span> <span style="white-space:nowrap">2:14 PM PST<');
     expect(mail.html).toContain("Daily spending limit&nbsp;reached");
     expect(mail.html).toContain('<span style="white-space:nowrap">$3.02 of $3.00 today</span> &middot; <span style="white-space:nowrap">3 calls</span>');
     expect(mail.html).toContain("DAILY_LIMIT_CENTS");

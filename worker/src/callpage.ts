@@ -114,7 +114,7 @@ h1{font-size:22px;line-height:28px;margin:18px 0 0;overflow-wrap:anywhere}
 h2{font-size:15px;line-height:22px;margin:0 0 10px}
 p,dd,li{margin:0;text-wrap:pretty}
 .strip{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.time{font-size:13px;color:var(--ink2);white-space:nowrap;text-align:right}
+.time{font-size:13px;line-height:18px;color:var(--ink2);text-align:right}
 .flagged{margin:14px 0 0;padding:12px 14px 14px;border-radius:${RADIUS.control}px;background:var(--danger-soft)}
 .flagged h2{margin:0;font-size:18px;line-height:24px;font-weight:800;color:var(--danger-ink)}
 .flagged.care{background:var(--care-soft)}.flagged.care h2{color:var(--care-ink)}
@@ -183,6 +183,11 @@ const TONE_CLASS: Record<Tone, string> = { neutral: "", ok: " ok", warn: " warn"
 function relative(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** The time, allowed to break only between the day and the clock, so the brand row fits a 320 px phone. */
+function timeHtml(time: string): string {
+  return nw(time.replace(/^(.*?, \w+ \d+,) (.*)$/, "$1\n$2").split("\n")).replace(/ &middot; /g, " ");
 }
 
 function nw(parts: string[]): string {
@@ -295,7 +300,7 @@ export function renderCallPage(input: CallPageInput): string {
       : "";
 
   const head = `<article class="card">
-<div class="strip">${brandHtml(line)}<span class="time">${escapeHtml(formatLocalTime(call.started_at ?? call.received_at))}</span></div>
+<div class="strip">${brandHtml(line)}<span class="time">${timeHtml(formatLocalTime(call.started_at ?? call.received_at))}</span></div>
 ${flagsHtml}
 <div class="outcome${TONE_CLASS[outcome.tone]}"><b>${escapeHtml(outcome.text)}</b>${meta.some((m) => m !== "") ? `<span class="meta">${nw(meta)}</span>` : ""}</div>
 <h1>${escapeHtml(name)}</h1>

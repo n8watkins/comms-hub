@@ -263,7 +263,9 @@ export function strip(s: StripInput): string {
   const meta = s.meta.filter((m) => m !== "");
   const metaHtml = meta.length > 0 ? `<div style="font-size:${TYPE.meta}px;line-height:18px;color:${C.ink2};margin-top:2px">${joinNoWrap(meta)}</div>` : "";
   const flagged = flagBlock(s.flags ?? []);
-  return `<tr><td style="padding:${PAD}px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td valign="middle">${brandMark(s.line, s.assetOrigin)}</td><td valign="middle" align="right" style="font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;color:${C.ink2};white-space:nowrap;padding-left:8px">${escapeHtml(s.time)}</td></tr></table></td></tr>
+  // The time may break between the day and the clock, so the brand row fits a 320 px phone.
+  const time = s.time.replace(/^(.*?, \w+ \d+,) (.*)$/, "$1\n$2").split("\n").map((p) => `<span style="white-space:nowrap">${escapeHtml(p)}</span>`).join(" ");
+  return `<tr><td style="padding:${PAD}px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td valign="middle">${brandMark(s.line, s.assetOrigin)}</td><td valign="middle" align="right" style="font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;color:${C.ink2};padding-left:8px">${time}</td></tr></table></td></tr>
 ${flagged}
 <tr><td style="padding:${flagged ? 10 : 14}px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${tone.bg}" style="background:${tone.bg};border-radius:${RADIUS.control}px;padding:10px 14px;font-family:${FONT}"><div style="font-size:${TYPE.small + 1}px;line-height:22px;font-weight:${weight};color:${tone.fg}">${noOrphan(escapeHtml(s.outcome.text))}</div>${metaHtml}</td></tr></table></td></tr>`;
 }
@@ -349,12 +351,26 @@ const PANEL: Record<PanelTone, { bg: string; ink: string }> = {
   care: { bg: C.careSoft, ink: C.careInk },
 };
 
-/** Buttons side by side at equal width (or one at full width), as a bare table. */
+const BUTTON_GAP = 10;
+
+/**
+ * Buttons side by side at equal width (or one at full width), as a bare table. The button's color and
+ * border sit on its cell, so on the narrowest phones, where a label wraps onto two lines, both buttons
+ * stay the same height.
+ */
 function buttonRow(items: Button[], assetOrigin?: string | null): string {
+  if (items.length === 1 && items[0]) return buttonHtml(items[0], assetOrigin);
   const cells = items
-    .map((b, i) => `<td width="${Math.floor(100 / items.length)}%" valign="top" style="padding:0 ${i < items.length - 1 ? 5 : 0}px 0 ${i > 0 ? 5 : 0}px">${buttonHtml(b, assetOrigin)}</td>`)
+    .map((b, i) => {
+      const filled = b.tone !== "secondary";
+      const bg = b.tone === "primary" ? C.action : b.tone === "danger" ? C.danger : C.card;
+      const border = b.tone === "primary" ? C.action : b.tone === "danger" ? C.danger : "#b9c6da";
+      const fg = filled ? C.onAction : C.action;
+      const gap = i > 0 ? `<td width="${BUTTON_GAP}" style="width:${BUTTON_GAP}px;font-size:0;line-height:0">&nbsp;</td>` : "";
+      return `${gap}<td width="50%" valign="middle" bgcolor="${bg}" style="background:${bg};border:2px solid ${border};border-radius:${RADIUS.control}px"><a href="${escapeHtml(b.href)}" style="display:block;padding:12px 8px;font-family:${FONT};font-size:${TYPE.small}px;line-height:20px;font-weight:700;text-align:center;text-decoration:none;color:${fg}">${buttonIcon(b, assetOrigin)}${escapeHtml(b.label)}</a></td>`;
+    })
     .join("");
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed"><tr>${cells}</tr></table>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed;border-collapse:separate"><tr>${cells}</tr></table>`;
 }
 
 /**
@@ -406,11 +422,11 @@ const NUMBER_ACTION_LOOK: Record<NumberAction["kind"], string> = {
  */
 export function numberActionsHtml(actions: NumberAction[], divider = true): string {
   if (actions.length === 0) return "";
-  // 11 + 20 + 11 + 2 x 2 = 46 px tall.
+  // 11 + 20 + 11 + 2 x 2 = 46 px tall. 14 px labels keep both pills on one line down to a 320 px phone.
   const pills = actions
     .map(
       (a) =>
-        `<a href="${escapeHtml(a.href)}" style="display:inline-block;margin:0 8px 8px 0;background:${C.card};${NUMBER_ACTION_LOOK[a.kind]};border-radius:${RADIUS.control}px;padding:11px 16px;font-family:${FONT};font-size:${TYPE.small}px;line-height:20px;font-weight:700;text-decoration:none;white-space:nowrap">${escapeHtml(a.label)}</a>`,
+        `<a href="${escapeHtml(a.href)}" style="display:inline-block;margin:0 8px 8px 0;background:${C.card};${NUMBER_ACTION_LOOK[a.kind]};border-radius:${RADIUS.control}px;padding:11px 13px;font-family:${FONT};font-size:${TYPE.label}px;line-height:20px;font-weight:700;text-decoration:none;white-space:nowrap">${escapeHtml(a.label)}</a>`,
     )
     .join("");
   const lines = actions.map(explainHtml).join("<br>");

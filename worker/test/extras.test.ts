@@ -57,7 +57,8 @@ const ctx = (extra: Partial<Parameters<typeof composeSummaryEmail>[1]> = {}) => 
 });
 
 /** The filled (primary) buttons in an email: their background is the action blue. */
-const filled = (html: string): string[] => [...html.matchAll(/background:#0b5cc9;color:#ffffff;border:2px solid #0b5cc9[^>]*>([^<]+)<\/a>/g)].map((m) => m[1] ?? "");
+const filled = (html: string): string[] =>
+  [...html.matchAll(/(?:background:#0b5cc9;color:#ffffff;border:2px solid #0b5cc9[^>]*>|bgcolor="#0b5cc9"[^>]*><a [^>]*>)(?:<img[^>]*>)?([^<]+)<\/a>/g)].map((m) => m[1] ?? "");
 
 describe("summary email extras", () => {
   it("puts Confirm and Decline inside the Proposed time panel, with Confirm the only filled button", () => {

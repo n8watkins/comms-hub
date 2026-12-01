@@ -204,7 +204,8 @@ Estimates discussed previously are not quotes. The first agent should prepare a 
 
 | Question | Why it matters |
 |---|---|
-| Can a call in a programmed Telnyx flow be handed to the native AI Assistant after a no-answer? | The whole ring-first design depends on it; otherwise the AI must be driven another way |
+| Can a call in a programmed Telnyx flow be handed to the native AI Assistant after a no-answer? | Confirmed in Telnyx docs on 2026-11-30 (`ai_assistant_start` on a Voice API call, `<Connect><AIAssistant>` in TeXML); still to prove with a real call |
+| Can the app and the cell ring together, first to answer wins? | Confirmed in Telnyx docs on 2026-11-30 (TeXML `<Dial>` with several targets and a 5 to 120 second timeout); the press-1 step on the cell leg is still to confirm |
 | Does the press-1 accept step reliably keep carrier voicemail from taking a forwarded call? | Critical to not missing recruiter calls |
 | What are the real per-minute rates for the inbound, forwarded and AI legs on this account? | Sets the monthly spending ceiling |
 | Does the phone app ring every time while locked, after long inactivity and across Wi-Fi/cellular changes? | Determines how long the backup ring to the cell stays in place |

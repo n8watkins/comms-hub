@@ -22,12 +22,13 @@
     }
   ],
   "send_email": [{ "name": "EMAIL" }],
-  // Spending guardrail (plain values, not secrets). The Worker estimates what assistant calls cost
-  // from its own call history; Telnyx's invoice is the truth. Amounts are US cents, per call day or
-  // month in the America/Los_Angeles time zone. Values are strings because wrangler vars are text.
+  // Plain values, not secrets; every one is listed in the README under "Configuration". Values are
+  // strings because wrangler vars are text. A missing or unusable value falls back to its default.
   "vars": {
     // What the emails and the call page call the assistant. Change it here when the assistant is renamed.
     "ASSISTANT_NAME": "Hazel",
+    // Spending guardrail. The Worker estimates what assistant calls cost from its own call history;
+    // Telnyx's invoice is the truth. Amounts are US cents, per day or month in America/Los_Angeles.
     "ASSISTANT_CENTS_PER_MINUTE": "5.7",
     "DAILY_LIMIT_CENTS": "300",
     "MONTHLY_LIMIT_CENTS": "2500",

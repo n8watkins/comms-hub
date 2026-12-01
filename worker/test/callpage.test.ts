@@ -4,7 +4,7 @@ import { callMedia, parseRange, renderCallPage } from "../src/callpage";
 import type { CallRow } from "../src/calls";
 import { BRAND_PATH, iconBytes } from "../src/lines";
 import { AUDIO_PATH, CALL_PAGE_PATH, buildCallLink, buildLink, verifyCallLink } from "../src/links";
-import { FakeTelnyx, TEST_LINK_SECRET, makeEnv, makeKeys, makeWorker, resetDb } from "./helpers";
+import { FakeTelnyx, TEST_LINK_SECRET, makeEnv, makeKeys, makeWorker, resetDb, tamperSignature } from "./helpers";
 
 const ORIGIN = "https://hub.example.test";
 let telnyx: FakeTelnyx;
@@ -183,10 +183,7 @@ describe("GET /calls/...", () => {
     const good = (await view())!;
     const expired = await view("sess-1", 10, Math.floor(Date.now() / 1000) - 100);
     const missingCall = await view("no-such-call");
-    const parts = good.split("/");
-    // Change the first character: the last base64 character can carry unused bits, so changing it
-    // sometimes decodes to the same signature and the test would flake.
-    const tampered = `${parts.slice(0, -1).join("/")}/${parts.at(-1)!.replace(/^./, (c) => (c === "A" ? "B" : "A"))}`;
+    const tampered = tamperSignature(good);
     const audioWithViewSig = good.replace("/calls/", "/audio/");
     const others = [expired, missingCall, tampered, audioWithViewSig, `${ORIGIN}${CALL_PAGE_PATH}/`, `${ORIGIN}${CALL_PAGE_PATH}/sess-1/abc/def`, `${ORIGIN}${CALL_PAGE_PATH}/sess-1/1/2/3`];
     const bodies = new Set<string>();

@@ -5,7 +5,7 @@ import { buildGoogleLink, signLink, verifyGoogleLink } from "../src/links";
 import { createGoogleClient, GoogleError } from "../src/google/client";
 import { createTelnyxClient } from "../src/telnyx";
 import { FakeGoogle } from "./googlefake";
-import { FakeTelnyx, makeEnv, makeKeys, resetDb, TEST_LINK_SECRET } from "./helpers";
+import { FakeTelnyx, makeEnv, makeKeys, resetDb, tamperSignature, TEST_LINK_SECRET } from "./helpers";
 import { createHmac } from "node:crypto";
 
 const ORIGIN = "https://hub.example.test";
@@ -120,7 +120,7 @@ describe("the one-time consent flow", () => {
 
   it("refuses a connect link that is invalid, expired or made for another action", async () => {
     const good = await connectLink();
-    expect((await worker.fetch(new Request(good.href.slice(0, -2) + "AA"), testEnv)).status).toBe(400);
+    expect((await worker.fetch(new Request(tamperSignature(good.href)), testEnv)).status).toBe(400);
     const old = new URL((await buildGoogleLink(ORIGIN, TEST_LINK_SECRET, "connect", "owner", 10, Math.floor(Date.now() / 1000) - 100))!);
     expect((await worker.fetch(new Request(old), testEnv)).status).toBe(400);
     const other = new URL((await buildGoogleLink(ORIGIN, TEST_LINK_SECRET, "confirm", "owner", 3600))!.replace("/confirm/", "/connect/"));

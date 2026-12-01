@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeState, encodeState } from "../src/events";
 import { addBlock } from "../src/blocklist";
 import { periodsAt } from "../src/limits";
@@ -12,12 +12,20 @@ let testEnv: Env;
 let worker: ReturnType<typeof makeWorker>;
 
 beforeEach(async () => {
+  // A fixed afternoon in Los Angeles: "today" and "this month" never change between seeding a call and
+  // checking the limits, whatever time the suite runs.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.UTC(2026, 11, 15, 22, 0));
   await resetDb();
   keys = await makeKeys();
   telnyx = new FakeTelnyx();
   sent = [];
   testEnv = makeEnv(keys, sent);
   worker = makeWorker(telnyx);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 async function send(event: unknown, e: Env = testEnv): Promise<Response> {

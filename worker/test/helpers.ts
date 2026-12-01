@@ -189,6 +189,17 @@ export async function signedRequest(keys: TestKeys, path: string, body: unknown,
 }
 
 /**
+ * The same signed link with a wrong signature (its last path segment). The FIRST character is changed:
+ * the last base64 character can carry unused bits, and a link whose signature already ends in the
+ * replacement would come back unchanged, so changing the end flakes about once in a thousand runs.
+ */
+export function tamperSignature(url: string): string {
+  const parts = url.split("/");
+  const sig = parts.pop() ?? "";
+  return [...parts, sig.replace(/^./, (c) => (c === "A" ? "B" : "A"))].join("/");
+}
+
+/**
  * Empties every table the migrations created, read from the schema itself, so a table added by a new
  * migration is never left holding rows from an earlier test. The migrations' own bookkeeping stays.
  */

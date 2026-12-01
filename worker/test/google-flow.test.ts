@@ -5,7 +5,7 @@ import { buildGoogleLink, GOOGLE_PATH } from "../src/links";
 import { createTelnyxClient } from "../src/telnyx";
 import { zonedTimeToUtc } from "../src/google/time";
 import { FakeGoogle, fakePerson } from "./googlefake";
-import { FakeTelnyx, makeEnv, makeKeys, resetDb, signedRequest, TEST_LINK_SECRET, type SentEmail, type TestKeys } from "./helpers";
+import { FakeTelnyx, makeEnv, makeKeys, resetDb, signedRequest, tamperSignature, TEST_LINK_SECRET, type SentEmail, type TestKeys } from "./helpers";
 
 const ORIGIN = "https://hub.example.test";
 // Monday 2026-12-07, 10:00 in Los Angeles.
@@ -25,7 +25,9 @@ function setup(vars: Partial<Env> = {}): void {
     makeClient: (e) => createTelnyxClient({ apiKey: e.TELNYX_API_KEY, fetch: new FakeTelnyx().fetch }),
     makeGoogle: () => google.client(),
   });
-  testEnv = makeEnv(keys, sent, {}, { GOOGLE_CLIENT_ID: "client-id", GOOGLE_CLIENT_SECRET: "client-secret", GOOGLE_REFRESH_TOKEN: "refresh-token", ...vars });
+  // The longest lookup budget, so a refresh that should finish in time does so also on a loaded machine;
+  // the test of a slow Google sets its own short budget.
+  testEnv = makeEnv(keys, sent, {}, { GOOGLE_CLIENT_ID: "client-id", GOOGLE_CLIENT_SECRET: "client-secret", GOOGLE_REFRESH_TOKEN: "refresh-token", CONTACTS_LOOKUP_BUDGET_MS: "5000", ...vars });
 }
 
 beforeEach(async () => {
@@ -541,7 +543,7 @@ describe("owner links", () => {
     const id = await pendingBooking();
     const url = await link("confirm", id);
     expect((await getPage(new URL(url.href.replace("/confirm/", "/decline/")))).status).toBe(400);
-    expect((await postPage(new URL(`${url.href.slice(0, -2)}AA`))).status).toBe(400);
+    expect((await postPage(new URL(tamperSignature(url.href)))).status).toBe(400);
     const old = new URL((await buildGoogleLink(ORIGIN, TEST_LINK_SECRET, "confirm", id, 10, Math.floor(NOW / 1000) - 100))!);
     const res = await postPage(old);
     expect(res.status).toBe(400);

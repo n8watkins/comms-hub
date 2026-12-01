@@ -9,6 +9,7 @@ The professional number points at a Telnyx Voice API (Call Control) application.
 Telnyx sends every call event to this Worker as signed JSON, and the Worker answers by issuing Call Control commands.
 If Telnyx's spam screening flagged the call, the Worker answers, speaks a short voicemail greeting, records a message of at most two minutes with a beep, and hangs up.
 Every other call is answered with the AI assistant (Hazel) attached.
+When human-first routing is switched on (`RING_MODE`), the owner's phone app and cell ring first, and the assistant answers only when nobody accepts.
 If the assistant cannot start, the call falls back to the same voicemail, so the caller is never left in silence.
 Each call is written to a D1 table with its caller, time, screening result, route, final status, duration, recording and end reason.
 After each assistant call, Telnyx posts a summary (an "insight"), and the Worker emails it to the owner once.
@@ -25,7 +26,8 @@ On `call.initiated` the Worker checks, in this order:
 1. Blocked number: the call is rejected without being answered.
 2. Spam flag: voicemail.
 3. Spending limit: voicemail, with `fallback_reason` `daily_limit` or `monthly_limit`.
-4. Otherwise: the assistant.
+4. Human-first (only when `RING_MODE` is not `off`): ring the owner's phone app and/or cell, see "Ringing the owner first".
+5. Otherwise, or when nobody accepts: the assistant.
 
 ### Block list
 
@@ -91,7 +93,7 @@ Check the real spending in the Telnyx portal, and adjust the rate if it drifts.
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value.
-The checks are `d1`, `migrations` (the guardrail tables exist), `email_binding`, `limits_config` (the three variables are usable numbers) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (the guardrail tables exist), `email_binding`, `limits_config` (the three variables are usable numbers), `ring_config` (the human-first variables are usable and the phones `RING_MODE` names have their secrets) and one entry per required secret (present and not empty).
 The status is 200 when everything passes and 503 otherwise.
 The failover Worker calls it every five minutes.
 
@@ -99,6 +101,195 @@ The failover Worker calls it every five minutes.
 
 If this Worker is down, Telnyx can send the same events to a second, tiny Worker.
 It lives in `../failover` and has its own README.
+It never rings the owner: it ignores every event of the human-first legs (tested in `../failover/test/ring-events.test.ts`).
+
+## Ringing the owner first
+
+The owner's decision: ring his phone app first; if the app does not answer, ring his cell as a backup with "press 1 to accept", so carrier voicemail can never take the call; then the AI receptionist.
+This is switched off by default (`RING_MODE` `off`), and then every call behaves exactly as before.
+
+### What happens on a call
+
+1. `call.initiated` passes the block list, the spam flag and the spending limit as before.
+2. The caller's leg is not answered.
+   The caller keeps hearing ringback, is not billed as an assistant call, and cannot reach anyone's voicemail.
+3. App step: the Worker dials `APP_SIP_URI` (Dial, `POST /calls`) for `RING_APP_SECS` seconds.
+   When the app answers, the Worker bridges the app's leg to the caller.
+4. Cell step: the Worker dials `OWNER_CELL` for `RING_CELL_SECS` seconds.
+   When the cell answers, it hears "Call for Nathan Watkins. Press 1 to accept." (`gather_using_speak`, one digit, a five second wait, played at most twice).
+   Only a 1 bridges the call.
+   Any other key, no key, or a voicemail greeting (which cannot press 1) hangs the cell leg up.
+5. When nobody accepts, the caller is answered with the assistant attached, exactly as before, including the voicemail fallback when the assistant cannot start.
+
+A step is skipped when its secret is missing or malformed (logged as `config_missing` or `config_error`, and `ring_config` fails in `/health/deep`).
+`app_then_cell` with only `OWNER_CELL` set rings only the cell.
+A phone that cannot be dialed at all (the Dial command fails) is skipped at once.
+The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`.
+Without D1 a ringing leg could not be found again to cancel it, so the call goes straight to the assistant instead.
+
+When a human accepts, the AI is not involved: no assistant, no transcript, no summary email.
+The call row gets route `human`, `answered_by` (`app` or `cell`), `app_ring_secs` and `cell_ring_secs`, and the usual final status and duration from the caller's `call.hangup`.
+Human-answered calls are not recorded.
+
+### Every leg ends with the other side
+
+- The caller hangs up while a phone rings or the prompt plays: the caller's `call.hangup` names the ringing leg (in its `client_state`, set with `client_state_update`, or in `calls.human_leg_control_id` when that is missing), and the Worker hangs that leg up at once.
+- The owner hangs up after the bridge: the Worker also hangs up the caller's leg, so it is never left connected to nobody.
+- The caller hangs up after the bridge: the owner's leg is hung up too (Telnyx also ends a bridged leg by default).
+- The owner's leg fails after the bridge: the caller's leg is hung up as above, and the assistant does not take over.
+- A leg answered just as the caller left: the bridge fails, the leg is hung up, and nothing else rings.
+
+### Ordering and duplicates
+
+Only one event moves a call to its next step: the `call.hangup` of a leg that was never bridged.
+Before ringing the next phone or answering with the assistant, the Worker checks that this leg is still the current one, that the call has no route yet and is not completed (D1), and that the caller's leg is still alive (`GET /calls/{call_control_id}`).
+If neither D1 nor Telnyx can tell, it carries on: ringing once more is better than leaving a caller with nobody to answer.
+So a repeated event, a late end of an earlier leg, or a hang-up racing an answer cannot ring a phone twice or attach the assistant twice.
+Every command carries a `command_id` (`ring-app-<session>`, `ring-cell-<session>`, `ring-gate-<session>`, `bridge-<session>`, `ring-cancel-<session>`), and the existing `events` table skips a repeated delivery.
+The owner's legs keep their state in `client_state` (`h_ring`, `h_gate`, `h_live`) and never get a call row of their own; the caller's leg carries `h_wait` while a phone rings.
+If D1 fails while a phone rings, the call still completes from `client_state` alone.
+
+### How long the caller waits
+
+The ring times are clamped to 5 to 45 seconds each.
+With the defaults the longest wait before the assistant answers is about 15 (app) + 20 (cell) + up to about 16 seconds of prompt (two plays of about 3 seconds and two 5 second waits), so under a minute.
+The hard ceiling is about 45 + 45 + 16 seconds.
+How long an unanswered inbound leg may wait is not documented by Telnyx; the bound above keeps it short.
+The Call Control application's "first command timeout" must stay off; the setup script checks it.
+
+### The design, and what was rejected
+
+The Worker uses Dial (`POST /calls`) for a new leg and `bridge`, not `transfer`.
+
+- Dial plus bridge keeps the Worker in control after a no-answer: the leg ends with `call.hangup` (`hangup_cause` `timeout`, `user_busy`, `call_rejected` and so on), and the waiting caller is untouched.
+  The Dial reference: "If the timeout is reached before an answer is received, the call will hangup and a `call.hangup` webhook with a `hangup_cause` of `timeout` will be sent." ([Dial](https://developers.telnyx.com/api-reference/call-commands/dial))
+- It is the pattern of Telnyx's own "find me, follow me" tutorial: "Allow the incoming call to be parked. Execute dial function to the user's PSTN number. Present an IVR allowing them to Accept or Reject the call", and on "Press 1 to Accept the Call - The Parked Call and this Dialed call will now be Bridged." ([IVR demo](https://developers.telnyx.com/docs/voice/programmable-voice/ivr-demo))
+  The tutorial issues `bridge` on the dialed leg with the parked caller's call control id, as this Worker does.
+- Only Dial lets the Worker speak to the cell before connecting: the "press 1" gate needs an answered leg that is not yet bridged.
+- `transfer` was rejected.
+  It would also keep the caller ("If the transfer is unsuccessful, a `call.hangup` webhook for the other call (Leg B) will be sent indicating that the transfer could not be completed. The original call will remain active and may be issued additional commands", Transfer in the [OpenAPI](https://raw.githubusercontent.com/team-telnyx/openapi/master/openapi/spec3.json)), but it connects the moment the far end answers, so a carrier voicemail would take the call, and it is billed "Call transfer $0.10 per invocation" ([pricing](https://telnyx.com/pricing/call-control)).
+- Dial's `link_to`, `bridge_intent` and `bridge_on_answer` were not used: `bridge_on_answer` would skip the gate, and a shared call session id would mix the owner's legs into the caller's call row.
+- A TeXML `<Dial>` can ring several numbers at once, but it would move the call out of this Call Control application; sequential ringing is what the owner asked for.
+- Answering machine detection was not used.
+  Its standard mode decides "machine" after a long silence (`initial_silence_millis`, default 3.5 seconds), which is what an owner does while listening to the prompt, so it could hang up on him.
+  The press-1 gate already stops any voicemail, and AMD would cost "$0.002 per call".
+
+Caller id: the legs show the caller's own number, with `diversion` set to the professional number.
+The Dial reference: "`diversion`: The `to` number of an active inbound call ... If such a call exists, the `from` number is treated as verified (since it is already on an active inbound call to you) and can be used as the caller id for this outbound call."
+Without that, Telnyx only accepts its own or verified numbers as caller id ("Only Verified Numbers are eligible to be used as the Caller ID for outgoing calls through Telnyx", [verified numbers](https://support.telnyx.com/en/articles/6988813-verified-numbers)).
+A caller without a usable number (anonymous, not E.164) shows the professional number instead.
+If a real call shows the cell refusing the caller's number, set `CELL_CALLER_ID` to `line` to show the professional number.
+
+The app's SIP address is the telephony credential's SIP username at `sip.telnyx.com`.
+The WebRTC demo docs: "dial `[xxx]@sip.telnyx.com` where `xxx` is the `sip_username` of the telephony credential of the first client. It starts with `gencred`." ([demo app](https://developers.telnyx.com/docs/voice/webrtc/js-sdk/demo-app))
+So `APP_SIP_URI` is `sip:gencred...@sip.telnyx.com`.
+
+### Which legs are billed
+
+From Telnyx's pricing pages, pay as you go, as read on 2026-11-30 ([Voice API](https://telnyx.com/pricing/call-control), [SIP trunking](https://telnyx.com/pricing/elastic-sip)); rates "may vary by destination and volume tier":
+
+- Make outbound calls: "$0.002 per minute", plus the SIP trunking fee for outbound calls (local: "Starting at $0.005 per minute").
+- Local number (inbound): "$0.002 per minute", plus the SIP trunking fee for inbound calls (local: "Starting at $0.0032 per minute").
+- Browser/app calling: "$0.002 per minute".
+- Call transfer: "$0.10 per invocation".
+- Answering machine detection, standard: "$0.002 per call".
+- Telnyx text to speech: "$0.000003 per character".
+
+| Path | Billed |
+| --- | --- |
+| App answers | The caller's inbound leg from the bridge, and the app leg from its answer (browser/app calling). |
+| Cell answers and presses 1 | The caller's inbound leg from the bridge, and the outbound cell leg from the moment the cell answered (so the prompt seconds too), plus the prompt's text to speech (about 45 characters per play). |
+| Cell answers but does not press 1 (or its voicemail answers) | The outbound cell leg for those seconds and the prompt's speech; then the assistant path. |
+| Nobody answers | Nothing for the ringing legs (assumed, see below); then the assistant path exactly as today. |
+| Today's assistant path | Unchanged: the inbound leg and the assistant minutes. |
+
+`transfer` is never used, so the $0.10 per transfer does not apply, and AMD is not requested.
+The pricing pages do not say whether an unanswered outbound leg or a `bridge` costs anything; calls are normally billed from their answer.
+The outbound voice profile has a Telnyx-enforced daily spending cap of 5 USD (see the setup script).
+The Worker's own spending-limit estimate counts only `assistant` calls, so human-answered calls never push callers to voicemail.
+
+### What Telnyx needs
+
+Run once, after reading it: `pass-env run -- node scripts/telnyx-setup-calling.mjs [--android-push-credential <id>]`.
+It is idempotent (everything is found by name) and reads everything back; every line must say `OK`.
+
+1. An outbound voice profile, "N8 Builds Outbound": US only, enabled, with a daily spending cap.
+   The Worker cannot dial out without one.
+   The call center guide: "Outbound calls must be enabled for the TeXML Application to forward incoming calls to your agents' SIP Connections. Outbound calls are configured with an Outbound Voice Profile" ([call center](https://developers.telnyx.com/docs/voice/programmable-voice/call-center)).
+2. That profile attached to the Call Control application "N8 Builds Calls" (`outbound.outbound_voice_profile_id`).
+3. A credential SIP connection for the app, "N8 Builds App", with the same profile and `sip_uri_calling_preference` `internal` ("allow only calls that are originated on any Connections under your account").
+   Its own user name and password are required by the API but unused; the script makes random ones and never prints them.
+4. A telephony credential, "N8 Builds Phone App", on that connection.
+   The script prints its SIP username and the matching `APP_SIP_URI`, never its password.
+   The password can be read again later: `GET /v2/telephony_credentials/{id}` returns `sip_password` (OpenAPI schema `TelephonyCredential`).
+   So the script has a `password` command that writes only the password, and only into a pipe: `pass-env run -- node scripts/telnyx-setup-calling.mjs password | pass-env set comms-hub/APP_SIP_PASSWORD`.
+   Telnyx also offers short-lived login tokens for a credential (`POST /v2/telephony_credentials/{id}/token`); which one the app uses is for the app's lane.
+5. With `--android-push-credential <id>`: the Android push credential (uploaded in the portal or with `POST /v2/mobile_push_credentials`) attached to the connection as `android_push_credential_id`.
+
+None of these has a price of its own on Telnyx's pricing pages.
+What costs money is the calls placed through them, listed above.
+
+### Settings
+
+| Name | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `RING_MODE` | var | `off` | `off`, `app`, `app_then_cell` or `cell`. Anything else is `off` (logged). |
+| `RING_APP_SECS` | var | `15` | How long the app rings, 5 to 45. |
+| `RING_CELL_SECS` | var | `20` | How long the cell rings, 5 to 45. Keep it shorter than the carrier's own voicemail delay. |
+| `QUIET_START`, `QUIET_END` | var | `21:00`, `08:00` | No ringing in this window, America/Los_Angeles, 24-hour `HH:MM`. Equal values mean never quiet. |
+| `DND` | var | `off` | `on` skips ringing always. |
+| `CELL_CALLER_ID` | var | `caller` | `caller` shows the caller's number on the cell, `line` the professional number. |
+| `RING_PROMPT_VOICE` | var | empty | The prompt's voice; empty means the receptionist's voice. |
+| `APP_SIP_URI` | secret, optional | none | The app's SIP address, `sip:<sip_username>@sip.telnyx.com`. |
+| `OWNER_CELL` | secret, optional | none | The owner's cell number, E.164. |
+
+The two secrets are optional, so they are not in `secrets.required` and `worker-deploy-with-secrets.mjs` does not send them.
+Set each once: `cd worker && pass-env pipe comms-hub/OWNER_CELL -- npx wrangler secret put OWNER_CELL` (and the same for `APP_SIP_URI`).
+
+### Switching it on
+
+1. Apply migration 0004: `npx wrangler d1 migrations apply comms-hub-calls --remote`.
+   It rebuilds `calls` (same rows) so that `route` may be `human`, and adds four columns; the running code keeps working against it.
+2. Deploy this Worker with `RING_MODE` still `off`; nothing changes for callers.
+3. Run `scripts/telnyx-setup-calling.mjs` and store the secrets as above.
+4. Set `RING_MODE` (start with `cell` until the app is ready), deploy, and check that `/health/deep` reports `ring_config: true`.
+5. To switch it off again, set `RING_MODE` to `off` (or `DND` to `on`) and deploy.
+
+### Test with real calls
+
+These cannot be tested without a real call.
+Watch `npx wrangler tail` and check the row each time with `SELECT route, answered_by, app_ring_secs, cell_ring_secs, status, duration_secs FROM calls ORDER BY received_at DESC LIMIT 1`.
+
+1. Set `RING_MODE` to `cell` and call the professional number from another phone.
+   The caller must hear ringback, the cell must show the caller's number, answering must play the prompt, and pressing 1 must connect the two.
+   Talk, then hang up on the cell side: the caller's line must drop too.
+   The row must say `human` and `cell`.
+   If the cell shows nothing or the call fails at once, look for a `ring_not_accepted` log with `sip` 403 and switch `CELL_CALLER_ID` to `line`.
+2. Call again, answer the cell and press 2: the cell must hang up and the caller must reach the assistant.
+   The row must say `assistant`, with `cell_ring_secs`.
+3. Call again and let the cell ring out: after `RING_CELL_SECS` the assistant must answer.
+   Check that the carrier's voicemail never picked up first.
+4. Call again, answer the cell and stay silent: after two prompts the cell must hang up and the assistant must answer.
+5. Call again and hang up the calling phone while the cell rings: the cell must stop ringing within a second or two, and nothing else may ring.
+6. With the app installed, set `RING_MODE` to `app_then_cell`.
+   Answer in the app: connected at once, no prompt, and the row says `app`.
+   Then decline in the app: the cell must ring next.
+   Then with the app signed out or the phone off: the cell must ring after the app's ring time at most.
+7. Check that the bridge answered the caller: the `events` table must show `call.answered` for the caller's leg after the bridge.
+8. Set `DND` to `on`: the assistant must answer at once.
+
+### Not settled by the documentation
+
+- What the caller hears while their leg waits unanswered.
+  The release notes say "Parked calls provide a ringback to the caller" for parked outbound calls; for an inbound call the caller's own carrier plays ringback until the call is answered, which only a real call can confirm.
+- How long Telnyx keeps an unanswered inbound leg waiting; not documented, so the wait is bounded as above.
+- Whether `bridge` may be sent to a caller's leg that was never answered.
+  The Answer reference says "You must issue this command before executing subsequent commands on an incoming call", but Telnyx's own tutorial bridges the parked, unanswered caller, and `bridge` has `play_ringtone` "if the call you want to bridge with has not yet been answered".
+  If a real call shows the bridge refused, the leg is hung up and the caller gets the assistant, never silence.
+- Whether `client_state_update` works on an unanswered inbound leg. If not, it is logged (`ring_state_update_failed`) and D1 is used to cancel.
+- Whether a Dial to the app's SIP address needs `sip_uri_calling_preference` on its connection; the script sets `internal`, the narrowest setting that allows it.
+- Whether an unanswered leg is billed, and the exact SIP causes the app gives for declined, unregistered and push-timeout cases. Every cause is treated the same: next step.
+- Whether `wrangler deploy --secrets-file` (used by `worker-deploy-with-secrets.mjs`) keeps secrets not in the file, such as `APP_SIP_URI` and `OWNER_CELL`. Check `npx wrangler secret list` after such a deploy.
 
 ## Emails, call page and recordings
 
@@ -200,6 +391,12 @@ State between events travels in `client_state` (base64 JSON with the call contro
 | `call.conversation.created` / `.ended` | Stores the conversation id and why it ended. On `.ended` it also stores the transcript. |
 | `call.hangup` | Stores the final status, duration and hangup cause. |
 | `call.speak.ended` after the failover Worker's apology | `hangup`. |
+| `call.initiated` (incoming, `RING_MODE` on) | After the guardrails: Dial the first phone, `client_state_update` on the caller's leg. No answer yet. |
+| `call.answered` (owner's leg) | App: `bridge`. Cell: `gather_using_speak` with the prompt. |
+| `call.gather.ended` (cell prompt) | A 1: `bridge`. Anything else: `hangup` of the cell leg. |
+| `call.hangup` (owner's leg, never bridged) | Dial the next phone, or `answer` the caller with the assistant. |
+| `call.hangup` (owner's leg, bridged) | `hangup` of the caller's leg. |
+| `call.hangup` (caller's leg while a phone rings) | `hangup` of the ringing leg. |
 
 Every command carries a `command_id`, such as `answer-<session id>`, so a repeated event cannot repeat a command.
 Telnyx only guarantees that for 60 seconds, so a redelivery much later could repeat a harmless command.
@@ -244,6 +441,8 @@ If none match, the most recent assistant call from the last three hours without 
 The migration `migrations/0003_transcripts_recordings.sql` adds `transcript_messages` and `call_recordings`, and three columns on `calls`: `caller_name` (the caller id name from `call.initiated`), `voicemail_claimed_at` and `voicemail_emailed_at`.
 It only adds to the schema.
 
+The migration `migrations/0004_ring_human_first.sql` rebuilds `calls` (same columns and rows, as 0002 did) so that `route` may also be `human`, and adds `answered_by`, `app_ring_secs`, `cell_ring_secs` and `human_leg_control_id` (see "Ringing the owner first").
+
 ## Secrets and variables
 
 The secrets are Worker secrets.
@@ -262,6 +461,7 @@ A deploy fails while one of them is missing.
 | `HEALTH_TOKEN` | Bearer token for `GET /health/deep`. The failover Worker needs the same value. Create it with `pass-env generate comms-hub/HEALTH_TOKEN`. |
 
 The variables `ASSISTANT_CENTS_PER_MINUTE`, `DAILY_LIMIT_CENTS` and `MONTHLY_LIMIT_CENTS` are plain values in `wrangler.jsonc` (see the spending limit above).
+The human-first variables and the two optional secrets `APP_SIP_URI` and `OWNER_CELL` are listed under "Ringing the owner first".
 
 Bindings: `DB` (D1), `EMAIL` (Cloudflare Email Sending) and `RECORDINGS` (R2 bucket `comms-hub-recordings`, see Retention).
 No new secret is needed: the links use `LINK_SECRET`, the cost line uses `ASSISTANT_CENTS_PER_MINUTE`, and the assistant's name is the plain variable `ASSISTANT_NAME`.

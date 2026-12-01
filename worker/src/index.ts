@@ -6,6 +6,7 @@ import { handleDeepHealth } from "./health";
 import { handleInsight } from "./insights";
 import { AUDIO_PATH, CALL_PAGE_PATH, LINK_PATH } from "./links";
 import { readLimitConfig } from "./limits";
+import { readRingConfig } from "./ring";
 import { parseInsightEvent } from "./summary";
 import { createTelnyxClient, type TelnyxClient } from "./telnyx";
 
@@ -73,6 +74,7 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
         origin,
         linkSecret: env.LINK_SECRET,
         assistantName: env.ASSISTANT_NAME,
+        ring: readRingConfig(env, log),
         background,
         log,
       },

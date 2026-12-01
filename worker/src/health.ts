@@ -3,6 +3,7 @@
 // check and never a secret value. The bearer token is HEALTH_TOKEN.
 
 import { limitConfigValid } from "./limits";
+import { ringConfigValid } from "./ring";
 
 const encoder = new TextEncoder();
 
@@ -45,6 +46,8 @@ export async function handleDeepHealth(request: Request, env: Env): Promise<Resp
     migrations: (await tryQuery(env.DB, "SELECT 1 FROM blocked_numbers LIMIT 1")) && (await tryQuery(env.DB, "SELECT 1 FROM limit_alerts LIMIT 1")),
     email_binding: typeof (env.EMAIL as { send?: unknown } | undefined)?.send === "function",
     limits_config: limitConfigValid(env),
+    // Human-first routing: the variables are usable and the mode's phones have their secrets.
+    ring_config: ringConfigValid(env),
   };
   for (const name of REQUIRED_SECRETS) checks[name] = typeof env[name] === "string" && env[name].length > 0;
   const ok = Object.values(checks).every(Boolean);

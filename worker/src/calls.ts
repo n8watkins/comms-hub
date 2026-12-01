@@ -4,9 +4,11 @@
 // session id and each column keeps its first value (identity, screening, route) or its latest
 // non-empty value (status details, recording), with `status` only moving forward.
 
-export type Route = "assistant" | "voicemail" | "blocked";
+export type Route = "assistant" | "voicemail" | "blocked" | "human";
 export type ScreeningLabel = "flagged" | "clear";
 export type CallStatus = "initiated" | "answered" | "completed";
+/** Which of the owner's phones took a call on the `human` route. */
+export type HumanDevice = "app" | "cell";
 
 export interface CallPatch {
   callControlId?: string | null;
@@ -31,6 +33,10 @@ export interface CallPatch {
   recordingEndedAt?: string | null;
   recordingSecs?: number | null;
   callerName?: string | null;
+  answeredBy?: HumanDevice | null;
+  appRingSecs?: number | null;
+  cellRingSecs?: number | null;
+  humanLegControlId?: string | null;
 }
 
 function nowIso(): string {
@@ -69,14 +75,19 @@ const LATEST_COLUMNS = [
   "recording_started_at",
   "recording_ended_at",
   "recording_secs",
+  "answered_by",
+  "app_ring_secs",
+  "cell_ring_secs",
+  "human_leg_control_id",
 ];
 
 const UPSERT = `
 INSERT INTO calls (
   call_session_id, call_control_id, call_leg_id, from_number, to_number, direction, started_at, received_at,
   screening, screening_signal, route, status, answered_at, ended_at, duration_secs, hangup_cause, hangup_source,
-  conversation_id, end_reason, recording_url, recording_started_at, recording_ended_at, recording_secs, updated_at, caller_name
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?8, ?24)
+  conversation_id, end_reason, recording_url, recording_started_at, recording_ended_at, recording_secs, updated_at, caller_name,
+  answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?8, ?24, ?25, ?26, ?27, ?28)
 ON CONFLICT(call_session_id) DO UPDATE SET
   ${FIRST_COLUMNS.map(keepFirst).join(",\n  ")},
   status = CASE WHEN ${rank("excluded.status")} > ${rank("calls.status")} THEN excluded.status ELSE calls.status END,
@@ -112,6 +123,10 @@ export async function upsertCall(db: D1Database, callSessionId: string, patch: C
       patch.recordingEndedAt ?? null,
       patch.recordingSecs ?? null,
       patch.callerName ?? null,
+      patch.answeredBy ?? null,
+      patch.appRingSecs ?? null,
+      patch.cellRingSecs ?? null,
+      patch.humanLegControlId ?? null,
     )
     .run();
 }
@@ -165,10 +180,13 @@ export interface CallRow {
   screening: ScreeningLabel | null;
   route: Route | null;
   fallback_reason: string | null;
+  status: CallStatus | null;
+  answered_by: HumanDevice | null;
+  human_leg_control_id: string | null;
 }
 
 const CALL_COLUMNS =
-  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason";
+  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, human_leg_control_id";
 
 export async function getCall(db: D1Database, callSessionId: string): Promise<CallRow | null> {
   return db.prepare(`SELECT ${CALL_COLUMNS} FROM calls WHERE call_session_id = ?1`).bind(callSessionId).first<CallRow>();

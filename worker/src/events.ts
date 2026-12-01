@@ -23,16 +23,20 @@ import {
   markEventSeen,
   markVoicemailFallback,
   getCall,
+  parseTranscript,
+  saveTranscript,
   upsertCall,
   type CallPatch,
   type Route,
 } from "./calls";
+import { copyRecording } from "./recordings";
 import { detectSpamFlag, payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
+import { emailVoicemail } from "./voicemail";
 
 export const VOICEMAIL_GREETING =
-  "You've reached Nathan Watkins. Please leave a message after the tone. This call is recorded.";
-// The same voice Juno uses (assistant/receptionist.json), so the line sounds like one system.
+  "You've reached Nathan Watkins. Please leave a message after the tone.";
+// The same voice the assistant uses (assistant/receptionist.json), so the line sounds like one system.
 export const VOICEMAIL_VOICE = "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877";
 export const VOICEMAIL_MAX_SECONDS = 120;
 
@@ -87,8 +91,17 @@ export interface EventDeps {
   client: TelnyxClient;
   assistantId: string;
   limits: LimitConfig;
-  /** Sends an owner email (spending-limit notices). */
+  /** Sends an owner email (spending-limit notices and the voicemail email). */
   sendMail: (email: AlertEmail) => Promise<void>;
+  /** The R2 bucket that keeps copies of the recordings. */
+  bucket: R2Bucket;
+  /** This Worker's own origin and the link secret, for the links in the voicemail email. */
+  origin: string;
+  linkSecret: string;
+  /** The ASSISTANT_NAME var as set (may be missing or empty). */
+  assistantName?: string;
+  /** Runs work after the event has been answered (`ctx.waitUntil`). It must never throw. */
+  background: (work: Promise<unknown>) => void;
   log: (event: string, data?: Record<string, unknown>) => void;
 }
 
@@ -204,6 +217,7 @@ async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: strin
         startedAt: str(p.start_time) ?? event.occurredAt,
         screening: screening.flagged ? "flagged" : "clear",
         screeningSignal: screening.signal,
+        callerName: str(p.caller_id_name),
         route: "blocked",
         status: "initiated",
       }),
@@ -259,6 +273,7 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     startedAt: str(p.start_time) ?? event.occurredAt,
     screening: screening.flagged ? "flagged" : "clear",
     screeningSignal: screening.signal,
+    callerName: str(p.caller_id_name),
     route,
     status: "initiated",
   };
@@ -347,6 +362,25 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
     }
   }
   if (isVoicemail && callControlId) await hangUp(deps, callControlId, sessionId ?? callControlId);
+
+  // After the hangup, and after this event is answered: keep a copy of the audio, and tell the owner
+  // about a voicemail. Neither can delay or fail the call.
+  if (sessionId) {
+    const publicUrls = (p.public_recording_urls ?? {}) as { mp3?: unknown; wav?: unknown };
+    const links = [urls.mp3, urls.wav, publicUrls.mp3, publicUrls.wav].map(str).filter((u): u is string => u !== null);
+    deps.background(
+      copyRecording({ db: deps.db, bucket: deps.bucket, client: deps.client, log: deps.log }, sessionId, links, str(p.recording_id)),
+    );
+    if (isVoicemail) {
+      deps.background(
+        emailVoicemail(
+          { db: deps.db, send: deps.sendMail, origin: deps.origin, linkSecret: deps.linkSecret, assistantName: deps.assistantName, log: deps.log },
+          sessionId,
+          secondsBetween(startedAt, endedAt),
+        ),
+      );
+    }
+  }
 }
 
 async function onHangup(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
@@ -375,7 +409,18 @@ async function onConversation(deps: EventDeps, event: CallEvent, sessionId: stri
       endReason: ended ? str(p.reason) : null,
     }),
   );
+  if (ended) await bestEffort(deps, "transcript", () => saveTranscript(deps.db, sessionId, parseTranscript(p.messages)));
+  // On a Call Control application the leg stays connected (and billed) after the assistant stops,
+  // for example on its silence timeout. Seen live on 2026-11-30: the caller sat in silence for 55
+  // seconds. So the Worker ends the call itself, unless the assistant handed the call to someone else.
+  const callControlId = str(p.call_control_id);
+  if (ended && callControlId && !CONVERSATION_CONTINUES.has(str(p.reason) ?? "")) {
+    await hangUp(deps, callControlId, sessionId);
+  }
 }
+
+/** Reasons for a conversation ending that mean the call goes on without the assistant. */
+const CONVERSATION_CONTINUES = new Set(["handoff", "transfer"]);
 
 async function onStartFailed(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
   const p = event.payload;

@@ -1,9 +1,11 @@
 import { authenticateTelnyx } from "./auth";
 import { handleBlocklistRoute } from "./blocklist";
+import { handleAudio, handleCallPage } from "./callpage";
 import { handleCallEvent, parseCallEvent } from "./events";
 import { handleDeepHealth } from "./health";
 import { handleInsight } from "./insights";
-import { LINK_PATH } from "./links";
+import { BRAND_PATH, handleBrandAsset } from "./lines";
+import { AUDIO_PATH, CALL_PAGE_PATH, LINK_PATH } from "./links";
 import { readLimitConfig } from "./limits";
 import { parseInsightEvent } from "./summary";
 import { createTelnyxClient, type TelnyxClient } from "./telnyx";
@@ -38,9 +40,20 @@ function parseJson(raw: string): unknown {
   }
 }
 
-async function handleEventsRoute(env: Env, deps: Deps, raw: string): Promise<Response> {
+/** The part of the Workers execution context this Worker uses. */
+type Background = Pick<ExecutionContext, "waitUntil">;
+
+async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: string, ctx: Background | undefined): Promise<Response> {
   const event = parseCallEvent(parseJson(raw));
   if (!event) return text(400, "unrecognised payload");
+  // Work that runs after the answer (the recording copy, the voicemail email). In a Worker it is handed
+  // to waitUntil; without a context (tests) it is awaited before the function returns.
+  const pending: Promise<unknown>[] = [];
+  const background = (work: Promise<unknown>): void => {
+    const safe = work.catch((error: unknown) => log("background_error", { type: event.type, message: String(error) }));
+    if (ctx) ctx.waitUntil(safe);
+    else pending.push(safe);
+  };
   try {
     const outcome = await handleCallEvent(
       {
@@ -49,13 +62,25 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string): Promise<Res
         assistantId: env.ASSISTANT_ID,
         limits: readLimitConfig(env),
         sendMail: async (email) => {
-          await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text });
+          await env.EMAIL.send({
+            to: env.EMAIL_TO,
+            from: { email: env.EMAIL_FROM, name: "Comms Hub" },
+            subject: email.subject,
+            text: email.text,
+            ...(email.html ? { html: email.html } : {}),
+          });
         },
+        bucket: env.RECORDINGS,
+        origin,
+        linkSecret: env.LINK_SECRET,
+        assistantName: env.ASSISTANT_NAME,
+        background,
         log,
       },
       event,
     );
     log("event", { type: event.type, id: event.id, outcome });
+    await Promise.all(pending);
     return text(200, outcome);
   } catch (error) {
     // 5xx makes Telnyx redeliver the event; command_id keeps the retry from repeating a command.
@@ -81,9 +106,9 @@ async function handleInsightRoute(env: Env, raw: string, origin: string): Promis
   }
 }
 
-export function createWorker(deps: Deps): { fetch: (request: Request, env: Env) => Promise<Response> } {
+export function createWorker(deps: Deps): { fetch: (request: Request, env: Env, ctx?: Background) => Promise<Response> } {
   return {
-    async fetch(request: Request, env: Env): Promise<Response> {
+    async fetch(request: Request, env: Env, ctx?: Background): Promise<Response> {
       const { pathname, origin } = new URL(request.url);
 
       if (pathname === "/health") {
@@ -91,6 +116,26 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env) 
       }
       if (pathname === "/health/deep") return handleDeepHealth(request, env);
       if (pathname === LINK_PATH) return handleBlocklistRoute(request, env);
+      if (pathname.startsWith(`${BRAND_PATH}/`)) return handleBrandAsset(request);
+      if (pathname.startsWith(`${CALL_PAGE_PATH}/`) || pathname.startsWith(`${AUDIO_PATH}/`)) {
+        const pending: Promise<unknown>[] = [];
+        const pageDeps = {
+          db: env.DB,
+          bucket: env.RECORDINGS,
+          client: deps.makeClient(env),
+          linkSecret: env.LINK_SECRET,
+          assistantName: env.ASSISTANT_NAME,
+          centsPerMinute: readLimitConfig(env).centsPerMinute,
+          background: (work: Promise<unknown>) => {
+            if (ctx) ctx.waitUntil(work);
+            else pending.push(work);
+          },
+          log,
+        };
+        const response = pathname.startsWith(`${CALL_PAGE_PATH}/`) ? await handleCallPage(request, pageDeps) : await handleAudio(request, pageDeps);
+        await Promise.all(pending);
+        return response;
+      }
       if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight") return text(404, "not found");
       if (request.method !== "POST") return text(405, "method not allowed");
 
@@ -102,7 +147,7 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env) 
         log("auth_failed", { route: pathname, reason: auth.reason });
         return text(401, "unauthorized");
       }
-      return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw) : handleInsightRoute(env, raw, origin);
+      return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw, origin, ctx) : handleInsightRoute(env, raw, origin);
     },
   };
 }

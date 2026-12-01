@@ -8,10 +8,13 @@ It is the first piece of the Comms Hub call-handling layer.
 The professional number points at a Telnyx Voice API (Call Control) application.
 Telnyx sends every call event to this Worker as signed JSON, and the Worker answers by issuing Call Control commands.
 If Telnyx's spam screening flagged the call, the Worker answers, speaks a short voicemail greeting, records a message of at most two minutes with a beep, and hangs up.
-Every other call is answered with the AI assistant (Juno) attached.
+Every other call is answered with the AI assistant (Hazel) attached.
 If the assistant cannot start, the call falls back to the same voicemail, so the caller is never left in silence.
 Each call is written to a D1 table with its caller, time, screening result, route, final status, duration, recording and end reason.
 After each assistant call, Telnyx posts a summary (an "insight"), and the Worker emails it to the owner once.
+After each voicemail, the Worker also emails the owner once, with a link to listen.
+Each recording is copied into the owner's own R2 bucket, and each assistant call's transcript is stored.
+A private page for each call shows the summary, the transcript and an audio player.
 Three guardrails sit around this flow: a manual block list, a daily and monthly spending limit, and a safety net for when this Worker is down.
 They are described in the next section.
 
@@ -75,6 +78,7 @@ A limit of `0` is honored and sends every call to voicemail.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `ASSISTANT_NAME` | `Hazel` | What the emails and the call page call the assistant ("answered by Hazel", the transcript label). Empty or missing reads "the assistant". |
 | `ASSISTANT_CENTS_PER_MINUTE` | `5.7` | Estimated cost of one assistant minute. |
 | `DAILY_LIMIT_CENTS` | `300` | Daily limit. |
 | `MONTHLY_LIMIT_CENTS` | `2500` | Monthly limit. |
@@ -96,6 +100,106 @@ The failover Worker calls it every five minutes.
 If this Worker is down, Telnyx can send the same events to a second, tiny Worker.
 It lives in `../failover` and has its own README.
 
+## Emails, call page and recordings
+
+### Summary email
+
+After an assistant call, Telnyx posts the insight (see `../scripts/telnyx-setup-routing.mjs` for its schema).
+The email is table-based HTML with inline styles and a plain-text alternative.
+Its only image is the line icon, served by this Worker; it loads nothing else.
+It reads, top to bottom:
+
+- a status strip: the line chip (icon and name, for example N8 Builds) and the local time, then one panel with what happened in plain words ("Message taken", "Hazel ended the call early", "Caller hung up", "Hit the time limit", "No one spoke") with the call length and the estimated cost;
+- the caller's name, then the caller type and organization, then the number;
+- "Flagged" on its own line with the flags as pills, most serious first;
+- the gist;
+- "Next step", with the "Block this number" button inside it when blocking is the advice;
+- the facts that were given;
+- "Still missing", when following up makes sense (not for a sales pitch, spam or a call to block);
+- "Listen" and "Read transcript" side by side, each offered only when the call has a recording or a transcript, and landing on that section of the call page;
+- "Block this number" as a quiet link, when it is not already the main action.
+
+"Hazel ended the call early" has a red panel so it stands out.
+The one filled button is Block (red) on a call the owner will probably block, and Read transcript (blue) otherwise; Listen is the filled one on a voicemail.
+The colors, type sizes and radii come from `src/tokens.ts`, shared with the call page; `test/tokens.test.ts` checks every text color against WCAG AA.
+The subject is `<Caller type>: <Name> (<Organization>) <very short gist>`, cut at a word boundary to about 70 characters.
+It starts with "Possible spam: " only when the summary says `is_spam` is true.
+A call where the caller said nothing gets "No message: silent call from <number>" and "Nothing to do".
+The facts table depends on the caller type.
+For a recruiter it has role, hiring company, where, type, pay, good times and how to reach them.
+For anyone else it has what they want, good times and how to reach them.
+A row the caller did not give is left out, and with no rows at all there is no table.
+The cost is the billed minutes (the length rounded up, at least one) times `ASSISTANT_CENTS_PER_MINUTE`.
+Summaries stored before the richer schema (fields `company`, `reason` and the old caller types) are still read and shown.
+Every field is untrusted text: links are removed, text is cut to a safe length and HTML is escaped, and the only links in an email are the ones this Worker signs.
+
+### Lines and the line icon
+
+The line a call came in on is found from the number that was called (`calls.to_number`) in `src/lines.ts`.
+Any number not listed in `LINE_BY_NUMBER` is N8 Builds; a second line (TechForPros) is an entry in `LINES` plus its number in `LINE_BY_NUMBER`.
+The icon is a 20 px chip image, served by this Worker at `/brand/n8builds-20.png` and `/brand/n8builds-40.png` (public, cached for a year).
+Emails use the 40 px file drawn at 20 px, because Gmail does not support `srcset`; Gmail fetches it through its image proxy.
+When images are off, the chip keeps its navy color and the name "N8 Builds", so the line is still clear.
+
+### Voicemail email
+
+When `call.recording.saved` arrives for a call on the voicemail route, the Worker emails the owner once.
+It opens with the same status strip as the summary email, where the outcome says why the caller got voicemail ("Voicemail: daily spending limit reached", "Voicemail: flagged as likely spam", "Voicemail: Hazel could not start"), with the length of the message.
+Then the caller id name and number, a "What they said" block, "Listen" (the main action) and the quiet "Block this number" link.
+"What they said" comes from `composeVoicemailEmail`'s `voicemailTranscript` input: `{ status: "ready", text }` shows the words and adds "Read transcript"; `{ status: "pending" }` says the transcript is not ready yet and to listen instead; no value shows no block.
+Nothing supplies a transcript yet; speech to text for voicemail is a follow-up.
+Nothing is sent when the recording is shorter than two seconds, or when a voicemail call ends without a recording.
+The email is claimed in D1 first (`calls.voicemail_claimed_at`, then `voicemail_emailed_at`), so repeated or overlapping events send exactly one.
+The send runs after the event was answered (`ctx.waitUntil`), with one retry.
+If both attempts fail, the claim is released and the failure is logged (`voicemail_email_failed`).
+The event itself is still answered 200, because a 5xx would also send it to the failover Worker.
+
+### Call page
+
+`GET /calls/<session id>/<expiry>/<signature>` shows one call in the same order and words as the email: the status strip, who called, flags, the gist and the next step (with Block inside it when blocking is the advice); then the recording (`#recording`), the details, and the whole transcript as a conversation (`#transcript`, Hazel and Caller, with times relative to the start of the call), or "What they said" for a voicemail.
+Sections that have nothing to show are left out, and the section an email button points to is outlined when the page opens on it.
+The block button is the existing signed confirmation page (`/blocklist`), so opening it changes nothing by itself.
+The link is signed like the block links: HMAC-SHA256 with `LINK_SECRET` over `view`, the call session id and the expiry.
+Links in emails last 30 days.
+A wrong, expired or tampered link, a link for a call that does not exist, and any other method than GET or HEAD all get the same plain 403, so the page never says whether a call exists.
+The page sends `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex` and a Content-Security-Policy with a per-response nonce (`default-src 'none'`, `style-src 'nonce-...'`, `img-src 'self'`, `media-src 'self'`, `frame-ancestors 'none'`).
+It has no scripts and loads nothing from outside (the line icon comes from this Worker), and works in light and dark.
+`GET /audio/<session id>/<expiry>/<signature>` serves the recording from R2 for the player.
+It uses its own `audio` signature and a six hour expiry, which the page creates when it is opened.
+It answers range requests (206, 416) so that a phone can seek.
+The bucket is never public.
+
+### Transcripts
+
+`call.conversation.ended` carries `messages` (role, content, timestamp).
+They are stored in `transcript_messages`, one row per message, keyed by the call session id and the message's position, so a repeat changes nothing.
+Roles are shown as Hazel (`assistant`) and Caller (`user`).
+System and tool messages are not shown.
+
+### Recordings in R2
+
+When `call.recording.saved` arrives, the Worker answers the event and then, in the background, copies the audio into the R2 bucket bound as `RECORDINGS`.
+The key is `recordings/<call session id>.mp3` (`.wav` for wav).
+`call_recordings` records the recording id, key, size, content type, the number of tries and the last error.
+The links in the event (`recording_urls`, then `public_recording_urls`) are tried first.
+If none works, the Worker asks the API (`GET /v2/recordings/{recording_id}`) for the download URL and fetches that.
+A copy that is already stored is skipped.
+If every try fails, the event is still answered 200 and the failure is stored.
+The next time the call page is opened, a missing copy is tried again through the API (at most every five minutes, ten tries in all), and the page says "still being saved".
+
+### Retention
+
+Audio is kept for 90 days by an R2 lifecycle rule on the prefix `recordings/`.
+Transcripts, summaries and call rows are kept.
+After 90 days the call page shows the transcript and says there is no recording.
+The reviewer creates the rule once (the Worker never does):
+
+```sh
+npx wrangler r2 bucket lifecycle add comms-hub-recordings expire-recordings-90d recordings/ --expire-days 90
+```
+
+Check it with `npx wrangler r2 bucket lifecycle list comms-hub-recordings`.
+
 ## Routes
 
 | Route | Purpose |
@@ -103,6 +207,9 @@ It lives in `../failover` and has its own README.
 | `GET /health` | Returns `ok`. No data, no authentication. |
 | `GET /health/deep` | Authenticated check of D1, migrations and configuration. See above. |
 | `GET /blocklist`, `POST /blocklist` | Signed block and unblock links. GET shows a confirmation page, POST changes the list. |
+| `GET /calls/<id>/<exp>/<sig>` | The private page for one call. Signed link only, otherwise 403. |
+| `GET /audio/<id>/<exp>/<sig>` | The recording of one call, with range requests. Signed link only. |
+| `GET /brand/<file>` | The line icons used in the emails and on the call page. Public, cached. |
 | `POST /telnyx/events` | The application's webhook URL. All Call Control events arrive here. |
 | `POST /telnyx/insight` | Insight webhook. Stores the summary and emails it once. |
 
@@ -115,9 +222,9 @@ State between events travels in `client_state` (base64 JSON with the call contro
 | `call.initiated` (incoming) | Stores the call. Blocked number: `reject`, nothing else. Spam-flagged or over a spending limit: `answer` (voicemail). Otherwise: `answer` with `assistant.id`. |
 | `call.answered` | Voicemail step only: `speak` the greeting. |
 | `call.speak.ended` | Voicemail step only, and only if the greeting completed: `record_start` (mp3, single channel, beep, 120 seconds). |
-| `call.recording.saved` | Stores the recording link and length, then `hangup`. |
+| `call.recording.saved` | Stores the recording link and length, then `hangup`. Then, in the background, copies the audio to R2, and for a voicemail emails the owner. |
 | `call.conversation.start_failed` | Marks the call as voicemail (with the reason) and speaks the greeting. |
-| `call.conversation.created` / `.ended` | Stores the conversation id and why it ended. |
+| `call.conversation.created` / `.ended` | Stores the conversation id and why it ended. On `.ended` it also stores the transcript. |
 | `call.hangup` | Stores the final status, duration and hangup cause. |
 | `call.speak.ended` after the failover Worker's apology | `hangup`. |
 
@@ -161,6 +268,9 @@ A repeated insight delivery never sends a second email.
 An insight is matched to its call by call session id, call control id or conversation id.
 If none match, the most recent assistant call from the last three hours without a summary is used, and the email says the match is by time.
 
+The migration `migrations/0003_transcripts_recordings.sql` adds `transcript_messages` and `call_recordings`, and three columns on `calls`: `caller_name` (the caller id name from `call.initiated`), `voicemail_claimed_at` and `voicemail_emailed_at`.
+It only adds to the schema.
+
 ## Secrets and variables
 
 The secrets are Worker secrets.
@@ -180,8 +290,11 @@ A deploy fails while one of them is missing.
 
 The variables `ASSISTANT_CENTS_PER_MINUTE`, `DAILY_LIMIT_CENTS` and `MONTHLY_LIMIT_CENTS` are plain values in `wrangler.jsonc` (see the spending limit above).
 
-Bindings: `DB` (D1) and `EMAIL` (Cloudflare Email Sending).
-All Telnyx API calls live in `src/telnyx.ts` and time out after five seconds.
+Bindings: `DB` (D1), `EMAIL` (Cloudflare Email Sending) and `RECORDINGS` (R2 bucket `comms-hub-recordings`, see Retention).
+No new secret is needed: the links use `LINK_SECRET`, the cost line uses `ASSISTANT_CENTS_PER_MINUTE`, and the assistant's name is the plain variable `ASSISTANT_NAME`.
+All Telnyx API calls live in `src/telnyx.ts`.
+Commands and lookups time out after five seconds, and a recording download after thirty.
+A recording larger than 50 MB is not copied.
 
 ## Run the checks
 
@@ -267,6 +380,40 @@ The order matters, because the new code needs the new tables and secrets.
   Put the real limit back and deploy again.
 - Deep health: remove one secret from the Worker (or call `/health/deep` without the token) and see the 503 or 401.
 
+### Deploying the call emails and the call page
+
+The order matters, because the new code needs the new tables, the bucket and the new insight schema.
+
+1. Create the bucket (the name is in `wrangler.jsonc` and is a placeholder until you create it): `npx wrangler r2 bucket create comms-hub-recordings`.
+2. Add the 90 day rule: `npx wrangler r2 bucket lifecycle add comms-hub-recordings expire-recordings-90d recordings/ --expire-days 90`.
+3. Apply the migration: `npx wrangler d1 migrations apply comms-hub-calls --remote`.
+   Migration 0003 only adds tables and columns, so the old code keeps working against it.
+4. Deploy the Worker: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs`.
+5. Run the setup script again, so Telnyx uses the richer insight schema: `pass-env run -- node scripts/telnyx-setup-routing.mjs <url> <last 4 digits> <failover url>`.
+   Every line of its read-back must say `OK`.
+   Until it runs, new summaries have the old fields, which the Worker still reads.
+6. Check `curl <url>/health` prints `ok`.
+
+### Test the emails and the call page with real calls
+
+- Voicemail: call from another phone while Hazel is switched off (set the `ASSISTANT_ID` secret to a made-up id, as in the voicemail test above, or call from a number Telnyx flags as spam).
+  Leave a message of a few seconds and hang up.
+  One email must arrive within seconds, with the number, the local time, the length, the reason and the buttons.
+  Press "Listen": the page must show the player, and the audio must play and seek.
+  Hang up without saying anything after the beep: the recording is short or missing, and no email may arrive.
+- Summary: call, talk to Hazel as a recruiter would (name, company, role, pay, a callback number), and hang up.
+  The email must open with the N8 Builds chip and icon, the outcome, length and cost, then show the gist, the next step, the facts that were given and what is missing, and the subject must be about 70 characters at most.
+  Call and say nothing: the email must say "No one spoke".
+  Call as a vague human (a short, unclear message): the email must not say "Possible spam".
+- Call page: press "Read transcript", then go back and press "Listen".
+  The page must open on the transcript (a conversation with times) and on the player, each outlined.
+  Open the same link with one character changed: a plain 403.
+  Press "Block this number" on the page: a confirmation page, and nothing changes until you press the button.
+- Recording copy: `npx wrangler r2 object get comms-hub-recordings/recordings/<session id>.mp3 --remote --file <local file>` fetches it.
+  `SELECT call_session_id, size_bytes, stored_at, attempts, last_error FROM call_recordings ORDER BY created_at DESC LIMIT 5` shows the copies and any failure.
+- Retention: `npx wrangler r2 bucket lifecycle list comms-hub-recordings` shows the rule.
+  Objects expire a day or so after their 90 days; this cannot be tested with a live call.
+
 ### Roll back
 
 `pass-env run -- node scripts/telnyx-setup-receptionist.mjs <last 4 digits>` points the number straight at the assistant again.
@@ -291,6 +438,17 @@ To empty the block list, run `npx wrangler d1 execute comms-hub-calls --remote -
   How a particular carrier shows it to the caller is not.
 - Whether the daily and monthly estimate matches the real invoice.
   The rate in the variable is only the owner's figure, and the Worker cannot see Telnyx's invoice.
+- Whether the download URLs from `GET /v2/recordings/{id}` need the API key.
+  The OpenAPI lists `download_urls` but not how they are fetched.
+  The Worker tries without a key first and retries with the key only for a telnyx.com host that answered 401 or 403.
+- Whether `public_recording_urls` are switched on for this account.
+  They need a support request, so the Worker tries `recording_urls` first.
+- The shape of `messages` in `call.conversation.ended` (role names, timestamp format).
+  The OpenAPI does not describe it.
+  The Worker accepts `role`, `content` and `timestamp` as seen on the live account and skips anything else.
+- Whether the Telnyx insight accepts the long `description` text on the `caller_type` enum.
+  The strict schema (`additionalProperties: false`, every property in `required`) follows Telnyx's documented rule.
+  The setup script prints Telnyx's error if the schema is refused.
 - The insight webhook shape in Telnyx's OpenAPI (`call.conversation_insights.generated`, inside a `data` object) differs from the one in the project notes (`conversation_insight_result`).
   The Worker accepts both.
 
@@ -304,4 +462,6 @@ To empty the block list, run `npx wrangler d1 execute comms-hub-calls --remote -
   That is how a call can bypass the block list or the spending limit when the Worker is failing, so those two failures are logged and answered with 200.
   Voicemail commands that fail still answer 5xx.
 - The recording link in `calls.recording_url` expires after ten minutes (Telnyx documents this).
-  Fetch the recording from the Telnyx portal or API afterwards.
+  The audio is copied to R2 at once, so use the call page instead.
+- The deep health check does not look at the new tables or the bucket.
+  A missing `RECORDINGS` bucket is only seen when the first recording is saved (`recording_copy_error` in the logs).

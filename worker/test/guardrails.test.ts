@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeState, encodeState } from "../src/events";
 import { addBlock } from "../src/blocklist";
+import { periodsAt } from "../src/limits";
 import { callEvent, FakeTelnyx, INITIATED, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type SentEmail, type TestKeys } from "./helpers";
 
 let keys: TestKeys;
@@ -11,12 +12,20 @@ let testEnv: Env;
 let worker: ReturnType<typeof makeWorker>;
 
 beforeEach(async () => {
+  // A fixed afternoon in Los Angeles: "today" and "this month" never change between seeding a call and
+  // checking the limits, whatever time the suite runs.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.UTC(2026, 11, 15, 22, 0));
   await resetDb();
   keys = await makeKeys();
   telnyx = new FakeTelnyx();
   sent = [];
   testEnv = makeEnv(keys, sent);
   worker = makeWorker(telnyx);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 async function send(event: unknown, e: Env = testEnv): Promise<Response> {
@@ -27,9 +36,13 @@ async function row(sessionId = "sess-1") {
   return env.DB.prepare("SELECT * FROM calls WHERE call_session_id = ?1").bind(sessionId).first<Record<string, unknown>>();
 }
 
-/** An answered assistant call that lasted `secs`, received `minutesAgo` minutes ago. */
+/**
+ * An answered assistant call that lasted `secs`, received `minutesAgo` minutes ago, but never before the
+ * start of today in Los Angeles: these calls belong to "today", also when the tests run just after midnight.
+ */
 async function seedAssistantCall(sessionId: string, secs: number | null, minutesAgo = 1, route = "assistant", answered = true) {
-  const at = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const now = Date.now();
+  const at = new Date(Math.max(now - minutesAgo * 60_000, Date.parse(periodsAt(new Date(now)).dayStartIso))).toISOString();
   await env.DB.prepare(
     `INSERT INTO calls (call_session_id, received_at, route, answered_at, duration_secs, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?2)`,
   )

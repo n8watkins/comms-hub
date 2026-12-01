@@ -25,6 +25,9 @@ export default defineConfig(async () => {
             LINK_SECRET: "test-link-secret-0123456789",
             HEALTH_TOKEN: "test-health-token",
           },
+          // An empty database of its own for test/migrations.test.ts, which applies the migrations one
+          // by one (DB itself has them all applied by test/apply-migrations.ts).
+          d1Databases: { MIGRATION_DB: "migration-test-db" },
         },
       }),
     ],

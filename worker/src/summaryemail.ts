@@ -163,6 +163,7 @@ interface Parts {
   /** Block as a quiet link when it is not the next step's action. */
   quietBlock: string | null;
   notes: string[];
+  /** "Estimated cost: 6 cents (1 billed minute)" for the plain text. meta[0] must be the length. */
   costDetail: string;
 }
 
@@ -186,8 +187,8 @@ function render(p: Parts, assetOrigin: string | null | undefined): Email {
   const text = [
     [`${p.line.name} line`, p.time].filter((x) => x !== "").join(", "),
     p.outcome.text,
-    [...p.meta.filter((m) => m !== "")].join(", "),
-    p.costDetail,
+    // The length, then the cost in full (the HTML shows the short "about 6 cents").
+    [p.meta[0] ?? "", p.costDetail].filter((m) => m !== "").join(". "),
     "",
     p.name,
     ...p.details.map((parts) => parts.filter((x) => x !== "").join(", ")),

@@ -135,7 +135,7 @@ describe("body", () => {
     expect(mail.html).toContain("Message&nbsp;taken");
     expect(mail.html).toContain('<span style="white-space:nowrap">2 min 5 s call</span> &middot; <span style="white-space:nowrap">about 17 cents</span>');
     expect(mail.html).toContain('src="https://hub.example.test/brand/n8builds-40.png" width="20" height="20" alt=""');
-    expect(mail.text.split("\n").slice(0, 4)).toEqual(["N8 Builds line, Tue, Dec 1, 2:14 PM PST", "Message taken", "2 min 5 s call, about 17 cents", "Estimated cost: 17 cents (3 billed minutes)"]);
+    expect(mail.text.split("\n").slice(0, 4)).toEqual(["N8 Builds line, Tue, Dec 1, 2:14 PM PST", "Message taken", "2 min 5 s call. Estimated cost: 17 cents (3 billed minutes)", ""]);
   });
 
   it("names the line from the called number, and shows a text-only chip without an origin", () => {

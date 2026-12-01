@@ -95,8 +95,11 @@ export interface OutcomeInput {
   assistantName?: string;
 }
 
-/** A call that timed out after at least this long hit the time limit; a shorter one ended on silence. */
-const TIME_LIMIT_SECS = 5 * 60;
+/**
+ * A call that timed out after at least this long hit the assistant's 6-minute cap (a little slack for
+ * how the length is measured); a shorter one ended on silence.
+ */
+const TIME_LIMIT_SECS = 6 * 60 - 15;
 
 /** What happened on the call, in a few plain words, and how much it should stand out. */
 export function outcomeFor(input: OutcomeInput): Outcome {

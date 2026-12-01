@@ -220,7 +220,7 @@ export function CallsPane({ filter, selectedId }: { filter: CallFilter; selected
           ))}
         </nav>
       </div>
-      {deferred ? null : <PendingHolds />}
+      {deferred || filter !== "all" ? null : <PendingHolds />}
       {!online && list.calls ? (
         <Notice icon="offline">
           You are offline. These calls are from {ago(list.updatedAt)}; new calls appear when you are back online.

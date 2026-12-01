@@ -110,6 +110,11 @@ android {
         checkDependencies = false
         // New library versions appear every week; that is Dependabot's job, not a lint failure.
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        // Timber (pulled in by the Telnyx SDK) ships lint checks built for an old lint API.
+        disable += "ObsoleteLintCustomCheck"
+        // targetSdk stays at 36 until the app has been tried on an Android 17 phone;
+        // raising it opts in to behavior changes that need a device test.
+        disable += "OldTargetApi"
     }
 
     testOptions {
@@ -140,6 +145,14 @@ dependencies {
     implementation(libs.gson)
 
     debugImplementation(libs.compose.ui.tooling)
+
+    constraints {
+        // The Telnyx SDK pulls appcompat 1.2.0, which brings fragment 1.1.0. That version
+        // mishandles Activity Result permission requests; require a current one.
+        implementation(libs.androidx.fragment) {
+            because("fragment < 1.3.0 breaks registerForActivityResult")
+        }
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

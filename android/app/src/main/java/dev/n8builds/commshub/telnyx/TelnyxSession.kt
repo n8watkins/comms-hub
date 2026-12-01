@@ -13,6 +13,7 @@ import com.telnyx.webrtc.sdk.model.SocketStatus
 import com.telnyx.webrtc.sdk.verto.receive.ByeResponse
 import com.telnyx.webrtc.sdk.verto.receive.InviteResponse
 import com.telnyx.webrtc.sdk.verto.receive.LoginResponse
+import com.telnyx.webrtc.sdk.verto.receive.RingingResponse
 import dev.n8builds.commshub.data.Credentials
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -32,6 +33,9 @@ import java.util.UUID
 sealed interface SessionEvent {
     data class Invite(val callId: UUID, val callerName: String?, val callerNumber: String?) : SessionEvent
     data class Bye(val callId: UUID, val sipCode: Int?) : SessionEvent
+
+    /** The far end of an outgoing call is ringing (`telnyx_rtc.ringing`). */
+    data class RemoteRinging(val callId: UUID) : SessionEvent
     data class CallStateChanged(val callId: UUID, val state: CallState) : SessionEvent
 }
 
@@ -217,6 +221,9 @@ class TelnyxSession(
                                 callerNumber = invite.callerIdNumber.takeIf { it.isNotBlank() },
                             ),
                         )
+                    }
+                    SocketMethod.RINGING.methodName -> (data.result as? RingingResponse)?.let { ringing ->
+                        _events.tryEmit(SessionEvent.RemoteRinging(ringing.callId))
                     }
                     SocketMethod.BYE.methodName -> (data.result as? ByeResponse)?.let { bye ->
                         _events.tryEmit(SessionEvent.Bye(bye.callId, bye.sipCode))

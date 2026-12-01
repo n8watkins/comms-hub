@@ -1,6 +1,7 @@
 package dev.n8builds.commshub.call
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.telecom.DisconnectCause
 import android.util.Log
@@ -16,6 +17,7 @@ import dev.n8builds.commshub.push.PushMessage
 import dev.n8builds.commshub.telnyx.RegistrationStatus
 import dev.n8builds.commshub.telnyx.SessionEvent
 import dev.n8builds.commshub.telnyx.TelnyxSession
+import dev.n8builds.commshub.ui.call.CallActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -228,6 +230,11 @@ class CallController(
                     reduce(CallEvent.Ended(EndReason.HUNG_UP_REMOTE, clock(), event.callId.toString()))
                 }
             }
+            is SessionEvent.RemoteRinging -> {
+                if (call != null && event.callId.toString().equals(call.telnyxCallId, ignoreCase = true)) {
+                    reduce(CallEvent.RemoteRinging)
+                }
+            }
             is SessionEvent.CallStateChanged -> {
                 if (call == null || call.isEnded) return
                 if (!event.callId.toString().equals(call.telnyxCallId, ignoreCase = true)) return
@@ -260,6 +267,15 @@ class CallController(
                     return
                 }
                 registerWithTelecom()
+                // The app is on screen, where Android shows only a heads-up notification:
+                // open the call screen directly, like the system phone app does.
+                try {
+                    context.startActivity(
+                        Intent(context, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "Could not open the call screen", e)
+                }
             }
             call.isWaitingForInvite -> {
                 reduce(
@@ -285,15 +301,18 @@ class CallController(
 
     private fun onTelnyxCallState(state: CallState) {
         when (state) {
-            CallState.RINGING -> reduce(CallEvent.RemoteRinging)
             CallState.ACTIVE -> {
+                val outgoing = _state.value?.isIncoming == false
                 reduce(CallEvent.MediaActive(clock()))
-                telecomActions?.trySend(TelecomAction.SetActive)
+                // An answered incoming call is already active in Telecom; an outgoing one becomes active now.
+                if (outgoing) telecomActions?.trySend(TelecomAction.SetActive)
             }
             is CallState.RECONNECTING, is CallState.DROPPED -> reduce(CallEvent.Reconnecting)
             is CallState.DONE -> reduce(CallEvent.Ended(EndReason.HUNG_UP_REMOTE, clock()))
             CallState.ERROR -> reduce(CallEvent.Ended(EndReason.FAILED, clock()))
-            CallState.NEW, CallState.CONNECTING, CallState.RENEGOTIATING, CallState.HELD -> Unit
+            // RINGING is set by the SDK as soon as an outgoing invite is created, so it only
+            // means "calling"; the far end ringing arrives as SessionEvent.RemoteRinging.
+            CallState.NEW, CallState.CONNECTING, CallState.RINGING, CallState.RENEGOTIATING, CallState.HELD -> Unit
         }
     }
 

@@ -70,7 +70,8 @@ describe("summary email extras", () => {
     expect(mail.html.indexOf(">Decline</a>")).toBeLessThan(mail.html.indexOf(">Listen</a>"));
     // Values are escaped; the headline is bold.
     expect(mail.html).toContain("<strong>Call with Alex&nbsp;Example</strong>");
-    expect(mail.html).toContain("About: A role&nbsp;&lt;b&gt;now&lt;/b&gt;");
+    // Detail lines wrap where they run out of room: no glued last words that break a line early.
+    expect(mail.html).toContain("About: A role &lt;b&gt;now&lt;/b&gt;");
     // The inbox preview leads with the proposal.
     expect(mail.html).toContain("Proposed time: Call with Alex Example, Tue, Dec 8, 9:00 AM PST");
   });

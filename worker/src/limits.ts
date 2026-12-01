@@ -173,10 +173,13 @@ export function composeLimitEmail(kind: LimitKind, spend: PeriodSpend, now: Date
   const period = kind === "daily" ? "today" : "this month";
   const setting = kind === "daily" ? "DAILY_LIMIT_CENTS" : "MONTHLY_LIMIT_CENTS";
   const outcome = { text: `${label === "daily" ? "Daily" : "Monthly"} spending limit reached`, tone: "warn" as const };
+  // Plain words and dollars first; the setting's name last, for whoever changes it (there is no screen
+  // for it: it is a Worker setting, in cents).
+  const changeWords = `The ${label} limit is ${dollars(spend.limitCents)}. To raise or lower it, set ${setting} on the Worker (in cents, so ${dollars(spend.limitCents)} is ${Math.round(spend.limitCents)}) and deploy again.`;
   const rows = [
     strip({ line: null, time: formatLocalTime(now.toISOString()), outcome, meta: [`${dollars(spend.cents)} of ${dollars(spend.limitCents)} ${period}`, `${spend.calls} ${callWord}`] }),
     paragraph(`Callers now get voicemail instead of the assistant until ${until}. Calls already in progress are not interrupted.`),
-    panel("To change the limit", `Edit ${escapeHtml(setting)} in the Worker's wrangler.jsonc and deploy again.`, "neutral"),
+    panel("To change the limit", escapeHtml(changeWords), "neutral"),
     footnote(["The amount is an estimate from the call log, not Telnyx's invoice."]),
   ].join("\n");
   return {
@@ -187,7 +190,7 @@ export function composeLimitEmail(kind: LimitKind, spend: PeriodSpend, now: Date
       `Callers now get voicemail instead of the assistant until ${until}.`,
       "Calls already in progress are not interrupted.",
       "The amount is an estimate from the call log, not Telnyx's invoice.",
-      `To change the limit, edit ${setting} in the Worker's wrangler.jsonc and deploy again.`,
+      `To change the limit: ${changeWords}`,
       "",
     ].join("\n"),
     html: shell(subject, `Callers get voicemail until ${until}. ${dollars(spend.cents)} of ${dollars(spend.limitCents)} ${period}.`, rows),

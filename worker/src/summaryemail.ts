@@ -139,6 +139,8 @@ export interface ExtraPanel {
 export interface QuietAction {
   label: string;
   href: string;
+  /** Its icon: a person with a plus for Save contact, an envelope for Add this email. */
+  icon?: "contactadd" | "email";
 }
 
 export interface SummaryExtras {
@@ -287,7 +289,7 @@ export function renderCallEmail(p: CallEmailParts, assetOrigin: string | null | 
     p.missing.length > 0 ? panel("Still missing", p.missing.map((m) => `&bull;&nbsp;${escapeHtml(m)}`).join("<br>"), "warn") : "",
     actionPair(p.media, assetOrigin),
     historyLink(p.historyUrl),
-    quietLinks(p.quiet),
+    quietLinks(p.quiet, assetOrigin),
     footnote(p.notes),
   ]
     .filter((r) => r !== "")

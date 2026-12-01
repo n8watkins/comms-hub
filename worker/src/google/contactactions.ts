@@ -96,7 +96,7 @@ export async function contactActions(
     )
     .bind(row.id, row.kind, row.phone, row.name, row.organization, row.email, row.resource_name, new Date().toISOString(), row.job_title, row.callback_phone)
     .run();
-  return [{ label, href }];
+  return [{ label, href, icon: row.kind === "new" ? "contactadd" : "email" }];
 }
 
 export interface ContactActionDeps {
@@ -124,7 +124,7 @@ export async function handleContactLink(request: Request, deps: ContactActionDep
     const question = row.kind === "new" ? "Save this contact?" : "Add this email?";
     return ownerPage(200, {
       title: question,
-      body: `${kicker(label)}<h1>${escapeHtml(question)}</h1>${panelHtml}${note(detail)}${postButton(new URL(request.url).pathname, row.kind === "new" ? "Save contact" : "Add email")}`,
+      body: `${kicker(label)}<h1>${escapeHtml(question)}</h1>${panelHtml}${note(detail)}${postButton(new URL(request.url).pathname, row.kind === "new" ? "Save contact" : "Add email", "primary", {}, row.kind === "new" ? "contactadd" : "email")}`,
     });
   }
   if (!deps.google) return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, label);

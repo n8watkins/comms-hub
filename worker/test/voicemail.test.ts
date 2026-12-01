@@ -85,7 +85,7 @@ describe("voicemail transcript in the email", () => {
     expect(mail.html).toContain(">What they said<");
     expect(mail.html).toContain("&ldquo;Hi, it&#39;s Alex &lt;b&gt;about&lt;/b&gt; the role. Call me back at [link removed]&nbsp;please.&rdquo;");
     expect(mail.html).not.toContain("evil.test");
-    expect(mail.html).toMatch(/bgcolor="#ffffff"[^>]*><a [^>]*>Listen</);
+    expect(mail.html).toMatch(/<a [^>]*background:#ffffff;color:#0b5cc9;border:2px solid #b9c6da[^>]*>Listen</);
     expect(mail.html).not.toMatch(/background:#0b5cc9/);
     expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-v\/1\/x#transcript"[^>]*>Read transcript</);
     expect(mail.text).toContain('What they said:\n"Hi, it\'s Alex <b>about</b> the role.');

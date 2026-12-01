@@ -37,7 +37,7 @@ import { clean } from "./summary";
 import { flagItems, isSilent, showMissing, typeWords, type CallMedia } from "./summaryemail";
 import { NAME_DIFFERS, carrierWords, contactDetails, contactMatch, factRows, nextStepFor, normalizeSummary, type SummaryFields } from "./summaryfields";
 import { SHARED_CSS, brandHtml, fieldIcon, nonce, numberActionsPage, tokenVars } from "./pagekit";
-import { svgIcon } from "./icons";
+import { svgIcon, verdictIcon } from "./icons";
 import { DARK, FONT_STACK, LIGHT, RADIUS, TAP } from "./tokens";
 import { VOICEMAIL_PENDING, voicemailWords, type VoicemailTranscript } from "./voicemail";
 
@@ -107,8 +107,18 @@ function dtHtml(label: string, indent = true): string {
   return `<dt${icon || !indent ? "" : ' class="noi"'}>${icon}${escapeHtml(label)}</dt>`;
 }
 
-/** The shield before the carrier's verdict, and the person before the contact match. */
-const VERDICT_ICON = svgIcon("verified", 14, "dico");
+/** The carrier's verdict after its shield (a check only when fully verified); the words wrap under themselves. */
+function verdictHtml(words: string): string {
+  return `${svgIcon(verdictIcon(words), 14, "dico")}<span>${escapeHtml(words)}</span>`;
+}
+
+/** An email address that may break only at the @, never mid-word. */
+function emailHtml(value: string): string {
+  const at = value.indexOf("@");
+  return at > 0 ? `${escapeHtml(value.slice(0, at))}<wbr>${escapeHtml(value.slice(at))}` : escapeHtml(value);
+}
+
+/** The person before the contact match. */
 const MATCH_ICON = svgIcon("contact", 16, "dico");
 
 const CSS = `
@@ -121,7 +131,7 @@ main{max-width:36rem;margin:0 auto;padding:12px 8px 32px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:${RADIUS.card}px;padding:20px;margin:0 0 12px}
 .card:target{outline:2px solid var(--action);outline-offset:2px}
 ${SHARED_CSS}
-h1{font-size:22px;line-height:28px;margin:18px 0 0;overflow-wrap:anywhere}
+h1{font-size:22px;line-height:28px;margin:18px 0 0;overflow-wrap:break-word}
 h2{font-size:15px;line-height:22px;margin:0 0 10px}
 p,dd,li{margin:0;text-wrap:pretty}
 .strip{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -140,7 +150,7 @@ p,dd,li{margin:0;text-wrap:pretty}
 .meta{display:block;font-size:13px;line-height:18px;color:var(--ink2);margin-top:2px}
 .nw{white-space:nowrap}
 .sub{color:var(--ink2);font-size:15px;line-height:22px}
-.contact{margin:10px 0 0;display:grid;grid-template-columns:128px 1fr}
+.contact{margin:10px 0 0;display:grid;grid-template-columns:128px 1fr;align-items:baseline}
 .contact dt,.contact dd{padding:3px 0;border:0}
 .contact a{color:var(--action);font-weight:600;text-decoration:none;white-space:nowrap}
 .flag{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;line-height:18px;font-weight:700;border:1px solid #aab2c0;color:var(--ink);background:var(--card)}
@@ -151,23 +161,24 @@ p,dd,li{margin:0;text-wrap:pretty}
 .panel h2{font-size:13px;line-height:18px;margin:0 0 4px}
 .panel.warn{background:var(--warn-soft);color:var(--warn-ink)}
 .panel ul{margin:0;padding-left:1.2rem}
-dl{margin:0;display:grid;grid-template-columns:128px 1fr}
+dl{margin:0;display:grid;grid-template-columns:128px 1fr;align-items:baseline}
 dt,dd{margin:0;padding:8px 0;border-top:1px solid var(--line);line-height:22px}
 dt:first-of-type,dd:first-of-type{border-top:0}
 dt{color:var(--ink2);font-size:14px;padding-right:12px;white-space:nowrap}
 dt.noi{padding-left:22px}
-.match .dico{margin-right:6px}.match p+p,.match .differs{margin-left:22px}
-dd{font-size:15px;overflow-wrap:anywhere}
+.match .dico{margin:0 6px 0 -22px}
+dd{font-size:15px;overflow-wrap:break-word;min-width:0}
 .details .panel{margin-top:12px}
 h2.ih{display:flex;align-items:center;gap:8px}
 .icons{display:inline-flex}
 .listen{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:${TAP + 4}px;margin:0;padding:12px 10px;border-radius:${RADIUS.control}px;border:2px solid #b9c6da;background:var(--card);color:var(--action);font:700 15px/20px ${FONT_STACK};cursor:pointer}
 @media (prefers-color-scheme:dark){.listen{border-color:var(--line)}}
-.contact .note{display:block;font-size:13px;line-height:18px;font-weight:600;color:var(--ink2)}
+.contact .note,.vnote{display:flex;align-items:flex-start;font-size:13px;line-height:18px;font-weight:600;color:var(--ink2)}
+.contact .note .dico,.vnote .dico{margin:2px 5px 0 0;vertical-align:0}
 .contact .note.ok{color:var(--ok)}.contact .note.warn{color:var(--warn-ink)}
-.vnote{margin:2px 0 0;font-size:13px;line-height:18px;font-weight:600;color:var(--ink2)}
+.vnote{margin:2px 0 0}
 .vnote.ok{color:var(--ok)}.vnote.warn{color:var(--warn-ink)}
-.match{margin:6px 0 0;color:var(--ink2);font-size:14px;line-height:21px}
+.match{margin:6px 0 0;padding-left:22px;color:var(--ink2);font-size:14px;line-height:21px}
 .differs{display:inline-block;margin-top:6px;padding:2px 10px;border:1px solid #aab2c0;border-radius:999px;font-size:13px;line-height:18px;font-weight:600;color:var(--ink)}
 .listen:focus-visible{outline:3px solid var(--action);outline-offset:2px}
 .listen .len{font-weight:600;opacity:.85}
@@ -177,7 +188,7 @@ h2.ih{display:flex;align-items:center;gap:8px}
 audio{display:block;width:100%}
 .none{color:var(--ink2)}
 .said{font-size:17px;line-height:26px}
-.msg{margin:0 0 10px;padding:10px 12px;border-radius:12px;overflow-wrap:anywhere;white-space:pre-wrap;background:var(--soft)}
+.msg{margin:0 0 10px;padding:10px 12px;border-radius:12px;overflow-wrap:break-word;white-space:pre-wrap;background:var(--soft)}
 .msg.caller{background:var(--card);border:1px solid var(--line)}
 .msg:last-child{margin-bottom:0}
 .who{display:block;font-size:13px;font-weight:700;color:var(--ink2);margin:0 0 2px}
@@ -320,7 +331,7 @@ export function renderCallPage(input: CallPageInput): string {
       ? `<dl class="contact">${contacts
           .map(
             (c) =>
-              `${dtHtml(c.label)}<dd>${c.tel ? `<a href="tel:${escapeHtml(c.tel)}">${escapeHtml(c.value)}</a>` : escapeHtml(c.value)}${c.note ? `<span class="note${vClass(c.note)}">${VERDICT_ICON}${escapeHtml(c.note)}</span>` : ""}</dd>`,
+              `${dtHtml(c.label)}<dd>${c.tel ? `<a href="tel:${escapeHtml(c.tel)}">${escapeHtml(c.value)}</a>` : c.value.includes("@") ? emailHtml(c.value) : escapeHtml(c.value)}${c.note ? `<span class="note${vClass(c.note)}">${verdictHtml(c.note)}</span>` : ""}</dd>`,
           )
           .join("")}</dl>`
       : "";
@@ -351,7 +362,7 @@ ${details
   .filter((parts) => parts.some((p) => p !== ""))
   .map((parts) => `<p class="sub">${nw(parts)}</p>`)
   .join("\n")}
-${numberIsHeading && verification ? `<p class="vnote${vClass(verification)}">${VERDICT_ICON}${escapeHtml(verification)}</p>` : ""}
+${numberIsHeading && verification ? `<p class="vnote${vClass(verification)}">${verdictHtml(verification)}</p>` : ""}
 ${matchHtml}
 ${contactHtml}
 ${about ? `<p class="about">${escapeHtml(about)}</p>` : ""}

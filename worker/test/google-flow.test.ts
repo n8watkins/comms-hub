@@ -695,8 +695,11 @@ describe("summary email additions", () => {
     const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
     expect(url).toBeDefined();
     expect(url).not.toContain("robin");
+    // A person with a plus on the link and on the page's button.
+    expect(mail.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-contactadd-blue\.png"[^>]*><a [^>]*>Save contact \(/);
     const page = await getPage(new URL(url!));
     expect(page.status).toBe(200);
+    expect(await page.clone().text()).toContain(`${svgIcon("contactadd")}Save contact</button>`);
     expect(google.createdContacts).toHaveLength(0);
     expect((await postPage(new URL(url!))).status).toBe(200);
     expect(google.createdContacts).toHaveLength(1);
@@ -733,7 +736,8 @@ describe("summary email additions", () => {
       ["Label", "N8 Builds"],
     ]) {
       // The icons are left out here; the next test checks them.
-      expect(page.replace(/<svg\b[^]*?<\/svg>/g, "").replace(/<dt class="noi">/g, "<dt>")).toContain(`<dt>${label}</dt><dd>${value}</dd>`);
+      // An email may break only at the @ (<wbr>).
+      expect(page.replace(/<svg\b[^]*?<\/svg>/g, "").replace(/<dt class="noi">/g, "<dt>").replace(/<wbr>/g, "")).toContain(`<dt>${label}</dt><dd>${value}</dd>`);
     }
     expect(google.createdContacts).toHaveLength(0);
     await postPage(new URL(url!));

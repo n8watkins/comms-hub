@@ -14,8 +14,9 @@
 //   light backgrounds to dark but never touches images, and it does not reliably honor
 //   prefers-color-scheme, so one image has to read on white and on Gmail's dark gray. The tile carries
 //   its own dark background, so it does; the transparent mark's navy 8 would vanish on dark.
-// - Pages (the call page and the owner pages) follow the device theme exactly, so they show the
-//   transparent mark (cyan n, navy 8) in light and the tile in dark, through <picture>.
+// - Pages (the call page and the owner pages) show the same tile, in light and dark: it reads on both, and
+//   the brand then looks the same in an email and on the page it opens. The transparent mark's files stay
+//   served (`light`) for anything that wants the bare mark on a light background.
 
 import { ICON_FILES } from "./iconfiles";
 
@@ -24,9 +25,9 @@ export type LineId = "n8builds" | "techforpros";
 export interface LineIcon {
   /** For the emails: the tile at 3x, drawn at ICON_SIZE. */
   email: string;
-  /** For light pages: 1x, 2x and 3x of the transparent mark. */
+  /** 1x, 2x and 3x of the transparent mark, for light backgrounds only (not used by the pages now). */
   light: readonly [string, string, string];
-  /** For dark pages: 1x, 2x and 3x of the tile. */
+  /** 1x, 2x and 3x of the tile, as the pages show it in light and dark. */
   dark: readonly [string, string, string];
 }
 

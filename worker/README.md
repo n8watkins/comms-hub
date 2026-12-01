@@ -411,10 +411,14 @@ Top to bottom:
 6. Panels added by Google: "Proposed time" with Confirm and Decline inside it, or "Interview request".
 7. The facts that were given (never "not given" rows), then "Still missing" when following up makes sense.
 8. Listen and Read transcript, each with its icon (a play symbol, a page), always the same outlined equal-width pair, only for what exists, landing on `#recording` and `#transcript` of the call page.
+   A label never wraps under its icon: where the two do not fit side by side (on the narrowest phones), the second drops under the first.
 9. "Open in call history": the call in the Hub when `HUB_URL` is set, otherwise the signed call page.
 10. Quiet links: Save contact or Add this email.
 
 The only filled button on an email is a decision: Confirm on a proposed time (and Call back on the hold-expired email). Listen and Read transcript are never filled.
+On a narrow phone, text wraps cleanly: an email address breaks only at the @, values never break mid-word unless a single word is wider than the column, and the carrier's verdict and the contact match wrap under their own words (the icon has its own cell).
+Fact values and detail lines are not glued together at their last words, since two glued words wider than the column would break mid-word or end a line early.
+Fact values (Where, Type, Good times and the others) start with a capital, whatever the summary gave, at render time.
 The inbox preview line is the line, "Flagged: ..." when there are flags, the outcome and the most useful next words (the proposed time when there is one).
 
 ### The emails
@@ -433,10 +437,13 @@ The icons are small PNGs served by this Worker under `/brand/` (public, cached f
 - The brand in emails is the square tile (navy tile, white n, blue 8), `n8-tile-72.png` drawn at 24 px.
   Gmail's dark mode recolors an email's light backgrounds to dark but never touches images, and it does not reliably honor `prefers-color-scheme`, so one image has to read on white and on Gmail's dark gray.
   The tile carries its own dark background, so it does; the transparent cyan and navy mark would lose its navy 8 on dark.
-- The pages follow the device theme exactly, so they show the transparent mark in light and the tile in dark, through `<picture>` (`n8-mark-*` and `n8-tile-*`, 24, 48 and 72 px).
+- The pages show the same tile, in light and dark (`n8-tile-*`, 24, 48 and 72 px), so the brand looks the same in an email and on the page it opens; the tile's own navy and its blue edge read on the white card and on the dark one.
+  The transparent mark (`n8-mark-*`) is still served for anything that wants the bare mark on a light background.
 - The line icons are drawn once, as SVG, in `src/icons.ts`. The pages show them inline in the text color; the emails show PNG renderings of the same drawings (`src/iconfiles.ts`, `icon-<name>-<color>.png`), because Gmail strips SVG and has no web fonts.
-  - Action icons, 18 px drawn (54 px files): Listen (a play symbol), Read transcript (a page), Block (a ring with a slash, red #d23f31), Send to voicemail (the voicemail reels), Unblock (a ring with a check), Let Hazel answer (a speech bubble), Call back (a phone). Blue #2f7ae5 on outlined buttons and links, white on filled ones.
-  - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Callback, Called from and Phone (a phone), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the carrier's verdict (a shield), the contact match and Name (a person). "Type" and "Wants" have none, because any picture there would be a guess; in a table where other labels have icons they are indented so the words line up.
+  - Action icons, 18 px drawn (54 px files): Listen (a play symbol), Read transcript (a page), Block (a ring with a slash, red #d23f31), Send to voicemail (the voicemail reels), Unblock (an undo arrow: a check would read as "confirm"), Let Hazel answer (a speech bubble), Call back (a handset), Save contact (a person with a plus, on the email link and the page's button), Add this email (an envelope). Blue #2f7ae5 on outlined buttons and links, white on filled ones.
+  - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Called from and Phone (a handset), Callback (a handset with an outgoing arrow), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the contact match and Name (a person).
+  - The carrier's verdict, in the same gray: a shield with a check only for "Number verified by carrier", a plain shield for "Partly verified", and a shield with a slash for "Not verified" and "No verification sent".
+  - The handset follows Feather Icons' "phone" (MIT) and the undo arrow Lucide's "undo-2" (ISC); the rest are drawn here. "Type" and "Wants" have none, because any picture there would be a guess; in a table where other labels have icons they are indented so the words line up.
   - The colors are fixed in the files and chosen to keep at least 3:1 on white and on Gmail's dark surfaces, since Gmail's dark mode never recolors images.
 - `n8builds-20.png` and `n8builds-40.png` are the chip icon of the emails sent before this design, kept so those still show it.
 

@@ -1,7 +1,7 @@
 // The icons: every icon an email can ask for has its PNG file, and the pages draw the same shapes.
 
 import { describe, expect, it } from "vitest";
-import { FIELD_ICON, ICON_COLORS, ICON_SHAPES, NUMBER_ACTION_ICON, svgIcon } from "../src/icons";
+import { FIELD_ICON, ICON_COLORS, ICON_SHAPES, NUMBER_ACTION_ICON, svgIcon, verdictIcon } from "../src/icons";
 import { ICON_FILES } from "../src/iconfiles";
 import { iconBytes } from "../src/lines";
 
@@ -10,7 +10,11 @@ describe("icons", () => {
     const needed = [
       ...Object.values(FIELD_ICON).map((n) => `icon-${n}-gray.png`),
       "icon-verified-gray.png",
+      "icon-shield-gray.png",
+      "icon-unverified-gray.png",
       "icon-contact-gray.png",
+      "icon-contactadd-blue.png",
+      "icon-email-blue.png",
       ...Object.entries(NUMBER_ACTION_ICON).map(([kind, n]) => `icon-${n}-${kind === "block" ? "red" : "blue"}.png`),
       "icon-listen-blue.png",
       "icon-listen-white.png",
@@ -21,8 +25,19 @@ describe("icons", () => {
     for (const file of Object.keys(ICON_FILES)) expect(file).toMatch(/^icon-[a-z]+-(blue|red|gray|white)\.png$/);
   });
 
+  it("shows a check on the shield only when the carrier fully verified the number", () => {
+    expect(verdictIcon("Number verified by carrier")).toBe("verified");
+    expect(verdictIcon("Partly verified")).toBe("shield");
+    expect(verdictIcon("Not verified")).toBe("unverified");
+    expect(verdictIcon("No verification sent")).toBe("unverified");
+    expect(new Set([ICON_SHAPES.verified, ICON_SHAPES.shield, ICON_SHAPES.unverified]).size).toBe(3);
+  });
+
   it("gives a field an icon only where it reads at a glance", () => {
-    expect(FIELD_ICON.Callback).toBe("phone");
+    // The number they called from is a plain handset; a callback number is a handset with an arrow.
+    expect(FIELD_ICON.Callback).toBe("callback");
+    expect(FIELD_ICON["Called from"]).toBe("phone");
+    expect(FIELD_ICON.Phone).toBe("phone");
     expect(FIELD_ICON.Email).toBe("email");
     expect(FIELD_ICON.Type).toBeUndefined();
     expect(FIELD_ICON.Wants).toBeUndefined();

@@ -105,7 +105,7 @@ describe("GET /calls/...", () => {
     expect(html).toContain('<p class="sub"><span class="nw">Recruiter</span> &middot; <span class="nw">Example Recruiting</span></p>');
     // The number once, labeled, as a tap-to-call link.
     expect(html).toContain(
-      `<dl class="contact"><dt>${svgIcon("phone", 16, "dico")}Callback</dt><dd><a href="tel:+15555550100">(555) 555-0100</a><span class="note">${svgIcon("verified", 14, "dico")}No verification sent</span></dd></dl>`,
+      `<dl class="contact"><dt>${svgIcon("callback", 16, "dico")}Callback</dt><dd><a href="tel:+15555550100">(555) 555-0100</a><span class="note">${svgIcon("unverified", 14, "dico")}<span>No verification sent</span></span></dd></dl>`,
     );
     // Field icons where they read at a glance; "Type" and "Wants" have none and are indented to line up.
     expect(html).toContain(`<dt>${svgIcon("role", 16, "dico")}Role</dt><dd>Platform engineer</dd>`);
@@ -113,9 +113,9 @@ describe("GET /calls/...", () => {
     expect(html).toContain('<span class="time"><span class="nw">Tue, Dec 1,</span> <span class="nw">2:00 AM PST</span></span>');
     expect(html).toContain('<span class="nw">2 min 5 s call</span> &middot; <span class="nw">about $0.17</span>');
     expect(html).toContain("<b>Hazel answered</b>");
-    // The brand: the transparent mark in light, the tile in dark.
+    // The brand: the same tile as the emails, in light and dark.
     expect(html).toContain(
-      '<span class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/brand/n8-tile-24.png 1x, /brand/n8-tile-48.png 2x, /brand/n8-tile-72.png 3x"><img src="/brand/n8-mark-24.png" srcset="/brand/n8-mark-24.png 1x, /brand/n8-mark-48.png 2x, /brand/n8-mark-72.png 3x" width="24" height="24" alt=""></picture><span>n8builds.dev</span></span>',
+      '<span class="brand"><img src="/brand/n8-tile-24.png" srcset="/brand/n8-tile-24.png 1x, /brand/n8-tile-48.png 2x, /brand/n8-tile-72.png 3x" width="24" height="24" alt=""><span>n8builds.dev</span></span>',
     );
     // The recording sits right under the summary card; the details and transcript follow.
     expect(html.indexOf('id="recording"')).toBeLessThan(html.indexOf("<h2>Details</h2>"));
@@ -159,7 +159,7 @@ describe("GET /calls/...", () => {
       "INSERT INTO contacts_cache (phone, resource_name, display_name, first_name, organization, email, is_personal, refreshed_at) VALUES ('+15555550100', 'people/c1', 'Jordan Sample', 'Jordan', '', NULL, 0, 'x')",
     ).run();
     const html = await (await get(await view())).text();
-    expect(html).toContain(`<a href="tel:+15555550100">(555) 555-0100</a><span class="note ok">${svgIcon("verified", 14, "dico")}Number verified by carrier</span>`);
+    expect(html).toContain(`<a href="tel:+15555550100">(555) 555-0100</a><span class="note ok">${svgIcon("verified", 14, "dico")}<span>Number verified by carrier</span></span>`);
     expect(html).toContain(
       `<div class="match"><p>${svgIcon("contact", 16, "dico")}Number matches your contact: Jordan Sample</p><p>Caller said: Alex &lt;i&gt;Example&lt;/i&gt;</p><span class="differs">Name differs from your contact</span></div>`,
     );

@@ -113,6 +113,7 @@ function routeLabel(route: string | null, assistant: string | undefined): string
   if (route === "assistant") return `Answered by ${assistantName(assistant)}`;
   if (route === "voicemail") return "Voicemail";
   if (route === "blocked") return "Blocked, never answered";
+  if (route === "human") return "Answered by you";
   return "Call";
 }
 

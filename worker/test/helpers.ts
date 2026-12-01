@@ -56,6 +56,14 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     ASSISTANT_CENTS_PER_MINUTE: "5.7",
     DAILY_LIMIT_CENTS: "300",
     MONTHLY_LIMIT_CENTS: "2500",
+    RING_MODE: "off",
+    RING_APP_SECS: "15",
+    RING_CELL_SECS: "20",
+    QUIET_START: "21:00",
+    QUIET_END: "08:00",
+    DND: "off",
+    CELL_CALLER_ID: "caller",
+    RING_PROMPT_VOICE: "",
     ...vars,
   };
 }
@@ -81,6 +89,10 @@ export class FakeTelnyx {
   files = new Map<string, { status?: number; bytes?: Uint8Array; type?: string }>();
   /** What `GET /v2/recordings/<id>` answers: the download URL, or null for 404. */
   recordingLookup: (id: string) => string | null = () => null;
+  /** The call control id a Dial answers with: `v3:leg-app` for a SIP address, `v3:leg-cell` otherwise. */
+  legFor: (body: Record<string, unknown>) => string = (body) => (String(body.to).startsWith("sip:") ? "v3:leg-app" : "v3:leg-cell");
+  /** What `GET /v2/calls/<id>` says about a leg: alive, gone, or a server error. */
+  alive: (callControlId: string) => boolean | "error" = () => true;
 
   readonly fetch: typeof fetch = (input, init) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -102,6 +114,32 @@ export class FakeTelnyx {
           new Response(file.bytes ?? new Uint8Array([1, 2, 3, 4]), { status: file.status ?? 200, headers: { "content-type": file.type ?? "audio/mpeg" } }),
         );
       }
+    }
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.origin === "https://api.telnyx.com" && url.pathname === "/v2/calls" && method === "POST") {
+      // Dial: answers with the new leg's ids.
+      const command: RecordedCommand = {
+        action: "dial",
+        callControlId: "",
+        body: JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>,
+        authorization: new Headers(init?.headers).get("authorization"),
+      };
+      this.commands.push(command);
+      const failure = this.fail(command);
+      if (failure === "network") return Promise.reject(new TypeError("network down"));
+      if (failure) return Promise.resolve(new Response(JSON.stringify({ errors: [{ code: "10015", title: "Bad request" }] }), { status: failure }));
+      const id = this.legFor(command.body);
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: { call_control_id: id, call_leg_id: `${id}-leg`, call_session_id: `${id}-session` } }), { status: 200 }),
+      );
+    }
+    const status = /^\/v2\/calls\/([^/]+)$/.exec(url.pathname);
+    if (status && url.origin === "https://api.telnyx.com" && method === "GET") {
+      const id = decodeURIComponent(status[1] ?? "");
+      this.commands.push({ action: "status", callControlId: id, body: {}, authorization: new Headers(init?.headers).get("authorization") });
+      const alive = this.alive(id);
+      if (alive === "error") return Promise.resolve(new Response("{}", { status: 503 }));
+      return Promise.resolve(new Response(JSON.stringify({ data: { call_control_id: id, is_alive: alive } }), { status: 200 }));
     }
     const match = /^\/v2\/calls\/(.+)\/actions\/([a-z_]+)$/.exec(url.pathname);
     if (!match || url.origin !== "https://api.telnyx.com") return Promise.resolve(new Response("unexpected url", { status: 599 }));

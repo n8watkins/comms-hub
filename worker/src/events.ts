@@ -13,8 +13,10 @@
 //   1. blocked number   -> `reject` the unanswered call (never answered, so it costs nothing).
 //   2. spam flag        -> voicemail.
 //   3. spending limit   -> voicemail with fallback_reason daily_limit / monthly_limit, and one email per period.
-//   4. otherwise        -> the assistant.
-// D1 trouble in 1 or 3 fails open: the call is handled as if no guardrail applied.
+//   4. human-first      -> ring the owner's phone app and/or cell (RING_MODE, see ring.ts); the caller's leg
+//                          stays unanswered until a human accepts, and falls through to 5 otherwise.
+//   5. otherwise        -> the assistant.
+// D1 trouble in 1 or 3 fails open: the call is handled as if no guardrail applied. D1 trouble skips 4.
 
 import { isBlocked } from "./blocklist";
 import { announceLimits, checkLimits, type AlertEmail, type LimitConfig, type LimitStatus } from "./limits";
@@ -30,6 +32,7 @@ import {
   type Route,
 } from "./calls";
 import { copyRecording } from "./recordings";
+import { cancelRinging, decodeLegState, decodeWaitState, handleLegEvent, ringPlan, startRinging, type RingConfig, type RingDeps } from "./ring";
 import { detectSpamFlag, payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 import { emailVoicemail } from "./voicemail";
@@ -100,6 +103,10 @@ export interface EventDeps {
   linkSecret: string;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
+  /** Human-first routing settings (RING_MODE and friends). */
+  ring: RingConfig;
+  /** The clock, for quiet hours. Defaults to the real time. */
+  now?: () => Date;
   /** Runs work after the event has been answered (`ctx.waitUntil`). It must never throw. */
   background: (work: Promise<unknown>) => void;
   log: (event: string, data?: Record<string, unknown>) => void;
@@ -232,7 +239,57 @@ async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: strin
 
 // -- Event handlers ---------------------------------------------------------------------------
 
-async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
+/**
+ * Answers the caller with the assistant attached; if that fails, with the voicemail greeting instead.
+ * After human-first ringing (`afterRinging`), the caller may have hung up in the meantime: a plain answer
+ * that is refused outright (4xx) then means there is nobody left to answer, and it is only logged.
+ */
+async function answerWithAssistant(
+  deps: EventDeps,
+  callControlId: string,
+  key: string,
+  sessionId: string | null,
+  afterRinging: boolean,
+): Promise<void> {
+  try {
+    await deps.client.command(
+      callControlId,
+      "answer",
+      { assistant: { id: deps.assistantId }, client_state: encodeState({ c: callControlId, s: "ai" }) },
+      `answer-${key}`,
+    );
+  } catch (error) {
+    deps.log("assistant_answer_failed", { sessionId, message: String(error) });
+    try {
+      await answerPlain(deps, callControlId, key, "greeting");
+    } catch (plainError) {
+      if (afterRinging && plainError instanceof TelnyxCommandError && !plainError.retryable) {
+        deps.log("caller_gone", { sessionId, message: String(plainError) });
+        return;
+      }
+      throw plainError;
+    }
+    // Marked only once the fallback answer worked, so a retried delivery still sees the original route.
+    if (sessionId) await bestEffort(deps, "fallback", () => markVoicemailFallback(deps.db, sessionId, "assistant_answer_failed"));
+  }
+}
+
+function ringDeps(deps: EventDeps): RingDeps {
+  return {
+    db: deps.db,
+    client: deps.client,
+    config: deps.ring,
+    defaultVoice: VOICEMAIL_VOICE,
+    log: deps.log,
+    toAssistant: async (callerControlId, sessionId) => {
+      deps.log("ring_fall_through", { sessionId });
+      await bestEffort(deps, "route_assistant", () => upsertCall(deps.db, sessionId, { route: "assistant" }));
+      await answerWithAssistant(deps, callerControlId, sessionId, sessionId, true);
+    },
+  };
+}
+
+async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string | null, dbOk: boolean): Promise<void> {
   const p = event.payload;
   if (p.direction !== "incoming") return;
   const callControlId = str(p.call_control_id);
@@ -262,7 +319,15 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
       fallbackReason = limitStatus.reason;
     }
   }
-  deps.log("initiated", { sessionId, route, flagged: screening.flagged, signal: screening.signal, payloadKeys: payloadKeys(p) });
+  // Human-first: ring the owner before the assistant. Only while D1 works (the ringing leg must be findable
+  // again to cancel it) and with everything a Dial needs; otherwise straight to the assistant.
+  const connectionId = str(p.connection_id);
+  let steps = route === "assistant" ? ringPlan(deps.ring, (deps.now ?? (() => new Date()))(), deps.log) : [];
+  if (steps.length > 0 && (!dbOk || limitStatus === null || !sessionId || !connectionId)) {
+    deps.log("ring_skipped", { reason: !dbOk || limitStatus === null ? "db_unavailable" : "missing_ids" });
+    steps = [];
+  }
+  deps.log("initiated", { sessionId, route, ring: steps, flagged: screening.flagged, signal: screening.signal, payloadKeys: payloadKeys(p) });
 
   const patch: CallPatch = {
     callControlId,
@@ -274,13 +339,16 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     screening: screening.flagged ? "flagged" : "clear",
     screeningSignal: screening.signal,
     callerName: str(p.caller_id_name),
-    route,
+    // While a human is rung the route stays open; it becomes `human` or `assistant` when that is decided.
+    route: steps.length > 0 ? null : route,
     status: "initiated",
   };
+  let stored = false;
   if (sessionId) {
     await bestEffort(deps, "initiated", async () => {
       await upsertCall(deps.db, sessionId, patch);
       if (fallbackReason) await markVoicemailFallback(deps.db, sessionId, fallbackReason);
+      stored = true;
     });
   }
 
@@ -290,19 +358,15 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     if (limitStatus?.reason) await announceLimits(deps.db, limitStatus, deps.sendMail, deps.log);
     return;
   }
-  try {
-    await deps.client.command(
-      callControlId,
-      "answer",
-      { assistant: { id: deps.assistantId }, client_state: encodeState({ c: callControlId, s: "ai" }) },
-      `answer-${key}`,
-    );
-  } catch (error) {
-    deps.log("assistant_answer_failed", { sessionId, message: String(error) });
-    await answerPlain(deps, callControlId, key, "greeting");
-    // Marked only once the fallback answer worked, so a retried delivery still sees the original route.
-    if (sessionId) await bestEffort(deps, "fallback", () => markVoicemailFallback(deps.db, sessionId, "assistant_answer_failed"));
+  if (steps.length > 0 && sessionId && connectionId) {
+    if (stored) {
+      await startRinging(ringDeps(deps), { callerControlId: callControlId, sessionId, from: str(p.from), to: str(p.to), connectionId }, steps);
+      return;
+    }
+    deps.log("ring_skipped", { reason: "db_unavailable" });
+    await bestEffort(deps, "route_assistant", () => upsertCall(deps.db, sessionId, { route: "assistant" }));
   }
+  await answerWithAssistant(deps, callControlId, key, sessionId, false);
 }
 
 async function onAnswered(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
@@ -384,18 +448,24 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
 }
 
 async function onHangup(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
-  if (!sessionId) return;
   const p = event.payload;
-  await bestEffort(deps, "hangup", () =>
-    upsertCall(deps.db, sessionId, {
-      callControlId: str(p.call_control_id),
-      status: "completed",
-      endedAt: event.occurredAt,
-      durationSecs: secondsBetween(str(p.start_time), event.occurredAt),
-      hangupCause: str(p.hangup_cause),
-      hangupSource: str(p.hangup_source),
-    }),
-  );
+  if (sessionId) {
+    await bestEffort(deps, "hangup", () =>
+      upsertCall(deps.db, sessionId, {
+        callControlId: str(p.call_control_id),
+        status: "completed",
+        endedAt: event.occurredAt,
+        durationSecs: secondsBetween(str(p.start_time), event.occurredAt),
+        hangupCause: str(p.hangup_cause),
+        hangupSource: str(p.hangup_source),
+      }),
+    );
+  }
+  // The caller hung up while one of the owner's phones may still be ringing: stop it at once. The caller's
+  // leg names the ringing leg in its client_state; without any state of ours, D1 is asked instead.
+  if (decodeWaitState(p.client_state) || !decodeState(p.client_state)) {
+    await cancelRinging(ringDeps(deps), p.client_state, sessionId);
+  }
 }
 
 async function onConversation(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
@@ -441,17 +511,38 @@ async function onStartFailed(deps: EventDeps, event: CallEvent, sessionId: strin
  */
 export async function handleCallEvent(deps: EventDeps, event: CallEvent): Promise<"handled" | "duplicate"> {
   let seen = false;
+  let dbOk = true;
   try {
     seen = await hasSeenEvent(deps.db, event.id);
   } catch (error) {
+    dbOk = false;
     deps.log("db_error", { op: "seen_check", message: String(error) });
   }
   if (seen) return "duplicate";
 
   const sessionId = str(event.payload.call_session_id);
+  // Events of the owner's own legs (human-first routing) carry their own state; they never create or
+  // change a call row of their own session, only the caller's.
+  const legState = decodeLegState(event.payload.client_state);
+  if (legState) await handleLegEvent(ringDeps(deps), event, legState);
+  else await dispatch(deps, event, sessionId, dbOk);
+
+  await bestEffort(deps, "mark_seen", () =>
+    markEventSeen(deps.db, {
+      id: event.id,
+      type: event.type,
+      callSessionId: sessionId,
+      occurredAt: event.occurredAt,
+      payloadKeys: payloadKeys(event.payload),
+    }),
+  );
+  return "handled";
+}
+
+async function dispatch(deps: EventDeps, event: CallEvent, sessionId: string | null, dbOk: boolean): Promise<void> {
   switch (event.type) {
     case "call.initiated":
-      await onInitiated(deps, event, sessionId);
+      await onInitiated(deps, event, sessionId, dbOk);
       break;
     case "call.answered":
       await onAnswered(deps, event, sessionId);
@@ -475,15 +566,4 @@ export async function handleCallEvent(deps: EventDeps, event: CallEvent): Promis
     default:
       break;
   }
-
-  await bestEffort(deps, "mark_seen", () =>
-    markEventSeen(deps.db, {
-      id: event.id,
-      type: event.type,
-      callSessionId: sessionId,
-      occurredAt: event.occurredAt,
-      payloadKeys: payloadKeys(event.payload),
-    }),
-  );
-  return "handled";
 }

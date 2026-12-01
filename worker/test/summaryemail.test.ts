@@ -17,6 +17,9 @@ const call: CallRow = {
   screening: "clear",
   route: "assistant",
   fallback_reason: null,
+  status: "completed",
+  answered_by: null,
+  human_leg_control_id: null,
 };
 
 const recruiter = {

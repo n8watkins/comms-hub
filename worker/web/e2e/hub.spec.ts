@@ -75,7 +75,7 @@ test("shows the line's status on the Settings page, also from an old settings li
   await page.goto("/?settings=line");
   await expect(page).toHaveURL(/\/\?settings=line$/);
   const section = page.getByRole("region", { name: "Line" });
-  await expect(section.getByText("Arriving, last", { exact: false })).toBeVisible();
+  await expect(section.getByText(/^(Yes|None lately), the last .+ ago$|^None received yet$/)).toBeVisible();
   await expect(section.getByText(/of \$3\.00/)).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.goto("/settings/line");

@@ -3,6 +3,7 @@
 import { callMedia } from "./callpage";
 import { findCallForInsight, getCall, type CallMatch } from "./calls";
 import { listState, numberActions } from "./blocklist";
+import { lookupContact } from "./google/contacts";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, hubCallUrl } from "./links";
 import { readLimitConfig } from "./limits";
 import type { InsightEvent } from "./summary";
@@ -74,10 +75,13 @@ export async function handleInsight(
   const number = storedMatch?.call.from_number ?? null;
   const actions = await numberActions(origin, env.LINK_SECRET, number, await listState(db, number), EMAIL_LINK_TTL_SECONDS, env.ASSISTANT_NAME);
   const viewUrl = storedMatch ? await buildCallLink(origin, env.LINK_SECRET, "view", storedMatch.call.call_session_id, EMAIL_LINK_TTL_SECONDS) : null;
+  // Whose contact the number is (the cached Google contacts); the email matters more, so a failure is ignored.
+  const contact = number ? await lookupContact(db, number).catch(() => null) : null;
   const email = composeSummaryEmail(summary, {
     match: storedMatch,
     actions,
     viewUrl,
+    contactName: contact?.display_name ?? null,
     historyUrl: hubCallUrl(env.HUB_URL, storedMatch?.call.call_session_id),
     centsPerMinute: readLimitConfig(env).centsPerMinute,
     assistantName: env.ASSISTANT_NAME,

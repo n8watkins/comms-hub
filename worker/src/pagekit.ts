@@ -57,16 +57,28 @@ export const SHARED_CSS = `
 .numacts p b{color:var(--ink);font-weight:600}
 .textlink{display:inline-block;min-height:${TAP}px;padding:10px 0;font-weight:700;font-size:14px;line-height:24px;color:var(--action)}
 .textlink:focus-visible{outline:3px solid var(--action);outline-offset:2px}
+.numacts.quiet{margin-top:12px;padding-top:4px}
+.numacts.quiet.bare{margin-top:2px;padding-top:0}
+.numacts .links{display:flex;flex-wrap:wrap;column-gap:20px}
+.textlink.block{color:var(--danger)}
+.numacts.quiet p{margin-top:0}
 `;
 
-/** The two number actions as on the emails: outlined pills that open the confirmation pages, then a line each. */
-export function numberActionsPage(actions: NumberAction[], listsUrl: string | null = null, divider = true): string {
+/**
+ * The two number actions as on the emails: outlined pills that open the confirmation pages and a line
+ * each when they may well be wanted (`prominent`), or two quiet text links and one sentence otherwise.
+ */
+export function numberActionsPage(actions: NumberAction[], listsUrl: string | null = null, divider = true, prominent = true): string {
   if (actions.length === 0) return "";
+  const lists = listsUrl ? `<a class="textlink" href="${escapeHtml(listsUrl)}">See your block and voicemail lists</a>` : "";
+  if (!prominent) {
+    const links = actions.map((a) => `<a class="textlink${a.kind === "block" ? " block" : ""}" href="${escapeHtml(a.href)}">${escapeHtml(a.label)}</a>`).join("");
+    return `<div class="numacts quiet${divider ? "" : " bare"}"><div class="links">${links}</div><p>${escapeHtml(actions.map((a) => a.short ?? a.explain).join(" "))}</p>${lists}</div>`;
+  }
   const pills = actions.map((a) => `<a class="pill${a.kind === "block" ? " block" : ""}" href="${escapeHtml(a.href)}">${escapeHtml(a.label)}</a>`).join("");
   const lines = actions
     .map((a) => (a.explain.startsWith(a.label) ? `<p><b>${escapeHtml(a.label)}</b>${escapeHtml(a.explain.slice(a.label.length))}</p>` : `<p>${escapeHtml(a.explain)}</p>`))
     .join("");
-  const lists = listsUrl ? `<a class="textlink" href="${escapeHtml(listsUrl)}">See your block and voicemail lists</a>` : "";
   return `<div class="numacts${divider ? "" : " bare"}"><div class="pills">${pills}</div>${lines}${lists}</div>`;
 }
 
@@ -103,6 +115,10 @@ p{margin:12px 0 0;text-wrap:pretty}
 .panel p.head{font-size:16px;line-height:24px;font-weight:700}
 .panel p.minor{font-size:14px;line-height:21px;color:var(--ink2)}
 .panel p.minor:nth-child(3){margin-top:6px}
+.fields{margin:0;display:grid;grid-template-columns:96px 1fr;column-gap:12px}
+.fields dt,.fields dd{margin:0;padding:4px 0;line-height:22px}
+.fields dt{color:var(--ink2);font-size:14px}
+.fields dd{font-size:15px;overflow-wrap:anywhere}
 .note{color:var(--ink2);font-size:15px;line-height:22px}
 .nw{white-space:nowrap}
 form{margin:16px 0 0}
@@ -160,6 +176,11 @@ export function outcome(title: string, tone: Tone): string {
  * A panel of plain lines, as in the emails: the first is the headline, the second (the time) is in the
  * body size, the rest are smaller secondary lines. Values are escaped here.
  */
+/** A panel of labeled values ("Name", "Company", ...), escaped here. */
+export function fieldsPanel(rows: Array<[string, string]>): string {
+  return `<div class="panel"><dl class="fields">${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl></div>`;
+}
+
 export function detailsPanel(lines: string[]): string {
   const [head = "", second = "", ...rest] = lines.filter((l) => l !== "");
   return `<div class="panel"><p class="head">${escapeHtml(head)}</p>${second ? `<p>${escapeHtml(second)}</p>` : ""}${rest.map((l) => `<p class="minor">${escapeHtml(l)}</p>`).join("")}</div>`;

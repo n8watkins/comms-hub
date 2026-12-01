@@ -22,7 +22,7 @@ const NAMES = [
   "0005_contacts_calendar.sql",
   "0006_call_flags.sql",
   // 0007 is the Hub web app's (device tokens), on its own branch.
-  "0008_voicemail_list.sql",
+  "0008_voicemail_list_caller_checks.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -106,6 +106,8 @@ describe("migrations", () => {
       expect.arrayContaining(["caller_name", "voicemail_claimed_at", "voicemail_emailed_at", "answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id"]),
     );
     expect(await columns("insights")).toContain("ended_by");
+    expect(await columns("calls")).toEqual(expect.arrayContaining(["caller_attestation", "caller_attestation_validated"]));
+    expect(await columns("contact_suggestions")).toEqual(expect.arrayContaining(["job_title", "callback_phone"]));
     expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
   });
 
@@ -142,9 +144,9 @@ describe("migrations", () => {
     await apply("0004_ring_human_first.sql");
     await apply("0005_contacts_calendar.sql");
     await apply("0006_call_flags.sql");
-    await apply("0008_voicemail_list.sql");
+    await apply("0008_voicemail_list_caller_checks.sql");
 
-    const later = ["answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id"];
+    const later = ["answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id", "caller_attestation", "caller_attestation_validated"];
     for (const before of [assistant, voicemail, blocked, withName]) {
       const after = await readRow(String(before.call_session_id));
       expect(after).not.toBeNull();

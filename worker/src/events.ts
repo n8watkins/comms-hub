@@ -28,7 +28,9 @@ import {
   markEventSeen,
   markVoicemailFallback,
   getCall,
+  parseAttestation,
   parseTranscript,
+  parseValidated,
   saveTranscript,
   upsertCall,
   type CallPatch,
@@ -118,6 +120,16 @@ export interface EventDeps {
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+/**
+ * The carrier's verdict on the caller's number. call.initiated carries `shaken_stir_attestation` ("A",
+ * "B" or "C") and `shaken_stir_validated` (true or false), per Telnyx's Call Control webhook schema,
+ * only when the application has inbound `shaken_stir_enabled`; otherwise both are missing and nothing is
+ * stored.
+ */
+function callerVerification(p: Record<string, unknown>): Pick<CallPatch, "attestation" | "attestationValidated"> {
+  return { attestation: parseAttestation(p.shaken_stir_attestation), attestationValidated: parseValidated(p.shaken_stir_validated) };
+}
 
 /** A D1 failure must never stop a call from being answered: log it and carry on. */
 async function bestEffort(deps: EventDeps, op: string, fn: () => Promise<unknown>): Promise<void> {
@@ -241,6 +253,7 @@ async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: strin
         screening: screening.flagged ? "flagged" : "clear",
         screeningSignal: screening.signal,
         callerName: str(p.caller_id_name),
+        ...callerVerification(p),
         route: "blocked",
         status: "initiated",
       }),
@@ -360,6 +373,7 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     screening: screening.flagged ? "flagged" : "clear",
     screeningSignal: screening.signal,
     callerName: str(p.caller_id_name),
+    ...callerVerification(p),
     // While a human is rung the route stays open; it becomes `human` or `assistant` when that is decided.
     route: steps.length > 0 ? null : route,
     status: "initiated",

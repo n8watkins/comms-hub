@@ -80,12 +80,13 @@ describe("voicemail transcript in the email", () => {
   };
   const ctx = { call, recordingSecs: 30, viewUrl: "https://hub.example.test/calls/sess-v/1/x", blockUrl: "https://hub.example.test/blocklist?x=1", assistantName: "Hazel" };
 
-  it("shows what they said, with Listen as the main action and Read transcript beside it", () => {
+  it("shows what they said, with Listen and Read transcript as the same outlined pair", () => {
     const mail = composeVoicemailEmail({ ...ctx, voicemailTranscript: { status: "ready", text: "Hi, it's Alex <b>about</b> the role. Call me back at www.evil.test please." } });
     expect(mail.html).toContain(">What they said<");
     expect(mail.html).toContain("&ldquo;Hi, it&#39;s Alex &lt;b&gt;about&lt;/b&gt; the role. Call me back at [link removed]&nbsp;please.&rdquo;");
     expect(mail.html).not.toContain("evil.test");
-    expect(mail.html).toMatch(/bgcolor="#0b5cc9"[^>]*><a [^>]*>Listen</);
+    expect(mail.html).toMatch(/bgcolor="#ffffff"[^>]*><a [^>]*>Listen</);
+    expect(mail.html).not.toMatch(/background:#0b5cc9/);
     expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-v\/1\/x#transcript"[^>]*>Read transcript</);
     expect(mail.text).toContain('What they said:\n"Hi, it\'s Alex <b>about</b> the role.');
     expect(mail.html).toMatch(/<div style="display:none[^>]*>n8builds\.dev\. Voicemail: daily spending limit reached\. 30 s message\. &quot;Hi, it/);
@@ -106,7 +107,21 @@ describe("voicemail transcript in the email", () => {
     expect(mail.html).toContain("Voicemail: on your voicemail&nbsp;list");
     expect(mail.text).toContain("This number is on your voicemail list, so Hazel did not pick up.");
     expect(mail.html).toContain(">Let Hazel answer</a>");
+    expect(mail.html).toMatch(/border:2px solid #b9c6da;[^"]*"[^>]*>Let Hazel answer<\/a>/);
     expect(voicemailReason(listed, "Hazel")).toBe("This number is on your voicemail list, so Hazel did not pick up.");
+  });
+
+  it("shows the number actions as quiet links on an ordinary voicemail, and names a known contact", () => {
+    const plain: CallRow = { ...call, screening: "clear", fallback_reason: "daily_limit" };
+    const mail = composeVoicemailEmail({
+      ...ctx,
+      call: plain,
+      contactName: "Jordan Sample",
+      actions: [{ kind: "block", label: "Block", href: "https://hub.example.test/blocklist?b=1", explain: "Block rejects calls before anyone answers: no voicemail, no cost." }],
+    });
+    expect(mail.html).toMatch(/text-decoration:underline;white-space:nowrap">Block<\/a>/);
+    expect(mail.html).toContain(">Jordan Sample</div>");
+    expect(mail.text).toContain("Jordan Sample\nNumber matches your contact: Jordan Sample\nCallback: (555) 555-0100 (No verification sent)");
   });
 
   it("says the transcript is not ready yet, and offers only Listen", () => {
@@ -151,8 +166,11 @@ describe("voicemail email", () => {
     expect(mail.html).toContain("Listen to the&nbsp;message.");
     expect(mail.html).toContain("Voicemail: flagged as likely&nbsp;spam");
     expect(mail.html).toContain('src="https://hub.example.test/brand/n8-tile-72.png"');
-    // The caller ID name is the heading; the number once, labeled.
-    expect(mail.text).toContain("Alex Example\nCallback: (555) 555-0100\n");
+    // The caller ID name is the heading; the number once, labeled, with the carrier's verdict that
+    // call.initiated carried (shaken_stir_attestation "A").
+    expect(mail.text).toContain("Alex Example\nCallback: (555) 555-0100 (Number verified by carrier)\n");
+    // A call flagged as spam gets the number actions as buttons.
+    expect(mail.html).toMatch(/border:2px solid #e8b4ae;[^"]*"[^>]*>Block<\/a>/);
     // No transcript is wired in yet: no What they said block and no Read transcript button.
     expect(mail.html).not.toContain("What they said");
     expect(mail.html).not.toContain(">Read transcript</a>");

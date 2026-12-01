@@ -309,6 +309,34 @@ describe("idempotency and ordering", () => {
     expect(JSON.stringify(rows)).not.toContain("+1555");
   });
 
+  it("stores the carrier's STIR/SHAKEN verdict from call.initiated, first value wins, and nothing when it is missing", async () => {
+    await send(callEvent("call.initiated", { ...INITIATED, shaken_stir_attestation: "A", shaken_stir_validated: true }, "v1"));
+    expect(await row()).toMatchObject({ caller_attestation: "A", caller_attestation_validated: 1 });
+    // A later event never changes it.
+    await send(callEvent("call.initiated", { ...INITIATED, shaken_stir_attestation: "C", shaken_stir_validated: false }, "v2"));
+    expect(await row()).toMatchObject({ caller_attestation: "A", caller_attestation_validated: 1 });
+
+    await resetDb();
+    await send(callEvent("call.initiated", { ...INITIATED, shaken_stir_attestation: "b", shaken_stir_validated: false }, "v3"));
+    expect(await row()).toMatchObject({ caller_attestation: "B", caller_attestation_validated: 0 });
+
+    await resetDb();
+    const without: Record<string, unknown> = { ...INITIATED, shaken_stir_validated: "maybe" };
+    delete without.shaken_stir_attestation;
+    await send(callEvent("call.initiated", without, "v4"));
+    expect(await row()).toMatchObject({ caller_attestation: null, caller_attestation_validated: null });
+
+    await resetDb();
+    await send(callEvent("call.initiated", { ...INITIATED, shaken_stir_attestation: "<b>Z</b>" }, "v5"));
+    expect((await row())?.caller_attestation).toBeNull();
+  });
+
+  it("stores the verdict for a blocked call too", async () => {
+    await env.DB.prepare("INSERT INTO blocked_numbers (number, created_at) VALUES ('+15555550100', 'x')").run();
+    await send(callEvent("call.initiated", { ...INITIATED, shaken_stir_attestation: "C", shaken_stir_validated: true }, "b1"));
+    expect(await row()).toMatchObject({ route: "blocked", caller_attestation: "C", caller_attestation_validated: 1 });
+  });
+
   it("ignores outgoing calls without commands", async () => {
     await send(callEvent("call.initiated", { ...INITIATED, direction: "outgoing" }));
     expect(telnyx.commands).toHaveLength(0);

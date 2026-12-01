@@ -713,6 +713,46 @@ describe("summary email additions", () => {
     expect((await variables("+15555550177")).first_name).toBe("Robin");
   });
 
+  it("saves everything known: name, company, job title, the number, a different callback number and the email", async () => {
+    const mail = await insight(
+      { caller_name: "Robin New", organization: "New Co", caller_title: "Owner", gist: "Wants help.", callback: "(555) 555-0188 or robin@example.test" },
+      "+15555550177",
+    );
+    const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
+    expect(url).toBeDefined();
+    // The confirm page lists exactly what will be saved.
+    const page = await (await getPage(new URL(url!))).text();
+    for (const [label, value] of [
+      ["Name", "Robin New"],
+      ["Company", "New Co"],
+      ["Job title", "Owner"],
+      ["Phone", "(555) 555-0177"],
+      ["Callback", "(555) 555-0188"],
+      ["Email", "robin@example.test"],
+      ["Label", "N8 Builds"],
+    ]) {
+      expect(page).toContain(`<dt>${label}</dt><dd>${value}</dd>`);
+    }
+    expect(google.createdContacts).toHaveLength(0);
+    await postPage(new URL(url!));
+    expect(google.createdContacts[0]).toMatchObject({
+      names: [{ givenName: "Robin", familyName: "New" }],
+      phoneNumbers: [{ value: "+15555550177" }, { value: "+15555550188", type: "Callback" }],
+      emailAddresses: [{ value: "robin@example.test" }],
+      organizations: [{ name: "New Co", title: "Owner" }],
+    });
+  });
+
+  it("lists only what is known on the confirm page", async () => {
+    const mail = await insight({ caller_name: "Pat Only", gist: "Hi." }, "+15555550166");
+    const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
+    const page = await (await getPage(new URL(url!))).text();
+    expect(page).toContain("<dt>Name</dt><dd>Pat Only</dd><dt>Phone</dt><dd>(555) 555-0166</dd><dt>Label</dt><dd>N8 Builds</dd>");
+    await postPage(new URL(url!));
+    expect(google.createdContacts[0]).not.toHaveProperty("organizations");
+    expect(google.createdContacts[0]?.phoneNumbers).toEqual([{ value: "+15555550166" }]);
+  });
+
   it("offers Add this email to a known contact who gave a new address", async () => {
     google.people = [fakePerson("Sam Example", "555-555-0142", { resourceName: "people/c77", emailAddresses: [{ value: "old@example.test" }], metadata: { sources: [{ type: "CONTACT", id: "c77", etag: "src-etag" }] } })];
     await seedContact(CALLER, { email: "old@example.test" });

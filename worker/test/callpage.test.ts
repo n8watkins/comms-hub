@@ -102,7 +102,7 @@ describe("GET /calls/...", () => {
     expect(html).toContain("<h1>Alex &lt;i&gt;Example&lt;/i&gt;</h1>");
     expect(html).toContain('<p class="sub"><span class="nw">Recruiter</span> &middot; <span class="nw">Example Recruiting</span></p>');
     // The number once, labeled, as a tap-to-call link.
-    expect(html).toContain('<dl class="contact"><dt>Callback</dt><dd><a href="tel:+15555550100">(555) 555-0100</a></dd></dl>');
+    expect(html).toContain('<dl class="contact"><dt>Callback</dt><dd><a href="tel:+15555550100">(555) 555-0100</a><span class="note">No verification sent</span></dd></dl>');
     expect(html.split("(555) 555-0100").length - 1).toBe(1);
     expect(html).toContain('<span class="time"><span class="nw">Tue, Dec 1,</span> <span class="nw">2:00 AM PST</span></span>');
     expect(html).toContain('<span class="nw">2 min 5 s call</span> &middot; <span class="nw">about $0.17</span>');
@@ -129,16 +129,30 @@ describe("GET /calls/...", () => {
     expect(html).toMatch(/<button id="play" class="listen" type="button" aria-pressed="false"><span class="icons"><svg[^]*?<\/span><span class="lbl">Listen<\/span><span class="len">2:05<\/span><\/button>/);
     expect(html).toContain("<h2>Recording</h2>");
     expect(html).toMatch(/<h2 class="ih"><svg[^]*?<\/svg>Transcript<\/h2>/);
-    // Block and Send to voicemail inside the next step, with a line for each and the lists link.
+    // An ordinary call: Block and Send to voicemail as quiet links inside the next step, one short
+    // sentence, and the lists link.
     const next = html.indexOf("<h2>Next step</h2>");
     expect(next).toBeGreaterThan(-1);
-    expect(html.indexOf('<a class="pill block" href="https://hub.example.test/blocklist?action=block&amp;number=%2B15555550100')).toBeGreaterThan(next);
-    expect(html).toMatch(/<a class="pill" href="https:\/\/hub\.example\.test\/blocklist\?action=voicemail&amp;number=%2B15555550100[^"]*">Send to voicemail<\/a>/);
-    expect(html).toContain("<p><b>Block</b> rejects calls before anyone answers: no voicemail, no cost.</p>");
-    expect(html).toContain("<p><b>Send to voicemail</b> skips Hazel from now on, about $0.01 a call.</p>");
+    expect(html.indexOf('<div class="numacts quiet"><div class="links"><a class="textlink block" href="https://hub.example.test/blocklist?action=block&amp;number=%2B15555550100')).toBeGreaterThan(next);
+    expect(html).toMatch(/<a class="textlink" href="https:\/\/hub\.example\.test\/blocklist\?action=voicemail&amp;number=%2B15555550100[^"]*">Send to voicemail<\/a>/);
+    expect(html).toContain("<p>Block: never answered, no cost. Voicemail: skips Hazel, about $0.01 a call.</p>");
+    expect(html).not.toContain('class="pill');
     expect(html).toMatch(/<a class="textlink" href="https:\/\/hub\.example\.test\/lists\/\d+\/[\w-]+">See your block and voicemail lists<\/a>/);
+    // The Listen button is the outlined one, as in the emails.
+    expect(html).toMatch(/\.listen\{[^}]*border:2px solid #b9c6da;background:var\(--card\);color:var\(--action\)/);
     // Without a Hub, the page is the call history: no link to itself.
     expect(html).not.toContain("Open in call history");
+  });
+
+  it("shows the carrier's verdict beside the number, and whose contact it is", async () => {
+    await seedAll();
+    await env.DB.prepare("UPDATE calls SET caller_attestation = 'A', caller_attestation_validated = 1").run();
+    await env.DB.prepare(
+      "INSERT INTO contacts_cache (phone, resource_name, display_name, first_name, organization, email, is_personal, refreshed_at) VALUES ('+15555550100', 'people/c1', 'Jordan Sample', 'Jordan', '', NULL, 0, 'x')",
+    ).run();
+    const html = await (await get(await view())).text();
+    expect(html).toContain('<a href="tel:+15555550100">(555) 555-0100</a><span class="note ok">Number verified by carrier</span>');
+    expect(html).toContain('<div class="match"><p>Number matches your contact: Jordan Sample</p><p>Caller said: Alex &lt;i&gt;Example&lt;/i&gt;</p><span class="differs">Name differs from your contact</span></div>');
   });
 
   it("links Open in call history and the lists to the Hub when HUB_URL is set", async () => {

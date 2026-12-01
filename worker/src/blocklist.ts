@@ -12,7 +12,7 @@
 // page (GET /lists/<expiry>/<signature>) shows both lists, each number with its undo.
 
 import { assistantNameCapitalized } from "./assistant";
-import { BLOCK_EXPLAIN, dollars, escapeHtml, formatLocalTime, type NumberAction } from "./emailkit";
+import { BLOCK_EXPLAIN, BLOCK_SHORT, dollars, escapeHtml, formatLocalTime, type NumberAction } from "./emailkit";
 import {
   LINK_PATH,
   PAGE_LINK_TTL_SECONDS,
@@ -96,17 +96,21 @@ export async function listNumbers(db: D1Database, list: "blocked" | "voicemail")
 export const VOICEMAIL_CALL_CENTS = 1;
 
 /** The label and plain line of each action. */
-export function actionWords(kind: LinkAction, assistantVar?: string): { label: string; explain: string } {
+export function actionWords(kind: LinkAction, assistantVar?: string): { label: string; explain: string; short: string } {
   const name = assistantNameCapitalized(assistantVar);
   switch (kind) {
     case "block":
-      return { label: "Block", explain: BLOCK_EXPLAIN };
+      return { label: "Block", explain: BLOCK_EXPLAIN, short: BLOCK_SHORT };
     case "unblock":
-      return { label: "Unblock", explain: `Unblock lets calls from this number reach ${name} again.` };
+      return { label: "Unblock", explain: `Unblock lets calls from this number reach ${name} again.`, short: `Unblock: ${name} answers again.` };
     case "voicemail":
-      return { label: "Send to voicemail", explain: `Send to voicemail skips ${name} from now on, about ${dollars(VOICEMAIL_CALL_CENTS)} a call.` };
+      return {
+        label: "Send to voicemail",
+        explain: `Send to voicemail skips ${name} from now on, about ${dollars(VOICEMAIL_CALL_CENTS)} a call.`,
+        short: `Voicemail: skips ${name}, about ${dollars(VOICEMAIL_CALL_CENTS)} a call.`,
+      };
     case "unvoicemail":
-      return { label: `Let ${name} answer`, explain: `Let ${name} answer takes this number off your voicemail list.` };
+      return { label: `Let ${name} answer`, explain: `Let ${name} answer takes this number off your voicemail list.`, short: "Takes it off your voicemail list." };
   }
 }
 

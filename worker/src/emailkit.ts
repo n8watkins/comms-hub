@@ -279,11 +279,38 @@ export function identity(name: string, lines: string[][]): string {
   return `<tr><td style="padding:18px ${PAD}px 0;font-family:${FONT}"><div style="font-size:${TYPE.name}px;line-height:28px;font-weight:700;color:${C.ink};overflow-wrap:anywhere">${escapeHtml(name)}</div>${sub}</td></tr>`;
 }
 
-/** A labeled contact detail. `tel` (E.164) makes the value a tap-to-call link. */
+/** The color of the carrier's verdict: green when verified, amber when not, the quiet ink otherwise. */
+export function verificationColor(words: string): string {
+  if (words === "Number verified by carrier") return C.ok;
+  if (words === "Not verified") return C.warnInk;
+  return C.ink2;
+}
+
+/** The carrier's verdict on its own line, for when the number itself is the heading. */
+export function verificationLine(words: string): string {
+  if (!words) return "";
+  return `<tr><td style="padding:2px ${PAD}px 0;font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${verificationColor(words)}">${escapeHtml(words)}</td></tr>`;
+}
+
+/**
+ * Whose contact the number is, and what the caller said, for the owner's eyes only; when the two names
+ * disagree, a mild outlined note (never a flag).
+ */
+export function contactMatchRows(m: { matches: string; said: string; differs: boolean }, differsLabel: string): string {
+  if (!m.matches) return "";
+  const lines = [m.matches, m.said].filter((l) => l !== "").map((l) => `<div>${escapeHtml(l)}</div>`).join("");
+  const note = m.differs
+    ? `<div style="margin-top:6px"><span style="display:inline-block;padding:2px 10px;border:1px solid #aab2c0;border-radius:999px;font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${C.ink}">${escapeHtml(differsLabel)}</span></div>`
+    : "";
+  return `<tr><td style="padding:6px ${PAD}px 0;font-family:${FONT};font-size:${TYPE.label}px;line-height:21px;color:${C.ink2}">${lines}${note}</td></tr>`;
+}
+
+/** A labeled contact detail. `tel` (E.164) makes the value a tap-to-call link; `note` sits under it. */
 export interface ContactRow {
   label: string;
   value: string;
   tel?: string | null;
+  note?: string | null;
 }
 
 const E164 = /^\+[1-9]\d{6,14}$/;
@@ -297,7 +324,8 @@ export function contactTable(rows: ContactRow[]): string {
       const value = r.tel && E164.test(r.tel)
         ? `<a href="tel:${escapeHtml(r.tel)}" style="color:${C.action};text-decoration:none;font-weight:600;white-space:nowrap">${escapeHtml(r.value)}</a>`
         : escapeHtml(r.value);
-      return `<tr><td valign="top" width="104" style="width:104px;padding:3px 12px 3px 0;font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2}">${escapeHtml(r.label)}</td><td valign="top" style="padding:3px 0;font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${value}</td></tr>`;
+      const note = r.note ? `<div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${verificationColor(r.note)}">${escapeHtml(r.note)}</div>` : "";
+      return `<tr><td valign="top" width="104" style="width:104px;padding:3px 12px 3px 0;font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2}">${escapeHtml(r.label)}</td><td valign="top" style="padding:3px 0;font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${value}${note}</td></tr>`;
     })
     .join("");
   return `<tr><td style="padding:10px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${body}</table></td></tr>`;
@@ -397,9 +425,12 @@ export interface NumberAction {
   href: string;
   /** A sentence that starts with the label: "Block rejects calls before anyone answers: no voicemail, no cost." */
   explain: string;
+  /** The shorter form for the quiet links: "Block: never answered, no cost." Falls back to `explain`. */
+  short?: string;
 }
 
 export const BLOCK_EXPLAIN = "Block rejects calls before anyone answers: no voicemail, no cost.";
+export const BLOCK_SHORT = "Block: never answered, no cost.";
 
 /** The explanation with its leading label in the main ink, so each line is easy to match to its button. */
 function explainHtml(a: NumberAction): string {
@@ -420,8 +451,9 @@ const NUMBER_ACTION_LOOK: Record<NumberAction["kind"], string> = {
  * one plain line for each. The same look and place on every call email; the pills wrap onto two lines
  * only on the narrowest phones.
  */
-export function numberActionsHtml(actions: NumberAction[], divider = true): string {
+export function numberActionsHtml(actions: NumberAction[], divider = true, prominent = true): string {
   if (actions.length === 0) return "";
+  if (!prominent) return quietNumberActions(actions, divider);
   // 11 + 20 + 11 + 2 x 2 = 46 px tall. 14 px labels keep both pills on one line down to a 320 px phone.
   const pills = actions
     .map(
@@ -434,15 +466,30 @@ export function numberActionsHtml(actions: NumberAction[], divider = true): stri
   return `<div style="${top}"><div style="font-size:0;line-height:0">${pills}</div><div style="margin-top:2px;font-family:${FONT};font-size:${TYPE.meta}px;line-height:19px;color:${C.ink2}">${lines}</div></div>`;
 }
 
+/**
+ * The same two actions on an ordinary call: two text links on one line (each still a 44 px tap target),
+ * then the explanations as one quiet sentence pair. Same place as the buttons, much less weight.
+ */
+function quietNumberActions(actions: NumberAction[], divider: boolean): string {
+  const links = actions
+    .map(
+      (a, i) =>
+        `<a href="${escapeHtml(a.href)}" style="display:inline-block;padding:10px 0;margin-right:${i < actions.length - 1 ? 20 : 0}px;font-family:${FONT};font-size:${TYPE.label}px;line-height:${TAP - 20}px;font-weight:700;color:${a.kind === "block" ? C.danger : C.action};text-decoration:underline;white-space:nowrap">${escapeHtml(a.label)}</a>`,
+    )
+    .join("");
+  const top = divider ? `margin-top:12px;padding-top:4px;border-top:1px solid ${C.line}` : "margin-top:2px";
+  return `<div style="${top}"><div style="font-size:0;line-height:0">${links}</div><div style="font-family:${FONT};font-size:${TYPE.meta}px;line-height:19px;color:${C.ink2}">${noOrphan(escapeHtml(actions.map((a) => a.short ?? a.explain).join(" ")))}</div></div>`;
+}
+
 export function numberActionsText(actions: NumberAction[]): string[] {
   return actions.flatMap((a) => [`${a.label}: ${a.href}`, `(${a.explain})`]);
 }
 
 /** The next step, with the number actions inside it; "This number" when there is no step to suggest. */
-export function nextStepPanel(text: string, actions: NumberAction[], tone: PanelTone = "neutral"): string {
+export function nextStepPanel(text: string, actions: NumberAction[], tone: PanelTone = "neutral", prominent = true): string {
   if (!text && actions.length === 0) return "";
   // Without words above them, the actions need no divider.
-  return panel(text ? "Next step" : "This number", text ? noOrphan(escapeHtml(text)) : "", tone, null, numberActionsHtml(actions, text !== ""));
+  return panel(text ? "Next step" : "This number", text ? noOrphan(escapeHtml(text)) : "", tone, null, numberActionsHtml(actions, text !== "", prominent));
 }
 
 /** Smaller secondary lines inside a panel, under its main text (details of a proposed time). */

@@ -77,7 +77,8 @@ describe("summary email extras", () => {
 
   it("shows Save contact as a quiet blue link after Listen, Read transcript and the call history link", () => {
     const mail = composeSummaryEmail(summary, ctx({ extras: { panels: [], quiet: extras.quiet } }));
-    expect(filled(mail.html)).toEqual(["Read transcript"]);
+    // No decision to make, so nothing is filled.
+    expect(filled(mail.html)).toEqual([]);
     expect(mail.html).toMatch(/color:#0b5cc9;text-decoration:underline">Save contact \(N8 Builds\)<\/a>/);
     expect(mail.html.indexOf("Save contact")).toBeGreaterThan(mail.html.indexOf(">Open in call history</a>"));
     // Block stays where it always is, inside the next step.

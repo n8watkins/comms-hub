@@ -9,8 +9,9 @@ import { listState, numberActions } from "./blocklist";
 import { lineFor } from "./lines";
 import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
-import { blockOnly, fitWords, mediaButtons, renderCallEmail, type Email } from "./summaryemail";
-import { contactDetails } from "./summaryfields";
+import { actionsProminent, blockOnly, fitWords, mediaButtons, renderCallEmail, type Email } from "./summaryemail";
+import { carrierWords, contactDetails, contactMatch } from "./summaryfields";
+import { lookupContact } from "./google/contacts";
 
 /** A recording shorter than this is silence or a hang-up: no email. */
 export const MIN_VOICEMAIL_SECONDS = 2;
@@ -57,13 +58,19 @@ export interface VoicemailEmailContext {
   voicemailTranscript?: VoicemailTranscript | null;
   /** This Worker's origin, for the line icon. Without it the line chip is text only. */
   assetOrigin?: string | null;
+  /** The owner's Google contact name for the caller's number, when the number is in the contacts. */
+  contactName?: string | null;
 }
 
 export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const { call } = ctx;
   const number = formatPhone(call.from_number);
   const idName = formatCallerName(clean(call.caller_name, 100));
-  const who = idName || number || "Unknown caller";
+  const contactName = (ctx.contactName ?? "").trim();
+  const who = contactName || idName || number || "Unknown caller";
+  const verification = carrierWords(call.caller_attestation, call.caller_attestation_validated);
+  const numberIsHeading = who === number;
+  const actions = ctx.actions ?? blockOnly(ctx.blockUrl);
   const length = formatLength(ctx.recordingSecs);
   const subject = clean(`Voicemail: ${who}${length ? ` (${length})` : ""}`, 70);
   const line = lineFor(call.to_number);
@@ -82,8 +89,8 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const words = voicemailWords(t);
   const said = words !== "" ? noOrphan(`&ldquo;${escapeHtml(words)}&rdquo;`) : t?.status === "pending" ? noOrphan(escapeHtml(VOICEMAIL_PENDING)) : "";
   const saidText = words !== "" ? `"${words}"` : t?.status === "pending" ? VOICEMAIL_PENDING : "";
-  // Listen is the main action on a voicemail; Read transcript only when there is one to read.
-  const media = mediaButtons(ctx.viewUrl, { recording: true, transcript: words !== "" }, "recording");
+  // Read transcript only when there is one to read.
+  const media = mediaButtons(ctx.viewUrl, { recording: true, transcript: words !== "" });
   // Why it was voicemail, when that says more than the outcome line already does.
   const reason = call.fallback_reason || call.screening === "flagged" ? voicemailReason(call, ctx.assistantName) : "";
 
@@ -102,13 +109,18 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
       flags: [],
       name: who,
       details: [],
-      // The number is shown once: as the name when the caller ID has no name, otherwise as Callback.
-      contacts: idName ? contactDetails(null, call.from_number) : [],
+      // The number is shown once: as the name when nothing names the caller, otherwise as Callback. The
+      // carrier's verdict sits beside it either way.
+      headingNote: numberIsHeading ? verification : "",
+      match: contactMatch(contactName, ""),
+      contacts: numberIsHeading ? [] : contactDetails(null, call.from_number, verification),
       about: reason,
       said: said ? { title: "What they said", html: said, text: saidText } : null,
       nextStep: "Listen to the message.",
       nextTone: "neutral",
-      actions: ctx.actions ?? blockOnly(ctx.blockUrl),
+      actions,
+      // Buttons for a call flagged as spam or a number on a list; quiet links otherwise.
+      prominent: actionsProminent(actions, call.screening === "flagged" || call.fallback_reason === VOICEMAIL_LIST_REASON),
       extraPanels: [],
       facts: [],
       missing: [],
@@ -155,11 +167,13 @@ export async function emailVoicemail(deps: VoicemailDeps, sessionId: string, rec
     const viewUrl = await buildCallLink(deps.origin, deps.linkSecret, "view", sessionId, EMAIL_LINK_TTL_SECONDS);
     const state = await listState(deps.db, call.from_number);
     const actions = await numberActions(deps.origin, deps.linkSecret, call.from_number, state, EMAIL_LINK_TTL_SECONDS, deps.assistantName);
+    const contact = call.from_number ? await lookupContact(deps.db, call.from_number).catch(() => null) : null;
     const email = composeVoicemailEmail({
       call,
       recordingSecs,
       viewUrl,
       actions,
+      contactName: contact?.display_name ?? null,
       historyUrl: hubCallUrl(deps.hubUrl, sessionId),
       assistantName: deps.assistantName,
       assetOrigin: deps.origin,

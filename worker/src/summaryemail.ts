@@ -4,8 +4,11 @@
 import type { CallMatch } from "./calls";
 import {
   BLOCK_EXPLAIN,
+  BLOCK_SHORT,
   actionPair,
+  contactMatchRows,
   contactTable,
+  verificationLine,
   costShort,
   dollars,
   billedMinutes,
@@ -40,7 +43,22 @@ import {
 import { lineFor, type Line } from "./lines";
 import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
-import { FLAG_LABELS, TYPE_LABELS, contactDetails, factRows, flagPrefix, isBlockFirst, nextStepFor, normalizeSummary, type Flag, type SummaryFields } from "./summaryfields";
+import {
+  FLAG_LABELS,
+  NAME_DIFFERS,
+  TYPE_LABELS,
+  carrierWords,
+  contactDetails,
+  contactMatch,
+  factRows,
+  flagPrefix,
+  isBlockFirst,
+  nextStepFor,
+  normalizeSummary,
+  type ContactMatch,
+  type Flag,
+  type SummaryFields,
+} from "./summaryfields";
 
 export interface Email {
   subject: string;
@@ -91,6 +109,8 @@ export interface SummaryEmailContext {
   viewUrl: string | null;
   /** The call in the Hub's call history (HUB_URL); without it, "Open in call history" opens the call page. */
   historyUrl?: string | null;
+  /** The owner's Google contact name for the caller's number, when the number is in the contacts. */
+  contactName?: string | null;
   centsPerMinute: number;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
@@ -189,18 +209,29 @@ export function isSilent(f: SummaryFields): boolean {
   return !f.isSpam && f.flags.every((x) => x === "silent") && !f.gist && !f.wants && !f.callerName && !f.organization && !f.role && !f.callback && !f.emailGiven && !f.goodTimes;
 }
 
-/** Links to the two places on the call page, with their icons. Plain `#name` anchors only. */
-export function mediaButtons(viewUrl: string | null, media: CallMedia, primary: "recording" | "transcript" | null): Button[] {
+/**
+ * Links to the two places on the call page, with their icons. Plain `#name` anchors only. They are always
+ * the same outlined pair: the only filled button on an email is a decision, such as Confirm.
+ */
+export function mediaButtons(viewUrl: string | null, media: CallMedia): Button[] {
   if (!viewUrl) return [];
   const out: Button[] = [];
-  if (media.recording) out.push({ label: "Listen", href: `${viewUrl}#recording`, tone: primary === "recording" ? "primary" : "secondary", icon: "listen" });
-  if (media.transcript) out.push({ label: "Read transcript", href: `${viewUrl}#transcript`, tone: primary === "transcript" ? "primary" : "secondary", icon: "transcript" });
+  if (media.recording) out.push({ label: "Listen", href: `${viewUrl}#recording`, tone: "secondary", icon: "listen" });
+  if (media.transcript) out.push({ label: "Read transcript", href: `${viewUrl}#transcript`, tone: "secondary", icon: "transcript" });
   return out;
+}
+
+/**
+ * Block and Send to voicemail are buttons only where they may well be wanted: a flagged or silent call,
+ * possible spam, or a number already on one of the lists. On an ordinary call they are quiet links.
+ */
+export function actionsProminent(actions: NumberAction[], suspicious: boolean): boolean {
+  return suspicious || actions.some((a) => a.kind === "unblock" || a.kind === "unvoicemail");
 }
 
 /** A Block action from a bare block link (for callers that pass only `blockUrl`). */
 export function blockOnly(href: string | null | undefined): NumberAction[] {
-  return href ? [{ kind: "block", label: "Block", href, explain: BLOCK_EXPLAIN }] : [];
+  return href ? [{ kind: "block", label: "Block", href, explain: BLOCK_EXPLAIN, short: BLOCK_SHORT }] : [];
 }
 
 /** Everything a call email shows, in order; summary and voicemail emails both render through this. */
@@ -217,6 +248,10 @@ export interface CallEmailParts {
   flags: FlagItem[];
   name: string;
   details: string[][];
+  /** The carrier's verdict, shown under the heading when the heading is the number itself. */
+  headingNote?: string;
+  /** Whose contact the number is, and what the caller said. */
+  match?: ContactMatch;
   contacts: ContactRow[];
   about: string;
   /** A titled panel before the next step (a voicemail's "What they said"). */
@@ -224,6 +259,8 @@ export interface CallEmailParts {
   nextStep: string;
   nextTone: PanelTone;
   actions: NumberAction[];
+  /** Buttons (true) or quiet links (false) for the number actions; see actionsProminent. */
+  prominent: boolean;
   extraPanels: ExtraPanel[];
   facts: Array<[string, string]>;
   missing: string[];
@@ -238,10 +275,12 @@ export function renderCallEmail(p: CallEmailParts, assetOrigin: string | null | 
   const html = [
     strip({ line: p.line, assetOrigin, time: p.time, outcome: p.outcome, meta: p.meta, flags: p.flags }),
     identity(p.name, p.details),
+    verificationLine(p.headingNote ?? ""),
+    p.match ? contactMatchRows(p.match, NAME_DIFFERS) : "",
     contactTable(p.contacts),
     p.about ? paragraph(p.about) : "",
     p.said ? panel(p.said.title, p.said.html, "neutral") : "",
-    nextStepPanel(p.nextStep, p.actions, p.nextTone),
+    nextStepPanel(p.nextStep, p.actions, p.nextTone, p.prominent),
     ...p.extraPanels.map(extraPanelHtml),
     factsTable(p.facts),
     p.missing.length > 0 ? panel("Still missing", p.missing.map((m) => `&bull;&nbsp;${escapeHtml(m)}`).join("<br>"), "warn") : "",
@@ -262,7 +301,8 @@ export function renderCallEmail(p: CallEmailParts, assetOrigin: string | null | 
     "",
     p.name,
     ...p.details.map((parts) => parts.filter((x) => x !== "").join(", ")),
-    ...p.contacts.filter((c) => c.value !== "").map((c) => `${c.label}: ${c.value}`),
+    ...[p.headingNote ?? "", p.match?.matches ?? "", p.match?.said ?? "", p.match?.differs ? `(${NAME_DIFFERS})` : ""].filter((l) => l !== ""),
+    ...p.contacts.filter((c) => c.value !== "").map((c) => `${c.label}: ${c.value}${c.note ? ` (${c.note})` : ""}`),
     "",
     p.about,
     p.said ? `\n${p.said.title}:\n${p.said.text}` : "",
@@ -301,7 +341,9 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
   const number = call?.from_number ?? "";
   const shownNumber = formatPhone(number);
   const silent = isSilent(f);
-  const displayName = (silent ? "" : f.callerName || formatCallerName(clean(call?.caller_name, 100))) || shownNumber || "Unknown caller";
+  const contactName = (ctx.contactName ?? "").trim();
+  const displayName = (silent ? contactName : f.callerName || contactName || formatCallerName(clean(call?.caller_name, 100))) || shownNumber || "Unknown caller";
+  const verification = call ? carrierWords(call.caller_attestation, call.caller_attestation_validated) : "";
   const line = ctx.line ?? lineFor(call?.to_number);
   const media = ctx.media ?? { recording: false, transcript: true };
   const duration = call?.duration_secs ?? null;
@@ -325,8 +367,10 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
 
   const actions = ctx.actions ?? blockOnly(ctx.blockUrl);
   const historyUrl = ctx.historyUrl ?? ctx.viewUrl;
-  // The number is shown once: as the name when there is no name, otherwise in the contact rows.
-  const contacts = displayName === shownNumber ? contactDetails(silent ? null : f, null) : contactDetails(silent ? null : f, number);
+  // The number is shown once: as the name when there is no name, otherwise in the contact rows. The
+  // carrier's verdict sits beside it either way.
+  const numberIsHeading = displayName === shownNumber;
+  const contacts = numberIsHeading ? contactDetails(silent ? null : f, null) : contactDetails(silent ? null : f, number, verification || null);
   const base = {
     line,
     time: formatLocalTime(call?.started_at ?? call?.received_at ?? null),
@@ -337,6 +381,8 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
     actions,
     historyUrl,
     name: displayName,
+    headingNote: numberIsHeading ? verification : "",
+    match: contactMatch(contactName, silent ? "" : f.callerName),
   };
 
   if (silent) {
@@ -344,17 +390,19 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
       {
         ...base,
         subject: `No message: silent call from ${shownNumber || displayName}`,
-        preheader: preheaderFor(line, [], outcome, "Nothing to do."),
+        preheader: preheaderFor(line, [], outcome, silentWords(f.endedBy, ctx.assistantName)),
         flags: [],
         details: [],
         contacts,
         about: silentWords(f.endedBy, ctx.assistantName),
-        nextStep: "Nothing to do.",
+        // Nothing to do but decide about the number: the panel holds only Block and Send to voicemail.
+        nextStep: "",
         nextTone: "neutral",
+        prominent: true,
         extraPanels: [],
         facts: [],
         missing: [],
-        media: mediaButtons(ctx.viewUrl, media, null),
+        media: mediaButtons(ctx.viewUrl, media),
         quiet: [],
       },
       ctx.assetOrigin,
@@ -364,8 +412,7 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
   const nextStep = nextStepFor(f);
   const extraPanels = ctx.extras?.panels ?? [];
   const flags = flagItems(f);
-  // One filled button per email: a proposed time's Confirm takes over from Read transcript; on a call
-  // to block, nothing is filled (Block, in the next step, is the action).
+  // A proposed time's Confirm is the one filled button, and leads the inbox preview.
   const extraIsMain = extraPanels.some((x) => x.actions.some((b) => b.tone === "primary"));
   return renderCallEmail(
     {
@@ -383,10 +430,11 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
       about: f.gist,
       nextStep,
       nextTone: "neutral",
+      prominent: actionsProminent(actions, flags.length > 0 || f.isSpam),
       extraPanels,
       facts: factRows(f),
       missing: showMissing(f) ? f.missing : [],
-      media: mediaButtons(ctx.viewUrl, media, isBlockFirst(f) || extraIsMain ? null : "transcript"),
+      media: mediaButtons(ctx.viewUrl, media),
       quiet: ctx.extras?.quiet ?? [],
     },
     ctx.assetOrigin,

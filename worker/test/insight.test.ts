@@ -79,7 +79,7 @@ describe("POST /telnyx/insight", () => {
     expect(mail.text).toContain("(555) 555-0100");
     expect(mail.text).toContain("Example Recruiting");
     // The caller gave a different callback number: it comes first, then the number they called from.
-    expect(mail.text).toContain("Callback: (555) 555-0142\nCalled from: (555) 555-0100\nEmail: alex@example.test");
+    expect(mail.text).toContain("Callback: (555) 555-0142\nCalled from: (555) 555-0100 (No verification sent)\nEmail: alex@example.test");
     expect(mail.text).not.toContain("Reach them");
     expect(mail.text).toContain("Reply by email this week");
     // Links from the caller's words are stripped; the only links left are our own signed ones.
@@ -114,6 +114,18 @@ describe("POST /telnyx/insight", () => {
     expect(mail.html).toMatch(/action=unvoicemail[^"]*"[^>]*>Let Hazel answer<\/a>/);
   });
 
+  it("shows the carrier's verdict and whose contact the number is", async () => {
+    await addCall("sess-1", "+15555550100", new Date(Date.now() - 60_000).toISOString(), "assistant", "cc-1", "conv-1");
+    await env.DB.prepare("UPDATE calls SET caller_attestation = 'A', caller_attestation_validated = 1").run();
+    await env.DB.prepare(
+      "INSERT INTO contacts_cache (phone, resource_name, display_name, first_name, organization, email, is_personal, refreshed_at) VALUES ('+15555550100', 'people/c1', 'Jordan Sample', 'Jordan', '', NULL, 0, 'x')",
+    ).run();
+    await post(body());
+    const mail = sent[0]!;
+    expect(mail.text).toContain("Called from: (555) 555-0100 (Number verified by carrier)");
+    expect(mail.text).toContain("Number matches your contact: Jordan Sample\nCaller said: Alex Example\n(Name differs from your contact)");
+  });
+
   it("offers Listen and Read transcript when the call has a recording and a transcript", async () => {
     await addCall("sess-1", "+15555550100", new Date(Date.now() - 60_000).toISOString(), "assistant", "cc-1", "conv-1");
     await env.DB.batch([
@@ -123,7 +135,7 @@ describe("POST /telnyx/insight", () => {
     await post(body());
     const mail = sent[0]!;
     expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording"[^>]*><img src="https:\/\/hub\.example\.test\/brand\/icon-listen-blue\.png"[^>]*>Listen<\/a>/);
-    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#transcript"[^>]*><img src="https:\/\/hub\.example\.test\/brand\/icon-transcript-white\.png"[^>]*>Read transcript<\/a>/);
+    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#transcript"[^>]*><img src="https:\/\/hub\.example\.test\/brand\/icon-transcript-blue\.png"[^>]*>Read transcript<\/a>/);
     expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording/);
     const stored = await env.DB.prepare("SELECT * FROM insights WHERE conversation_id = 'conv-1'").first<Record<string, unknown>>();
     expect(stored).toMatchObject({ call_session_id: "sess-1", matched_by: "id", insight_group_id: "g1" });

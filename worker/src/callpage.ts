@@ -13,7 +13,8 @@
 // and adds a seek bar; without the script the browser's own player shows instead).
 
 import { getCall, getTranscript, type CallRow, type TranscriptMessage } from "./calls";
-import { costShort, escapeHtml, formatLength, formatLocalTime, outcomeFor, ringMeta, silentWords, flagTone, type NumberAction, type Tone } from "./emailkit";
+import { VOICEMAIL_LIST_REASON, costShort, escapeHtml, formatLength, formatLocalTime, outcomeFor, ringMeta, silentWords, flagTone, type NumberAction, type Tone } from "./emailkit";
+import { lookupContact } from "./google/contacts";
 import {
   AUDIO_LINK_TTL_SECONDS,
   AUDIO_PATH,
@@ -34,7 +35,7 @@ import { DEFAULT_CENTS_PER_MINUTE } from "./limits";
 import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
 import { flagItems, isSilent, showMissing, typeWords, type CallMedia } from "./summaryemail";
-import { contactDetails, factRows, nextStepFor, normalizeSummary, type SummaryFields } from "./summaryfields";
+import { NAME_DIFFERS, carrierWords, contactDetails, contactMatch, factRows, nextStepFor, normalizeSummary, type SummaryFields } from "./summaryfields";
 import { SHARED_CSS, brandHtml, nonce, numberActionsPage, tokenVars } from "./pagekit";
 import { DARK, FONT_STACK, LIGHT, RADIUS, TAP } from "./tokens";
 import { VOICEMAIL_PENDING, voicemailWords, type VoicemailTranscript } from "./voicemail";
@@ -150,7 +151,14 @@ h2.ih{display:flex;align-items:center;gap:8px}
 .ico{display:inline-block;flex:none;vertical-align:-4px}
 .ico.off{display:none}
 .icons{display:inline-flex}
-.listen{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:${TAP + 4}px;margin:0;padding:12px 10px;border-radius:${RADIUS.control}px;border:2px solid var(--action);background:var(--action);color:var(--on-action);font:700 15px/20px ${FONT_STACK};cursor:pointer}
+.listen{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:${TAP + 4}px;margin:0;padding:12px 10px;border-radius:${RADIUS.control}px;border:2px solid #b9c6da;background:var(--card);color:var(--action);font:700 15px/20px ${FONT_STACK};cursor:pointer}
+@media (prefers-color-scheme:dark){.listen{border-color:var(--line)}}
+.contact .note{display:block;font-size:13px;line-height:18px;font-weight:600;color:var(--ink2)}
+.contact .note.ok{color:var(--ok)}.contact .note.warn{color:var(--warn-ink)}
+.vnote{margin:2px 0 0;font-size:13px;line-height:18px;font-weight:600;color:var(--ink2)}
+.vnote.ok{color:var(--ok)}.vnote.warn{color:var(--warn-ink)}
+.match{margin:6px 0 0;color:var(--ink2);font-size:14px;line-height:21px}
+.differs{display:inline-block;margin-top:6px;padding:2px 10px;border:1px solid #aab2c0;border-radius:999px;font-size:13px;line-height:18px;font-weight:600;color:var(--ink)}
 .listen:focus-visible{outline:3px solid var(--action);outline-offset:2px}
 .listen .len{font-weight:600;opacity:.85}
 .seek{display:flex;align-items:center;gap:10px;margin:12px 0 0;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
@@ -239,6 +247,8 @@ export interface CallPageInput {
   listsUrl?: string | null;
   /** The call in the Hub's call history, or null without a Hub. */
   historyUrl?: string | null;
+  /** The owner's Google contact name for the caller's number, when the number is in the contacts. */
+  contactName?: string | null;
   assistantName?: string;
   centsPerMinute: number;
   /** What a voicemail caller said; see VoicemailTranscript. Omitted or null: no such block. */
@@ -255,7 +265,11 @@ export function renderCallPage(input: CallPageInput): string {
   const number = formatPhone(call.from_number);
   const idName = formatCallerName(clean(call.caller_name, 100));
   const silent = summary !== null && isSilent(summary);
-  const name = (silent ? "" : summary?.callerName || idName) || number || "Unknown caller";
+  const contactName = (input.contactName ?? "").trim();
+  const name = (silent ? contactName : summary?.callerName || contactName || idName) || number || "Unknown caller";
+  const verification = carrierWords(call.caller_attestation, call.caller_attestation_validated);
+  const vClass = (words: string): string => (words === "Number verified by carrier" ? " ok" : words === "Not verified" ? " warn" : "");
+  const match = contactMatch(contactName, silent ? "" : (summary?.callerName ?? ""));
   const duration = isVoicemail ? call.recording_secs : (call.duration_secs ?? call.recording_secs);
   const length = formatLength(duration);
   const outcome = outcomeFor({
@@ -275,8 +289,11 @@ export function renderCallPage(input: CallPageInput): string {
     : [length ? `${length} call` : "", call.route === "assistant" ? costShort(call.duration_secs, input.centsPerMinute) : "", ...rang];
   const details = summary && !silent ? [[typeWords(summary), summary.organization !== name ? summary.organization : ""]] : [];
   // The number is shown once: as the name when there is no name, otherwise as a labeled contact detail.
-  const contacts = name === number ? contactDetails(silent ? null : summary, null) : contactDetails(silent ? null : summary, call.from_number);
-  const nextStep = silent ? "Nothing to do." : summary ? nextStepFor(summary) : isVoicemail ? "Listen to the message." : "";
+  // The carrier's verdict sits beside it either way.
+  const numberIsHeading = name === number;
+  const contacts = numberIsHeading ? contactDetails(silent ? null : summary, null) : contactDetails(silent ? null : summary, call.from_number, verification);
+  // A silent call has nothing to do but decide about the number.
+  const nextStep = silent ? "" : summary ? nextStepFor(summary) : isVoicemail ? "Listen to the message." : "";
 
   const flags = summary && !silent ? flagItems(summary) : [];
   const flagsHtml =
@@ -290,10 +307,29 @@ export function renderCallPage(input: CallPageInput): string {
       : (summary?.gist ?? "");
   const contactHtml =
     contacts.length > 0
-      ? `<dl class="contact">${contacts.map((c) => `<dt>${escapeHtml(c.label)}</dt><dd>${c.tel ? `<a href="tel:${escapeHtml(c.tel)}">${escapeHtml(c.value)}</a>` : escapeHtml(c.value)}</dd>`).join("")}</dl>`
+      ? `<dl class="contact">${contacts
+          .map(
+            (c) =>
+              `<dt>${escapeHtml(c.label)}</dt><dd>${c.tel ? `<a href="tel:${escapeHtml(c.tel)}">${escapeHtml(c.value)}</a>` : escapeHtml(c.value)}${c.note ? `<span class="note${vClass(c.note)}">${escapeHtml(c.note)}</span>` : ""}</dd>`,
+          )
+          .join("")}</dl>`
       : "";
+  const matchHtml = match.matches
+    ? `<div class="match">${[match.matches, match.said]
+        .filter((l) => l !== "")
+        .map((l) => `<p>${escapeHtml(l)}</p>`)
+        .join("")}${match.differs ? `<span class="differs">${escapeHtml(NAME_DIFFERS)}</span>` : ""}</div>`
+    : "";
   const listed = input.state?.blocked ? "This number is blocked." : input.state?.voicemail ? "This number goes straight to voicemail." : "";
-  const actionsHtml = numberActionsPage(input.actions, input.listsUrl ?? null, nextStep !== "");
+  // Buttons where they may well be wanted (flagged, silent, spam, on a list); quiet links on an ordinary call.
+  const prominent =
+    silent ||
+    flagItems(summary ?? normalizeSummary({})).length > 0 ||
+    summary?.isSpam === true ||
+    call.screening === "flagged" ||
+    call.fallback_reason === VOICEMAIL_LIST_REASON ||
+    Boolean(input.state?.blocked || input.state?.voicemail);
+  const actionsHtml = numberActionsPage(input.actions, input.listsUrl ?? null, nextStep !== "", prominent);
   const nextHtml =
     nextStep || actionsHtml
       ? `<div class="panel"><h2>${nextStep ? "Next step" : "This number"}</h2>${nextStep ? `<p>${escapeHtml(nextStep)}</p>` : ""}${listed ? `<p class="none">${escapeHtml(listed)}</p>` : ""}${actionsHtml}</div>`
@@ -308,6 +344,8 @@ ${details
   .filter((parts) => parts.some((p) => p !== ""))
   .map((parts) => `<p class="sub">${nw(parts)}</p>`)
   .join("\n")}
+${numberIsHeading && verification ? `<p class="vnote${vClass(verification)}">${escapeHtml(verification)}</p>` : ""}
+${matchHtml}
 ${contactHtml}
 ${about ? `<p class="about">${escapeHtml(about)}</p>` : ""}
 ${nextHtml}
@@ -392,11 +430,12 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
   }
   if (!call) return forbidden();
 
-  const [summary, messages, recording, state] = await Promise.all([
+  const [summary, messages, recording, state, contact] = await Promise.all([
     loadSummary(deps.db, sessionId).catch(() => null),
     getTranscript(deps.db, sessionId).catch(() => []),
     getRecording(deps.db, sessionId).catch(() => null),
     listState(deps.db, call.from_number),
+    call.from_number ? lookupContact(deps.db, call.from_number).catch(() => null) : Promise.resolve(null),
   ]);
 
   // A copy that failed earlier is tried again through the API, in the background.
@@ -419,6 +458,7 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
       state,
       listsUrl,
       historyUrl: hubCallUrl(deps.hubUrl, sessionId),
+      contactName: contact?.display_name ?? null,
       assistantName: deps.assistantName,
       centsPerMinute: deps.centsPerMinute ?? DEFAULT_CENTS_PER_MINUTE,
       nonce: n,

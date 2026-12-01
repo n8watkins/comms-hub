@@ -332,6 +332,11 @@ export function CallDetailPane({ id }: { id: string }) {
           <p>{COPY_BLOCKED}</p>
         </div>
       ) : null}
+      {detail?.blocked ? (
+        <p className="action-note" role="status">
+          <Icon name="blocked" size={16} /> This number is blocked: its calls are declined at once, with no voicemail.
+        </p>
+      ) : null}
       {saving && detail ? <SaveContact call={detail} onDone={() => setSaving(false)} /> : null}
 
       {call.booking ? (

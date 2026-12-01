@@ -48,7 +48,9 @@ describe("httpApi", () => {
     stub(new Response(JSON.stringify({ error: { code: "not_found", message: "x" } }), { status: 404 }));
     await expect(httpApi.pendingBookings()).resolves.toBeNull();
     stub(new Response("", { status: 404 }));
-    await expect(httpApi.voicemailOnly()).resolves.toBeNull();
+    await expect(httpApi.voicemailList()).resolves.toBeNull();
+    stub(new Response("", { status: 404 }));
+    await expect(httpApi.addToVoicemailList("+15555550142")).rejects.toMatchObject({ code: "not_supported" });
     stub(new Response("", { status: 404 }));
     await expect(httpApi.markSeen("abc")).resolves.toBeUndefined();
   });

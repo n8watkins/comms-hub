@@ -49,15 +49,18 @@ test("plays a voicemail through the authenticated audio route", async ({ page })
 
 test("blocks and unblocks a number, and the server's list follows", async ({ page, request }) => {
   await page.goto("/blocked");
-  await page.getByLabel("Number").fill("(555) 555-0177");
+  await page.getByRole("textbox", { name: "Number" }).fill("(555) 555-0177");
   await page.getByLabel("Note (optional)").fill("End-to-end test");
   await page.getByRole("button", { name: "Block number" }).click();
-  await expect(page.getByText(/Blocked \(555\) 555-0177/)).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: "(555) 555-0177" });
+  await expect(row).toContainText("End-to-end test");
   const listed = (await (await request.get("/api/blocked")).json()) as { blocked: Array<{ number: string; note: string | null }> };
   expect(listed.blocked.find((b) => b.number === "+15555550177")?.note).toBe("End-to-end test");
 
-  await page.getByRole("listitem").filter({ hasText: "(555) 555-0177" }).getByRole("button", { name: "Unblock" }).click();
-  await expect(page.getByText(/Unblocked \(555\) 555-0177/)).toBeVisible();
+  // Unblocking is undone in place: the row stays and says what happened.
+  await row.getByRole("button", { name: /^Unblock/ }).click();
+  await expect(row).toContainText("Unblocked. Calls from it ring through again.");
+  await expect(row.getByRole("button", { name: "Block again" })).toBeVisible();
   const after = (await (await request.get("/api/blocked")).json()) as { blocked: Array<{ number: string }> };
   expect(after.blocked.some((b) => b.number === "+15555550177")).toBe(false);
 });
@@ -86,8 +89,11 @@ test("on a Worker without the planned endpoints, contacts, holds and new marks s
   await expect(page.locator(".unseen-dot")).toHaveCount(0);
   await page.goto("/settings/google");
   await expect(page.getByText("This server does not report its Google connection yet.", { exact: false })).toBeVisible();
+  // No voicemail list on this Worker: the screen is the block list alone.
   await page.goto("/blocked?list=voicemail");
-  await expect(page.getByText("Coming in a server update")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Blocked numbers", level: 1 })).toBeAttached();
+  await expect(page.getByRole("heading", { name: /^\d+ numbers?$/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Voicemail only" })).toHaveCount(0);
 });
 
 test("switching screens shows each screen at once from what is kept", async ({ page }) => {

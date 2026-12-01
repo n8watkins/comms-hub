@@ -5,7 +5,7 @@
 import type { Api } from "../api/client";
 import { ApiError, type BlockedNumber, type CallDetail, type CallFilter, type CallListItem, type ContactInfo, type Device, type LineStatus, type Session } from "../api/types";
 import audio from "virtual:preview-audio";
-import { CONTACTS, SUGGESTIONS, makeBookings, makeGoogle, withExtras } from "./extras";
+import { CONTACTS, SUGGESTIONS, makeBookings, makeGoogle, makeVoicemailList, withExtras } from "./extras";
 import raw from "./fixtures.json";
 
 interface Fixtures {
@@ -47,6 +47,7 @@ const state = {
   bookings: demo === "nogoogle" ? [] : makeBookings(Date.now()),
   contacts: demo === "nogoogle" ? {} : { ...CONTACTS },
   seen: new Set<string>(),
+  voicemailList: makeVoicemailList(Date.now()),
 };
 
 const extras = <T extends CallListItem | CallDetail>(call: T): T => withExtras(call, state);
@@ -74,6 +75,8 @@ export const fakeApi: Api = {
   audioUrl: (id) => audio[id] ?? "",
   blocked: () => wait(state.blocked),
   block: (number, note) => {
+    // Blocking takes a number off the voicemail list, as the Worker does.
+    state.voicemailList = state.voicemailList.filter((v) => v.number !== number);
     const existing = state.blocked.find((b) => b.number === number);
     if (existing) return wait(existing);
     const calls = state.calls.all.filter((c) => c.from === number);
@@ -121,7 +124,18 @@ export const fakeApi: Api = {
     state.seen.add(callId);
     return wait(undefined, 60);
   },
-  // The second list is planned; the preview shows it as coming soon, as the real app does until the
-  // Worker has it.
-  voicemailOnly: () => wait(null),
+  voicemailList: () => wait(state.voicemailList),
+  addToVoicemailList: (number, note) => {
+    // As the Worker does: on the voicemail list means off the block list.
+    state.blocked = state.blocked.filter((b) => b.number !== number);
+    if (!state.voicemailList.some((v) => v.number === number)) {
+      const calls = state.calls.all.filter((c) => c.from === number);
+      state.voicemailList = [{ number, note: note?.trim() || null, createdAt: new Date().toISOString(), lastCallAt: calls[0]?.startedAt ?? null, calls: calls.length }, ...state.voicemailList];
+    }
+    return wait(undefined);
+  },
+  removeFromVoicemailList: (number) => {
+    state.voicemailList = state.voicemailList.filter((v) => v.number !== number);
+    return wait(undefined);
+  },
 };

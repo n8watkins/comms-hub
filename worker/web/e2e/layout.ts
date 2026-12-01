@@ -45,12 +45,22 @@ export async function checkCallsList(page: Page): Promise<void> {
   near((await boxOf(page, ".call-row .kind-glyph")).left, GUTTER, "first row content left");
   near((await boxOf(page, ".call-row .row-meta")).right, right, "first row content right");
   near((await boxOf(page, ".topbar .line-chip")).right, right, "header right");
-  // The chip row reaches both screen edges, its first chip rests on the gutter, and it scrolls.
+  // The search rests on the gutter. The chip row reaches the right screen edge and scrolls; under the
+  // search it also reaches the left edge with its first chip on the gutter, and beside the search (a
+  // phone held sideways) it starts after it.
+  const search = await boxOf(page, ".pane-list .search");
+  near(search.left, GUTTER, "search left");
   const chips = page.locator(".pane-list .chips");
   const box = await boxOf(page, ".pane-list .chips");
-  near(box.left, 0, "chip row left");
   near(box.right, width(page), "chip row right");
-  near((await boxOf(page, ".pane-list .chip")).left, GUTTER, "first chip left");
+  const beside = box.left > search.right - 1;
+  if (beside) {
+    expect(box.left - search.right, "space between the search and the chips").toBeGreaterThanOrEqual(8);
+  } else {
+    near(search.right, right, "search right");
+    near(box.left, 0, "chip row left");
+    near((await boxOf(page, ".pane-list .chip")).left, GUTTER, "first chip left");
+  }
   const scroll = await chips.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
   if (scroll.sw > scroll.cw) {
     await chips.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));

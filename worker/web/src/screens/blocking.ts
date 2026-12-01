@@ -1,7 +1,8 @@
-// Blocking and unblocking from anywhere in the app. Both act at once and offer Undo, because both are
-// easy to reverse; the history then reloads from the server.
+// Blocking and unblocking from anywhere in the app. Both act at once and are undone in place: a call's
+// Block becomes Unblock, and a number unblocked on the list stays there with "Block again" until the
+// owner leaves. The history then reloads from the server; the sentence is announced, not shown.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { useHub } from "../app/hub";
 import { formatPhone } from "../lib/format";
 
@@ -14,17 +15,15 @@ export function useBlockActions(after?: () => void) {
     after?.();
   }, [bumpHistory, after]);
 
-  // Undo of a block calls unblock, which is defined below; a ref breaks the cycle.
-  const unblockRef = useRef<(n: string) => void>(() => undefined);
-
   const block = useCallback(
-    (number: string, note: string | null) => {
+    (number: string, note: string | null, then?: () => void) => {
       setBusy(true);
       api.block(number, note ?? undefined).then(
         () => {
           setBusy(false);
           done();
-          toast(`Blocked ${formatPhone(number)}. Calls from it are declined without ringing.`, { action: { label: "Undo", run: () => unblockRef.current(number) } });
+          then?.();
+          toast(`Blocked ${formatPhone(number)}. Calls from it are declined without ringing.`);
         },
         (error: unknown) => {
           setBusy(false);
@@ -37,13 +36,14 @@ export function useBlockActions(after?: () => void) {
   );
 
   const unblock = useCallback(
-    (number: string) => {
+    (number: string, then?: () => void) => {
       setBusy(true);
       api.unblock(number).then(
         () => {
           setBusy(false);
           done();
-          toast(`Unblocked ${formatPhone(number)}. Calls from it ring through again.`, { action: { label: "Undo", run: () => block(number, null) } });
+          then?.();
+          toast(`Unblocked ${formatPhone(number)}. Calls from it ring through again.`);
         },
         (error: unknown) => {
           setBusy(false);
@@ -52,11 +52,8 @@ export function useBlockActions(after?: () => void) {
         },
       );
     },
-    [api, done, toast, reportError, block],
+    [api, done, toast, reportError],
   );
-  useEffect(() => {
-    unblockRef.current = unblock;
-  }, [unblock]);
 
   return { block, unblock, busy };
 }

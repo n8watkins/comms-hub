@@ -26,7 +26,8 @@ export function useDecideBooking() {
     api.decideBooking(b.id, decision).then(
       (next) => {
         setBusy(null);
-        store.update("bookings", (v) => (v as Booking[] | null)?.filter((x) => x.id !== b.id) ?? v);
+        // The hold stays where it was, now saying what happened; the next refresh drops it from the list.
+        store.update("bookings", (v) => (v as Booking[] | null)?.map((x) => (x.id === b.id ? next : x)) ?? v);
         // Every kept copy of the call it came from: its detail and its rows in the lists.
         type WithBooking = { booking?: Booking | null };
         const swap = <T extends WithBooking>(c: T): T => (c.booking?.id === b.id ? { ...c, booking: next } : c);
@@ -61,9 +62,11 @@ export function BookingCard({ booking: b, compact = false }: { booking: Booking;
   const pending = b.status === "pending";
   const status =
     b.status === "confirmed"
-      ? "Confirmed"
+      ? b.hasGuestEmail
+        ? "Confirmed. Google sent the invitation."
+        : "Confirmed on your calendar"
       : b.status === "declined"
-        ? "Declined"
+        ? "Declined. The hold is off your calendar."
         : b.status === "expired"
           ? "Released: the hold ran out"
           : b.status === "interview"
@@ -93,7 +96,11 @@ export function BookingCard({ booking: b, compact = false }: { booking: Booking;
           <button type="button" className="btn btn-primary btn-small" disabled={busy === b.id} onClick={() => decide(b, "confirm")} aria-label={`Confirm ${title}`}>
             {busy === b.id ? "Confirming..." : "Confirm"}
           </button>
-        ) : null}
+        ) : (
+          <span className="booking-done" role="status">
+            <Icon name="check" size={16} /> {b.status === "confirmed" ? "Confirmed" : b.status === "declined" ? "Declined" : "Done"}
+          </span>
+        )}
       </div>
     );
   }
@@ -149,8 +156,10 @@ export function BookingCard({ booking: b, compact = false }: { booking: Booking;
 export function PendingHolds() {
   const { api } = useHub();
   const res = useResource("bookings", () => api.pendingBookings(), { live: true });
-  const list = res.data?.filter((b) => b.status === "pending") ?? [];
-  if (list.length === 0) return null;
+  // Holds decided here stay in place, saying Confirmed or Declined, until the next refresh.
+  const all = res.data ?? [];
+  const list = all.filter((b) => b.status === "pending");
+  if (all.length === 0) return null;
   const soonest = list
     .map((b) => b.expiresAt)
     .filter((e): e is string => Boolean(e))
@@ -158,12 +167,14 @@ export function PendingHolds() {
   return (
     <section className="holds" aria-labelledby="holds-h">
       <h2 id="holds-h">
-        {list.length === 1 ? "1 meeting to confirm" : `${list.length} meetings to confirm`}
+        {list.length === 0 ? "No meetings left to confirm" : list.length === 1 ? "1 meeting to confirm" : `${list.length} meetings to confirm`}
         {soonest ? <span className="holds-sub">{list.length === 1 ? "The hold ends" : "The first hold ends"} {untilWords(soonest)}. Open one to decline it.</span> : null}
       </h2>
-      {list.map((b) => (
-        <BookingCard key={b.id} booking={b} compact />
-      ))}
+      <div className="holds-list">
+        {all.map((b) => (
+          <BookingCard key={b.id} booking={b} compact />
+        ))}
+      </div>
     </section>
   );
 }

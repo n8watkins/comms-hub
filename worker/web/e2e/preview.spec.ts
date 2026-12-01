@@ -140,8 +140,36 @@ test.describe("preview build", () => {
       const shown = await page.evaluate((sel) => new Promise<boolean>((r) => requestAnimationFrame(() => r(document.querySelector(sel) !== null && document.querySelector(".skeleton-row, .sk") === null))), ready);
       expect(shown, `${String(tab)} shows ${ready} at once`).toBe(true);
     }
-    await page.locator(".call-row").first().click();
-    await expect(page.locator(".detail .trace")).toBeVisible({ timeout: 100 });
+    // Every call in the list, and every Settings section, opens with nothing left to load.
+    await page.waitForTimeout(2600);
+    const ids = await page.locator(".call-row").evaluateAll((rows) => rows.map((r) => (r.getAttribute("href") ?? "").slice(1)));
+    expect(ids.length).toBeGreaterThan(10);
+    for (const id of ids) {
+      await page.evaluate((h) => (window.location.hash = h), id);
+      const ready = await page.evaluate(() => new Promise<boolean>((r) => requestAnimationFrame(() => r(document.querySelector(".detail .trace") !== null && document.querySelector(".sk") === null))));
+      expect(ready, `${id} opens with its details`).toBe(true);
+    }
+    for (const section of ["line", "google", "calling", "devices", "display", "account"]) {
+      await page.evaluate((h) => (window.location.hash = h), `hub-settings-${section}`);
+      const ready = await page.evaluate(() => new Promise<boolean>((r) => requestAnimationFrame(() => r(document.querySelector(".settings-panel section") !== null && document.querySelector(".sk") === null))));
+      expect(ready, `Settings ${section} has nothing to load`).toBe(true);
+    }
+  });
+
+  test("the five tabs are spread evenly, with the outer labels as far from the edge as from their neighbors", async ({ page }) => {
+    for (const size of [page.viewportSize() ?? { width: 390, height: 844 }, { width: 360, height: 640 }, { width: 568, height: 320 }]) {
+      await page.setViewportSize(size);
+      await open(page, "calls");
+      await expect(page.locator(".tab").first()).toBeVisible();
+      const labels = await page.locator(".tab").evaluateAll((tabs) =>
+        tabs.map((t) => {
+          const r = t.getBoundingClientRect();
+          return { left: r.left, right: r.right };
+        }),
+      );
+      const gaps = [labels[0]?.left ?? 0, ...labels.slice(1).map((l, i) => l.left - (labels[i]?.right ?? 0)), size.width - (labels[labels.length - 1]?.right ?? 0)];
+      expect(Math.max(...gaps) - Math.min(...gaps), `tab gaps at ${size.width}: ${gaps.map(Math.round).join(", ")}`).toBeLessThanOrEqual(2);
+    }
   });
 
   test("the incoming call's pulse ring keeps at least 8 px from its label", async ({ page }) => {
@@ -223,20 +251,35 @@ test.describe("preview build", () => {
     }
   });
 
-  test("in a call with the keypad open, Hang up and the controls stay on screen", async ({ page }) => {
-    await open(page, "keypad");
-    await dial(page, "2135550199");
-    await page.getByRole("button", { name: /^Call \(/ }).click();
-    const bar = page.getByRole("region", { name: "Current call" });
-    await expect(bar).toContainText(/0:0\d/, { timeout: 6000 });
-    await bar.getByRole("button", { name: "Keypad", exact: true }).click();
-    const vp = page.viewportSize();
-    const barBox = await bar.boundingBox();
-    expect(barBox && vp && barBox.y >= 0 && barBox.y + barBox.height <= vp.height).toBe(true);
-    for (const name of ["Hang up", "Mute", "Keypad"]) {
-      expect(await reachable(page, bar.getByRole("button", { name, exact: true })), name).toBe(true);
-    }
-    await bar.getByRole("button", { name: "Hang up" }).click();
-    await expect(bar).toContainText("Call ended");
-  });
+  for (const small of [false, true]) {
+    test(`in a call with the keypad open, every key, Hang up and the controls are whole on screen${small ? " (568 by 320)" : ""}`, async ({ page, viewport }) => {
+      if (small) {
+        test.skip((viewport?.width ?? 0) <= (viewport?.height ?? 0), "sideways only");
+        await page.setViewportSize({ width: 568, height: 320 });
+      }
+      await open(page, "keypad");
+      await dial(page, "2135550199");
+      await page.getByRole("button", { name: /^Call \(/ }).click();
+      const bar = page.getByRole("region", { name: "Current call" });
+      await expect(bar).toContainText(/0:0\d/, { timeout: 6000 });
+      await bar.getByRole("button", { name: "Keypad", exact: true }).click();
+      const vp = page.viewportSize();
+      const barBox = await bar.boundingBox();
+      expect(barBox && vp && barBox.y >= 0 && barBox.y + barBox.height <= vp.height).toBe(true);
+      for (const name of ["Hang up", "Mute", "Keypad"]) {
+        expect(await reachable(page, bar.getByRole("button", { name, exact: true })), name).toBe(true);
+      }
+      // No key is cut by the panel's own edge, and the panel needs no scrolling.
+      const panel = bar.locator(".callbar-panel");
+      const p = await panel.boundingBox();
+      expect(await panel.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+      for (const key of ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]) {
+        const k = await bar.getByRole("button", { name: key, exact: true }).boundingBox();
+        expect(k && p && k.y >= p.y - 0.5 && k.y + k.height <= p.y + p.height + 0.5, `key ${key} whole`).toBe(true);
+        expect(await reachable(page, bar.getByRole("button", { name: key, exact: true })), `key ${key} reachable`).toBe(true);
+      }
+      await bar.getByRole("button", { name: "Hang up" }).click();
+      await expect(bar).toContainText("Call ended");
+    });
+  }
 });

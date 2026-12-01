@@ -1,9 +1,9 @@
 // What the preview shows of the planned Google contacts and calendar data, which the recorded Worker
 // does not send yet: which callers are in the contacts, the meetings Hazel proposed, which calls are new,
-// and the Google connection. Every person, number and time here is made up, and the shapes match
+// the Google connection, and the voicemail list. Every person, number and time here is made up, and the shapes match
 // src/api/types.ts, so the screens are built against the real data's form.
 
-import type { Booking, CallDetail, CallListItem, ContactInfo, ContactSuggestion, GoogleStatus } from "../api/types";
+import type { BlockedNumber, Booking, CallDetail, CallListItem, ContactInfo, ContactSuggestion, GoogleStatus } from "../api/types";
 
 /** Callers in the owner's Google contacts, by number. */
 export const CONTACTS: Record<string, ContactInfo> = {
@@ -79,6 +79,14 @@ export function makeBookings(now: number): Booking[] {
       callId: "demo-0006-client",
       callerNumber: "+19495550121",
     },
+  ];
+}
+
+/** The voicemail list: a caller who leaves spam messages, and a number added from a call email. */
+export function makeVoicemailList(now: number): BlockedNumber[] {
+  return [
+    { number: "+17025550188", note: "Leaves the same message every week", createdAt: new Date(now - 3 * 24 * HOUR).toISOString(), lastCallAt: new Date(now - 26 * HOUR).toISOString(), calls: 2 },
+    { number: "+18665550199", note: null, createdAt: new Date(now - 9 * 24 * HOUR).toISOString(), lastCallAt: null, calls: 0 },
   ];
 }
 

@@ -38,8 +38,13 @@ export interface Api {
   saveContact(callId: string): Promise<ContactInfo>;
   /** Marks a call as seen, so it stops counting as new. */
   markSeen(callId: string): Promise<void>;
-  /** Numbers sent straight to voicemail without the assistant. */
-  voicemailOnly(): Promise<BlockedNumber[] | null>;
+  /**
+   * The voicemail list: numbers that skip the assistant and go straight to voicemail (voicemail_numbers,
+   * migration 0008). Adding a number takes it off the block list, as the Worker's own links do.
+   */
+  voicemailList(): Promise<BlockedNumber[] | null>;
+  addToVoicemailList(number: string, note?: string): Promise<void>;
+  removeFromVoicemailList(number: string): Promise<void>;
 }
 
 const NOT_YET = "This server does not support that yet. Nothing was changed.";
@@ -139,5 +144,10 @@ export const httpApi: Api = {
     // An older Worker has no unread state; there is nothing to mark.
     await planned(() => request<void>(`/api/calls/${encodeURIComponent(callId)}/seen`, { method: "POST" }));
   },
-  voicemailOnly: () => planned(async () => (await request<{ numbers: BlockedNumber[] }>("/api/voicemail-only")).numbers),
+  voicemailList: () => planned(async () => (await request<{ numbers: BlockedNumber[] }>("/api/voicemail-list")).numbers),
+  addToVoicemailList: (number, note) =>
+    plannedWrite(async () => {
+      await request<unknown>("/api/voicemail-list", { method: "POST", ...json({ number, note }) });
+    }),
+  removeFromVoicemailList: (number) => plannedWrite(() => request<void>(`/api/voicemail-list/${encodeURIComponent(number)}`, { method: "DELETE" })),
 };

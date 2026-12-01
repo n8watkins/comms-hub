@@ -85,27 +85,31 @@ export function Notice({ tone = "info", icon = "line", children, action }: { ton
 
 export function Toasts() {
   const { toasts, dismissToast } = useHub();
+  // Nothing here floats over the page, so a message can never cover an action. A finished action shows
+  // its result where it happened (the hold says Confirmed, the button says Unblock), and its sentence
+  // is only announced to screen readers. A failure is a banner in the page's own flow, at the top of the
+  // screen it happened on.
+  const errors = toasts.filter((t) => t.tone === "error");
+  const done = toasts.filter((t) => t.tone !== "error");
   return (
-    <div className="toasts" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className={`toast${t.tone === "error" ? " error" : ""}`} role={t.tone === "error" ? "alert" : "status"}>
-          <span className="grow">{t.text}</span>
-          {t.action ? (
-            <button
-              type="button"
-              onClick={() => {
-                t.action?.run();
-                dismissToast(t.id);
-              }}
-            >
-              {t.action.label}
-            </button>
-          ) : null}
-          <button type="button" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>
-            <Icon name="close" size={16} />
-          </button>
+    <>
+      <div className="sr-only" role="status" aria-live="polite">
+        {done.map((t) => (
+          <span key={t.id}>{t.text}</span>
+        ))}
+      </div>
+      {errors.length > 0 ? (
+        <div className="toasts">
+          {errors.map((t) => (
+            <div key={t.id} className="toast error" role="alert">
+              <span className="grow">{t.text}</span>
+              <button type="button" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+          ))}
         </div>
-      ))}
-    </div>
+      ) : null}
+    </>
   );
 }

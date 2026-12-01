@@ -155,7 +155,7 @@ describe("meeting holds", () => {
     await user.click(within(card).getByRole("button", { name: "Decline" }));
     await user.click(within(card).getByRole("button", { name: "Decline hold" }));
     expect(await screen.findByText("Declined. The hold for Jordan Placeholder is off your calendar.")).toBeInTheDocument();
-    expect(await screen.findByText("Declined")).toBeInTheDocument();
+    expect(await within(card).findByText("Declined. The hold is off your calendar.")).toBeInTheDocument();
   });
 
   it("shows a confirmed meeting on its call without actions", async () => {
@@ -163,7 +163,7 @@ describe("meeting holds", () => {
     renderApp();
     const card = await screen.findByRole("region", { name: "Meeting" });
     expect(within(card).getByText("Call with Marco Example")).toBeInTheDocument();
-    expect(within(card).getByText("Confirmed")).toBeInTheDocument();
+    expect(within(card).getByText("Confirmed. Google sent the invitation.")).toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -207,13 +207,73 @@ describe("search", () => {
 });
 
 describe("screening", () => {
-  it("shows the voicemail-only list as coming soon until the server has it", async () => {
+  it("keeps a voicemail list beside the block list, and undoes a removal in place", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/blocked");
     renderApp();
     await screen.findByRole("heading", { name: "3 numbers" });
     await user.click(screen.getByRole("link", { name: "Voicemail only" }));
     expect(window.location.search).toBe("?list=voicemail");
-    expect(await screen.findByText("Coming in a server update")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "2 numbers" })).toBeInTheDocument();
+    expect(screen.getByText(/Leaves the same message every week/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Let Hazel answer, (702) 555-0188" }));
+    expect(await screen.findByText("Hazel answers this number again.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "1 number" })).toBeInTheDocument();
+    const row = screen.getByText("Hazel answers this number again.").closest("li") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Send to voicemail" }));
+    await screen.findByRole("heading", { name: "2 numbers" });
+    expect(screen.queryByText("Hazel answers this number again.")).not.toBeInTheDocument();
   });
+
+  it("moves a blocked number to the voicemail list, off the block list", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/blocked?list=voicemail");
+    renderApp();
+    await screen.findByRole("heading", { name: /^\d+ numbers?$/ });
+    await user.type(screen.getByLabelText("Number"), "(888) 555-0134");
+    await user.click(screen.getByRole("button", { name: "Send to voicemail" }));
+    await screen.findByText("(888) 555-0134");
+    await user.click(within(screen.getByRole("navigation", { name: "Number lists" })).getByRole("link", { name: "Blocked" }));
+    await screen.findByRole("heading", { name: /^\d+ numbers?$/ });
+    await waitFor(() => expect(screen.queryByText("(888) 555-0134")).not.toBeInTheDocument());
+  });
+
+  it("shows only the block list when the server has no voicemail list", async () => {
+    window.history.replaceState(null, "", "/blocked?list=voicemail");
+    renderApp({ ...fakeApi, voicemailList: () => Promise.resolve(null) });
+    expect(await screen.findByRole("heading", { name: "Blocked numbers", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Voicemail only" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /^\d+ numbers?$/ })).toBeInTheDocument();
+  });
+});
+
+describe("nothing floats over the page", () => {
+  it("shows a failure as a banner in the flow of the screen it happened on", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/call/demo-0003-sales");
+    renderApp({ ...fakeApi, block: () => Promise.reject(new Error("The server could not be reached.")) });
+    await user.click(await screen.findByRole("button", { name: "Block this number" }));
+    const alert = (await screen.findAllByRole("alert")).find((a) => a.classList.contains("toast")) as HTMLElement;
+    expect(alert).toHaveTextContent("Could not block (800) 555-0163");
+    expect(alert.closest(".pane-detail")).not.toBeNull();
+    expect(document.querySelector(".toasts")?.closest(".app > .main, .pane-detail, .pane-list")).not.toBeNull();
+  });
+});
+
+describe("no loading state after the first list", () => {
+  it("has every call's details and every Settings section ready once the app is idle", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await listShown();
+    // The idle prefetch fetches all 18 calls three at a time (260 ms each in the fake API).
+    await waitFor(() => expect(document.querySelectorAll(".call-row").length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 2800));
+    await user.click(screen.getAllByRole("link", { name: /^Records Office/ })[0] as HTMLElement);
+    expect(screen.getByRole("article")).not.toHaveAttribute("aria-busy");
+    expect(screen.queryByText("Loading the call")).not.toBeInTheDocument();
+    await user.click(tabs().getByRole("link", { name: "Settings" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: /Devices/ }));
+    expect(screen.queryByText("Loading devices")).not.toBeInTheDocument();
+    expect(screen.getByText("Pixel 9")).toBeInTheDocument();
+  }, 10_000);
 });

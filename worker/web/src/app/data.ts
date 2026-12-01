@@ -303,27 +303,46 @@ export function useResource<T>(key: string | null, fetcher: () => Promise<T>, op
 // -- Fetching ahead and optimistic changes --------------------------------------------------------------
 
 /** Fetches what the owner is likely to open next, once the call list is on screen. */
-export function usePrefetch(enabled: boolean): void {
+/** How many detail requests run at once while fetching ahead, so the server and a phone stay unhurried. */
+const PREFETCH_AT_ONCE = 3;
+
+/**
+ * Fetches everything a tap can open, once the app has its first list: every other screen's data, every
+ * Settings section's data, and the details of every call in the loaded lists (newest first). After that
+ * no screen shows a loading state. `callIds` is every call id kept; new ones are fetched as they arrive.
+ */
+export function usePrefetch(enabled: boolean, callIds: readonly string[]): void {
   const { api, store } = useHub();
+  const ids = callIds.join(" ");
   useEffect(() => {
     if (!enabled) return;
+    let cancelled = false;
     // Safari has no requestIdleCallback; a short timer stands in.
     const hasIdle = typeof window.requestIdleCallback === "function";
     const run = () => {
       store.prefetch(listKey("voicemail"), () => api.calls("voicemail"), { persist: true });
       store.prefetch("blocked", () => api.blocked());
+      store.prefetch("voicemail-list", () => api.voicemailList());
       store.prefetch("bookings", () => api.pendingBookings());
       store.prefetch("status", () => api.status());
-      // The newest calls are the ones opened most; their details are small.
-      const first = (store.get(listKey("all"))?.value as CallPage | undefined)?.calls.slice(0, 6) ?? [];
-      for (const c of first) store.prefetch(callKey(c.id), () => api.call(c.id));
+      store.prefetch("devices", () => api.devices());
+      // Then every call's details, a few at a time.
+      const queue = ids.split(" ").filter((id) => id !== "" && !store.get(callKey(id))?.confirmed);
+      const next = (): void => {
+        if (cancelled) return;
+        const id = queue.shift();
+        if (id === undefined) return;
+        store.load(callKey(id), () => api.call(id)).then(next, next);
+      };
+      for (let i = 0; i < PREFETCH_AT_ONCE; i++) next();
     };
-    const handle = hasIdle ? window.requestIdleCallback(run, { timeout: 1500 }) : window.setTimeout(run, 300);
+    const handle = hasIdle ? window.requestIdleCallback(run, { timeout: 1000 }) : window.setTimeout(run, 200);
     return () => {
+      cancelled = true;
       if (hasIdle) window.cancelIdleCallback(handle);
       else window.clearTimeout(handle);
     };
-  }, [enabled, api, store]);
+  }, [enabled, ids, api, store]);
 }
 
 /** Fetches one call's details ahead (a finger or pointer is on its row). */

@@ -56,7 +56,7 @@ describe("the Hub", () => {
     expect(window.location.pathname).toBe("/call/demo-0001-recruiter");
   });
 
-  it("blocks from a call, then undoes it", async () => {
+  it("blocks from a call, says so in place, then undoes it with Unblock", async () => {
     const user = userEvent.setup();
     const block = vi.spyOn(fakeApi, "block");
     const unblock = vi.spyOn(fakeApi, "unblock");
@@ -65,8 +65,11 @@ describe("the Hub", () => {
     const button = await screen.findByRole("button", { name: "Block this number" });
     await user.click(button);
     expect(block).toHaveBeenCalledWith("+18005550163", "Tailspin Media");
-    const toast = await screen.findByText(/Blocked \(800\) 555-0163/);
-    await user.click(within(toast.closest(".toast") as HTMLElement).getByRole("button", { name: "Undo" }));
+    // Announced, and shown where it happened: no message floats over the page.
+    expect(await screen.findByText(/Blocked \(800\) 555-0163/)).toBeInTheDocument();
+    expect(await screen.findByText(/This number is blocked/)).toBeInTheDocument();
+    expect(document.querySelector(".toast")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Unblock" }));
     await waitFor(() => expect(unblock).toHaveBeenCalledWith("+18005550163"));
     expect(await screen.findByRole("button", { name: "Block this number" })).toBeInTheDocument();
   });

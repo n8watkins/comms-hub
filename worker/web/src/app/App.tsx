@@ -191,7 +191,8 @@ function Shell() {
   const all = useCallList("all");
   const voicemail = useCallList("voicemail");
   const newVoicemail = voicemail.calls?.filter((c) => c.seen === false).length ?? 0;
-  usePrefetch(all.calls !== null && !all.stale);
+  const keptIds = [...new Set([...(all.calls ?? []), ...(voicemail.calls ?? [])].map((c) => c.id))];
+  usePrefetch(all.calls !== null && !all.stale, keptIds);
   useScrollMemory(view, detailPane);
   useListKeys(twoPane);
 
@@ -222,9 +223,11 @@ function Shell() {
         {/* One main landmark: the list, or the open call. The element stays the same, so the list keeps
             its scroll when a call opens beside it. */}
         <div className="main pane-list" role={view.name === "call" ? "region" : "main"} aria-label={view.name === "call" ? "Calls" : undefined}>
+          {view.name === "call" ? null : <Toasts />}
           <CallsPane filter={view.name === "calls" ? view.filter : "all"} selectedId={view.name === "call" ? view.id : null} />
         </div>
         <div className="main pane-detail" ref={detailPane} role={view.name === "call" ? "main" : "region"} aria-label={view.name === "call" ? undefined : "Call details"}>
+          {view.name === "call" ? <Toasts /> : null}
           {view.name === "call" ? <CallDetailPane key={view.id} id={view.id} /> : <NoCallSelected />}
         </div>
       </>
@@ -232,6 +235,7 @@ function Shell() {
   } else {
     content = (
       <main className="main">
+        <Toasts />
         {view.name === "voicemail" ? <VoicemailScreen /> : null}
         {view.name === "blocked" ? <BlockedScreen list={view.list} /> : null}
         {view.name === "keypad" ? <KeypadScreen initial={view.number} /> : null}
@@ -302,7 +306,15 @@ function Shell() {
               ) : null}
             </span>
             <span className="tab-label">{d.label}</span>
-            {d.id === "voicemail" && newVoicemail > 0 ? <span className="sr-only">, {newVoicemail} new</span> : null}
+            {d.id === "voicemail" && newVoicemail > 0 ? (
+              <>
+                {/* Sideways the label sits beside the icon, so the count follows the label instead. */}
+                <span className="tab-count num" aria-hidden="true">
+                  {newVoicemail}
+                </span>
+                <span className="sr-only">, {newVoicemail} new</span>
+              </>
+            ) : null}
           </a>
         ))}
       </nav>
@@ -310,7 +322,6 @@ function Shell() {
       <CallBar />
       <IncomingSheet />
       <MicPrompt />
-      <Toasts />
     </div>
   );
 }

@@ -84,13 +84,28 @@ describe("POST /telnyx/insight", () => {
     const links = (mail.text + mail.html).match(/https?:\/\/[^\s"<]+/g) ?? [];
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) {
-      expect(link).toMatch(/^https:\/\/hub\.example\.test\/(blocklist\?action=block&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+$)/);
+      expect(link).toMatch(/^https:\/\/hub\.example\.test\/(blocklist\?action=block&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+#(recording|transcript)$|brand\/n8builds-40\.png$)/);
     }
     expect(mail.text + mail.html).toContain("[link removed]");
     expect(mail.text).toContain("Block this number: https://hub.example.test/blocklist?");
-    expect(mail.text).toContain("Full transcript: https://hub.example.test/calls/sess-1/");
     expect(mail.html).toContain(">Block this number</a>");
-    expect(mail.html).toContain(">Full transcript</a>");
+    // This call has neither a recording nor a transcript yet, so neither is offered.
+    expect(mail.html).not.toContain(">Listen</a>");
+    expect(mail.html).not.toContain(">Read transcript</a>");
+    expect(mail.html).toContain('src="https://hub.example.test/brand/n8builds-40.png"');
+  });
+
+  it("offers Listen and Read transcript when the call has a recording and a transcript", async () => {
+    await addCall("sess-1", "+15555550100", new Date(Date.now() - 60_000).toISOString(), "assistant", "cc-1", "conv-1");
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO transcript_messages VALUES ('sess-1', 0, 'assistant', 'Hello.', NULL)"),
+      env.DB.prepare("INSERT INTO call_recordings (call_session_id, recording_id, created_at) VALUES ('sess-1', 'rec-1', 'x')"),
+    ]);
+    await post(body());
+    const mail = sent[0]!;
+    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording"[^>]*>Listen<\/a>/);
+    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#transcript"[^>]*>Read transcript<\/a>/);
+    expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording/);
     const stored = await env.DB.prepare("SELECT * FROM insights WHERE conversation_id = 'conv-1'").first<Record<string, unknown>>();
     expect(stored).toMatchObject({ call_session_id: "sess-1", matched_by: "id", insight_group_id: "g1" });
     expect(stored?.emailed_at).toBeTruthy();
@@ -172,7 +187,9 @@ describe("summary text", () => {
     const mail = composeSummaryEmail({ caller_name: "<b>x</b>" }, { match: null, blockUrl: null, viewUrl: null, centsPerMinute: 5.7 });
     expect(mail.html).toContain("&lt;b&gt;x&lt;/b&gt;");
     expect(mail.html).not.toContain("<b>x</b>");
-    expect(mail.text).toContain("Wants: not given");
+    // Facts that were not given are left out rather than listed as "not given".
+    expect(mail.text).not.toContain("not given");
+    expect(mail.html).not.toContain("not given");
   });
 });
 

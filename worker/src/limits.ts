@@ -6,6 +6,8 @@
 // When the estimate for either period is at or over its limit, new calls go to voicemail instead.
 // This is an estimate from our own log, not Telnyx's invoice, and it fails open: see checkLimits.
 
+import { escapeHtml, footnote, formatLocalTime, panel, paragraph, shell, strip } from "./emailkit";
+
 export const TIME_ZONE = "America/Los_Angeles";
 export const DEFAULT_CENTS_PER_MINUTE = 5.7;
 export const DEFAULT_DAILY_LIMIT_CENTS = 300;
@@ -157,27 +159,38 @@ export async function checkLimits(db: D1Database, config: LimitConfig, now: Date
 export interface AlertEmail {
   subject: string;
   text: string;
-  /** Present for the richer emails; the limit notices are plain text. */
+  /** The same message as HTML, built with the email kit. */
   html?: string;
 }
 
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 
-export function composeLimitEmail(kind: LimitKind, spend: PeriodSpend): AlertEmail {
+export function composeLimitEmail(kind: LimitKind, spend: PeriodSpend, now: Date = new Date()): AlertEmail {
   const label = kind === "daily" ? "daily" : "monthly";
   const until = kind === "daily" ? "midnight Pacific time tonight" : "the end of the month, Pacific time";
   const callWord = spend.calls === 1 ? "call" : "calls";
+  const subject = `Comms Hub: ${label} spending limit reached`;
+  const period = kind === "daily" ? "today" : "this month";
+  const setting = kind === "daily" ? "DAILY_LIMIT_CENTS" : "MONTHLY_LIMIT_CENTS";
+  const outcome = { text: `${label === "daily" ? "Daily" : "Monthly"} spending limit reached`, tone: "warn" as const };
+  const rows = [
+    strip({ line: null, time: formatLocalTime(now.toISOString()), outcome, meta: [`${dollars(spend.cents)} of ${dollars(spend.limitCents)} ${period}`, `${spend.calls} ${callWord}`] }),
+    paragraph(`Callers now get voicemail instead of the assistant until ${until}. Calls already in progress are not interrupted.`),
+    panel("To change the limit", `Edit ${escapeHtml(setting)} in the Worker's wrangler.jsonc and deploy again.`, "neutral"),
+    footnote(["The amount is an estimate from the call log, not Telnyx's invoice."]),
+  ].join("\n");
   return {
-    subject: `Comms Hub: ${label} spending limit reached`,
+    subject,
     text: [
       `The ${label} spending limit for the AI receptionist was reached.`,
-      `Estimated spending ${kind === "daily" ? "today" : "this month"}: ${dollars(spend.cents)} (limit ${dollars(spend.limitCents)}), across ${spend.calls} assistant ${callWord}.`,
+      `Estimated spending ${period}: ${dollars(spend.cents)} (limit ${dollars(spend.limitCents)}), across ${spend.calls} assistant ${callWord}.`,
       `Callers now get voicemail instead of the assistant until ${until}.`,
       "Calls already in progress are not interrupted.",
       "The amount is an estimate from the call log, not Telnyx's invoice.",
-      `To change the limit, edit ${kind === "daily" ? "DAILY_LIMIT_CENTS" : "MONTHLY_LIMIT_CENTS"} in the Worker's wrangler.jsonc and deploy again.`,
+      `To change the limit, edit ${setting} in the Worker's wrangler.jsonc and deploy again.`,
       "",
     ].join("\n"),
+    html: shell(subject, `Callers get voicemail until ${until}. ${dollars(spend.cents)} of ${dollars(spend.limitCents)} ${period}.`, rows),
   };
 }
 

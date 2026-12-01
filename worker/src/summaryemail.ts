@@ -1,11 +1,35 @@
 // The summary email for one assistant call: HTML (phone first) plus a plain-text alternative.
+// The layout is described at the top of emailkit.ts; the call page follows the same order.
 
 import type { CallMatch } from "./calls";
-import { box, buttons, escapeHtml, factsTable, flagRow, formatLength, formatLocalTime, heading, paragraph, pill, shell, smallPrint, topRow, type PillColors } from "./emailkit";
-import { assistantName } from "./assistant";
+import {
+  actionPair,
+  costShort,
+  dollars,
+  billedMinutes,
+  escapeHtml,
+  factsTable,
+  flags,
+  footnote,
+  formatLength,
+  formatLocalTime,
+  identity,
+  noOrphan,
+  outcomeFor,
+  panel,
+  paragraph,
+  quietLink,
+  shell,
+  strip,
+  type Button,
+  type FlagLevel,
+  type Outcome,
+  type PanelTone,
+} from "./emailkit";
+import { lineFor, type Line } from "./lines";
 import { formatPhone } from "./phone";
 import { clean } from "./summary";
-import { FLAG_LABELS, TYPE_LABELS, factRows, flagPrefix, isBlockFirst, nextStepFor, normalizeSummary, type CallerType, type Flag, type SummaryFields } from "./summaryfields";
+import { FLAG_LABELS, TYPE_LABELS, factRows, flagPrefix, isBlockFirst, nextStepFor, normalizeSummary, type Flag, type SummaryFields } from "./summaryfields";
 
 export interface Email {
   subject: string;
@@ -13,22 +37,29 @@ export interface Email {
   html: string;
 }
 
-const TYPE_COLORS: Record<CallerType, PillColors> = {
-  recruiter: { bg: "#dbeafe", fg: "#1e3a8a" },
-  client: { bg: "#d1fae5", fg: "#065f46" },
-  meetup_contact: { bg: "#ede9fe", fg: "#4c1d95" },
-  collaborator: { bg: "#cffafe", fg: "#155e75" },
-  personal: { bg: "#fce7f3", fg: "#831843" },
-  sales: { bg: "#ffedd5", fg: "#7c2d12" },
-  robocall_or_scam: { bg: "#fee2e2", fg: "#7f1d1d" },
-  other: { bg: "#e5e7eb", fg: "#374151" },
-};
+const BLOCK_LEVEL: readonly Flag[] = ["sales_pitch", "robocall", "abusive", "refused_to_identify", "possible_ai_caller"];
 
-/** Pill colors for a flag: red where blocking is likely, blue for crisis and official calls, amber for the rest. */
-export function flagColors(flag: Flag): PillColors {
-  if (flag === "crisis" || flag === "legal_or_official") return { bg: "#dbeafe", fg: "#1e3a8a" };
-  if (["sales_pitch", "robocall", "abusive", "refused_to_identify", "possible_ai_caller"].includes(flag)) return { bg: "#fee2e2", fg: "#7f1d1d" };
-  return { bg: "#fef3c7", fg: "#78350f" };
+/** How a flag is shown: block-worthy (red, filled), needs care (violet, filled: crisis, legal), or a note (outlined). */
+export function flagLevel(flag: Flag): FlagLevel {
+  if (flag === "crisis" || flag === "legal_or_official") return "care";
+  return BLOCK_LEVEL.includes(flag) ? "block" : "info";
+}
+
+/** "Still missing" helps only when the owner may follow up: not for a pitch, a robocall, spam or a call to block. */
+export function showMissing(f: SummaryFields): boolean {
+  return f.missing.length > 0 && !f.isSpam && !isBlockFirst(f) && f.callerType !== "sales" && f.callerType !== "robocall_or_scam";
+}
+
+/** The caller-type words under the name: "Recruiter", or "Possible spam (Sales)". */
+export function typeWords(f: SummaryFields): string {
+  const label = TYPE_LABELS[f.callerType];
+  return f.isSpam ? `Possible spam (${label})` : f.callerType === "other" ? "" : label;
+}
+
+/** What exists for a call: the page offers Listen only with a recording and Read transcript only with a transcript. */
+export interface CallMedia {
+  recording: boolean;
+  transcript: boolean;
 }
 
 export interface SummaryEmailContext {
@@ -40,6 +71,12 @@ export interface SummaryEmailContext {
   centsPerMinute: number;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
+  /** What the call page has. Without it only Read transcript is offered. */
+  media?: CallMedia;
+  /** This Worker's origin, for the line icon. Without it the line chip is text only. */
+  assetOrigin?: string | null;
+  /** The line, when the caller already knows it; otherwise found from the called number. */
+  line?: Line;
 }
 
 export const SUBJECT_MAX = 70;
@@ -83,12 +120,10 @@ export function subjectFor(f: SummaryFields, displayName: string): string {
   return subject;
 }
 
-const dollars = (cents: number): string => (cents < 100 ? `${Math.round(cents)} cents` : `$${(cents / 100).toFixed(2)}`);
-
 /** Billed minutes (rounded up, at least one) times the per-minute rate, in words; "" when the length is unknown. */
 export function costLine(durationSecs: number | null, centsPerMinute: number): string {
-  if (durationSecs === null || !Number.isFinite(durationSecs)) return "";
-  const minutes = Math.max(1, Math.ceil(durationSecs / 60));
+  const minutes = billedMinutes(durationSecs);
+  if (minutes === null) return "";
   return `Estimated cost: ${dollars(minutes * centsPerMinute)} (${minutes} billed ${minutes === 1 ? "minute" : "minutes"})`;
 }
 
@@ -97,45 +132,92 @@ export function isSilent(f: SummaryFields): boolean {
   return !f.isSpam && f.flags.every((x) => x === "silent") && !f.gist && !f.wants && !f.callerName && !f.organization && !f.role && !f.callback && !f.emailGiven && !f.goodTimes;
 }
 
-function composeSilentEmail(ctx: SummaryEmailContext, displayName: string): Email {
-  const call = ctx.match?.call ?? null;
-  const number = call?.from_number ?? "";
-  const shownNumber = formatPhone(number);
-  const subject = `No message: silent call from ${shownNumber || displayName}`;
-  const meta = [formatLocalTime(call?.started_at ?? call?.received_at ?? null), formatLength(call?.duration_secs ?? null), `answered by ${assistantName(ctx.assistantName)}`]
-    .filter((p) => p !== "")
-    .join(" · ");
-  const small = [costLine(call?.duration_secs ?? null, ctx.centsPerMinute), "N8 Builds line"].filter((l) => l !== "");
-  const rows = [
-    topRow(pill("No message", TYPE_COLORS.other), meta),
-    heading(shownNumber || displayName, ""),
-    paragraph("The caller did not say anything."),
-    box("Next step", "Nothing to do.", "next"),
-    buttons([
-      ...(ctx.viewUrl ? [{ label: "Full transcript", href: ctx.viewUrl, tone: "primary" as const }] : []),
-      ...(ctx.blockUrl ? [{ label: "Block this number", href: ctx.blockUrl, tone: "danger" as const }] : []),
-    ]),
-    smallPrint(small),
-  ].join("\n");
+/** Links to the two places on the call page. Plain `#name` anchors only. */
+export function mediaButtons(viewUrl: string | null, media: CallMedia, primary: "recording" | "transcript" | null): Button[] {
+  if (!viewUrl) return [];
+  const out: Button[] = [];
+  if (media.recording) out.push({ label: "Listen", href: `${viewUrl}#recording`, tone: primary === "recording" ? "primary" : "secondary" });
+  if (media.transcript) out.push({ label: "Read transcript", href: `${viewUrl}#transcript`, tone: primary === "transcript" ? "primary" : "secondary" });
+  return out;
+}
+
+interface Parts {
+  subject: string;
+  preheader: string;
+  line: Line;
+  time: string;
+  outcome: Outcome;
+  meta: string[];
+  name: string;
+  details: string[][];
+  flagItems: Array<{ label: string; level: FlagLevel }>;
+  about: string;
+  nextStep: string;
+  /** The action that goes with the next step (Block on a block-first call). */
+  nextAction: Button | null;
+  /** Red with Block, violet for crisis and official calls, otherwise neutral. */
+  nextTone: PanelTone;
+  facts: Array<[string, string]>;
+  missing: string[];
+  media: Button[];
+  /** Block as a quiet link when it is not the next step's action. */
+  quietBlock: string | null;
+  notes: string[];
+  /** "Estimated cost: 6 cents (1 billed minute)" for the plain text. meta[0] must be the length. */
+  costDetail: string;
+}
+
+function render(p: Parts, assetOrigin: string | null | undefined): Email {
+  const html = [
+    strip({ line: p.line, assetOrigin, time: p.time, outcome: p.outcome, meta: p.meta }),
+    identity(p.name, p.details),
+    flags(p.flagItems),
+    p.about ? paragraph(p.about) : "",
+    p.nextStep ? panel("Next step", noOrphan(escapeHtml(p.nextStep)), p.nextTone, p.nextAction) : "",
+    factsTable(p.facts),
+    p.missing.length > 0 ? panel("Still missing", p.missing.map((m) => `&bull;&nbsp;${escapeHtml(m)}`).join("<br>"), "warn") : "",
+    actionPair(p.media),
+    p.quietBlock ? quietLink("Block this number", p.quietBlock) : "",
+    footnote(p.notes),
+  ]
+    .filter((r) => r !== "")
+    .join("\n");
+
+  const given = p.facts.filter(([, v]) => v !== "");
   const text = [
-    "NO MESSAGE",
-    meta,
+    [`${p.line.name} line`, p.time].filter((x) => x !== "").join(", "),
+    p.outcome.text,
+    // The length, then the cost in full (the HTML shows the short "about 6 cents").
+    [p.meta[0] ?? "", p.costDetail].filter((m) => m !== "").join(". "),
     "",
-    shownNumber || displayName,
+    p.name,
+    ...p.details.map((parts) => parts.filter((x) => x !== "").join(", ")),
+    p.flagItems.length > 0 ? `\nFlagged: ${p.flagItems.map((x) => x.label).join(", ")}` : "",
     "",
-    "The caller did not say anything.",
+    p.about,
+    p.nextStep ? `\nNext step: ${p.nextStep}` : "",
+    p.nextAction ? `${p.nextAction.label}: ${p.nextAction.href}` : "",
     "",
-    "NEXT STEP\nNothing to do.",
+    ...given.map(([k, v]) => `${k}: ${v}`),
+    p.missing.length > 0 ? `\nStill missing:\n${p.missing.map((m) => `- ${m}`).join("\n")}` : "",
     "",
-    ctx.viewUrl ? `Full transcript: ${ctx.viewUrl}` : "",
-    ctx.blockUrl ? `Block this number: ${ctx.blockUrl}` : "",
+    ...p.media.map((b) => `${b.label}: ${b.href}`),
+    p.quietBlock ? `Block this number: ${p.quietBlock}` : "",
     "",
-    ...small,
+    ...p.notes,
     "",
   ]
+    .filter((l, i, all) => !(l === "" && all[i - 1] === ""))
     .join("\n")
-    .replace(/\n{3,}/g, "\n\n");
-  return { subject, text, html: shell(subject, "The caller did not say anything.", rows) };
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\n+/, "");
+
+  return { subject: p.subject, text, html: shell(p.subject, p.preheader, html) };
+}
+
+/** The inbox preview line: which line, what happened, then the most useful next words. */
+function preheaderFor(line: Line, outcome: Outcome, rest: string): string {
+  return [`${line.name} line.`, `${outcome.text}.`, rest].filter((p) => p !== "" && p !== ".").join(" ");
 }
 
 /** The summary email for one assistant call. */
@@ -143,63 +225,81 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
   const f = normalizeSummary(summary);
   const call = ctx.match?.call ?? null;
   const number = call?.from_number ?? "";
-  const displayName = f.callerName || clean(call?.caller_name, 100) || formatPhone(number) || "Unknown caller";
-  if (isSilent(f)) return composeSilentEmail(ctx, displayName);
-  const subject = subjectFor(f, displayName);
-  const label = TYPE_LABELS[f.callerType];
+  const shownNumber = formatPhone(number);
+  const silent = isSilent(f);
+  const displayName = (silent ? "" : f.callerName || clean(call?.caller_name, 100)) || shownNumber || "Unknown caller";
+  const line = ctx.line ?? lineFor(call?.to_number);
+  const media = ctx.media ?? { recording: false, transcript: true };
+  const duration = call?.duration_secs ?? null;
+  const outcome = outcomeFor({
+    route: call?.route ?? "assistant",
+    endedBy: f.endedBy,
+    silent,
+    durationSecs: duration,
+    fallbackReason: null,
+    screening: null,
+    assistantName: ctx.assistantName,
+  });
+  const length = formatLength(duration);
+  const meta = [length ? `${length} call` : "", costShort(duration, ctx.centsPerMinute)];
+  const notes: string[] = [];
+  if (!call) notes.push("This summary could not be matched to a call record.");
+  else if (ctx.match?.how === "recent") notes.push("Matched to this call by time. Check it is the right one.");
 
-  const meta = [formatLocalTime(call?.started_at ?? call?.received_at ?? null), formatLength(call?.duration_secs ?? null), `answered by ${assistantName(ctx.assistantName)}`]
-    .filter((p) => p !== "")
-    .join(" · ");
-  const sub = [f.organization, formatPhone(number)].filter((p) => p !== "").join(" · ");
-  const rows = factRows(f);
-  const nextStep = nextStepFor(f);
   const blockFirst = isBlockFirst(f);
-  const blockButton = ctx.blockUrl ? [{ label: "Block this number", href: ctx.blockUrl, tone: "danger" as const }] : [];
-  const viewButton = ctx.viewUrl ? [{ label: "Full transcript", href: ctx.viewUrl, tone: "primary" as const }] : [];
-  const notices: string[] = [];
-  if (!call) notices.push("This summary could not be matched to a call record.");
-  else if (ctx.match?.how === "recent") notices.push("Matched to this call by time. Check it is the right one.");
-  const endedEarly = f.endedBy === "assistant_ended_early" ? `${assistantName(ctx.assistantName)} ended the call early.` : "";
-  const small = [costLine(call?.duration_secs ?? null, ctx.centsPerMinute), endedEarly, ...notices, "N8 Builds line"].filter((l) => l !== "");
-
-  const htmlRows = [
-    topRow(pill(f.isSpam ? `Possible spam · ${label}` : label, TYPE_COLORS[f.isSpam ? "robocall_or_scam" : f.callerType]), meta),
-    heading(displayName, sub),
-    flagRow(f.flags.map((x) => ({ label: FLAG_LABELS[x], colors: flagColors(x) }))),
-    f.gist ? paragraph(f.gist) : "",
-    nextStep ? box("Next step", escapeHtml(nextStep), "next") : "",
-    factsTable(rows),
-    f.missing.length > 0 ? box("Still missing", f.missing.map((m) => `&bull; ${escapeHtml(m)}`).join("<br>"), "missing") : "",
-    buttons(blockFirst ? [...blockButton, ...viewButton] : [...viewButton, ...blockButton]),
-    smallPrint(small),
-  ]
-    .filter((r) => r !== "")
-    .join("\n");
-
-  const text = [
-    `${f.isSpam ? "POSSIBLE SPAM - " : ""}${label}`,
+  const blockButton: Button | null = ctx.blockUrl ? { label: "Block this number", href: ctx.blockUrl, tone: "danger" } : null;
+  const base = {
+    line,
+    time: formatLocalTime(call?.started_at ?? call?.received_at ?? null),
+    outcome,
     meta,
-    "",
-    displayName,
-    sub,
-    f.flags.length > 0 ? `FLAGGED: ${f.flags.map((x) => FLAG_LABELS[x]).join(", ")}` : "",
-    "",
-    f.gist,
-    nextStep ? `\nNEXT STEP\n${nextStep}` : "",
-    "",
-    ...rows.map(([k, v]) => `${k}: ${v || "not given"}`),
-    f.missing.length > 0 ? `\nSTILL MISSING\n${f.missing.map((m) => `- ${m}`).join("\n")}` : "",
-    "",
-    ...(blockFirst
-      ? [ctx.blockUrl ? `Block this number: ${ctx.blockUrl}` : "", ctx.viewUrl ? `Full transcript: ${ctx.viewUrl}` : ""]
-      : [ctx.viewUrl ? `Full transcript: ${ctx.viewUrl}` : "", ctx.blockUrl ? `Block this number: ${ctx.blockUrl}` : ""]),
-    "",
-    ...small,
-    "",
-  ]
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n");
+    costDetail: costLine(duration, ctx.centsPerMinute),
+    notes,
+  };
 
-  return { subject, text, html: shell(subject, f.gist || nextStep, htmlRows) };
+  if (silent) {
+    return render(
+      {
+        ...base,
+        subject: `No message: silent call from ${shownNumber || displayName}`,
+        preheader: preheaderFor(line, outcome, "Nothing to do."),
+        name: displayName,
+        details: [],
+        flagItems: [],
+        // "No one spoke" in the strip already says it; the plain text keeps the sentence.
+        about: "",
+        nextStep: "Nothing to do.",
+        nextAction: null,
+        nextTone: "neutral",
+        facts: [],
+        missing: [],
+        media: mediaButtons(ctx.viewUrl, media, null),
+        quietBlock: ctx.blockUrl,
+      },
+      ctx.assetOrigin,
+    );
+  }
+
+  const nextStep = nextStepFor(f);
+  const nextAction = blockFirst ? blockButton : null;
+  return render(
+    {
+      ...base,
+      subject: subjectFor(f, displayName),
+      preheader: preheaderFor(line, outcome, nextStep ? `Next step: ${nextStep}` : f.gist),
+      name: displayName,
+      details: [[typeWords(f), f.organization !== displayName ? f.organization : ""], [shownNumber !== displayName ? shownNumber : ""]],
+      flagItems: f.flags.map((x) => ({ label: FLAG_LABELS[x], level: flagLevel(x) })),
+      about: f.gist,
+      nextStep,
+      nextAction,
+      nextTone: nextAction ? "danger" : f.flags.some((x) => flagLevel(x) === "care") ? "care" : "neutral",
+      facts: factRows(f),
+      missing: showMissing(f) ? f.missing : [],
+      // Read transcript is the main way into a normal call; on a block-first call Block is the main action.
+      media: mediaButtons(ctx.viewUrl, media, blockFirst ? null : "transcript"),
+      quietBlock: nextAction ? null : ctx.blockUrl,
+    },
+    ctx.assetOrigin,
+  );
 }

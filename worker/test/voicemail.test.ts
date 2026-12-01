@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { voicemailReason } from "../src/voicemail";
+import type { CallRow } from "../src/calls";
+import { composeVoicemailEmail, voicemailReason } from "../src/voicemail";
 import { callEvent, FakeTelnyx, INITIATED, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type SentEmail, type TestKeys } from "./helpers";
 
 let keys: TestKeys;
@@ -56,6 +57,53 @@ describe("voicemail reason wording", () => {
   });
 });
 
+describe("voicemail transcript in the email", () => {
+  const call: CallRow = {
+    call_session_id: "sess-v",
+    call_control_id: "cc",
+    from_number: "+15555550100",
+    to_number: "+15555550199",
+    caller_name: "Alex Example",
+    received_at: "2026-12-01T10:00:00.000Z",
+    started_at: "2026-12-01T10:00:00.000Z",
+    answered_at: null,
+    duration_secs: null,
+    recording_secs: 30,
+    screening: "clear",
+    route: "voicemail",
+    fallback_reason: "daily_limit",
+  };
+  const ctx = { call, recordingSecs: 30, viewUrl: "https://hub.example.test/calls/sess-v/1/x", blockUrl: "https://hub.example.test/blocklist?x=1", assistantName: "Hazel" };
+
+  it("shows what they said, with Listen as the main action and Read transcript beside it", () => {
+    const mail = composeVoicemailEmail({ ...ctx, voicemailTranscript: { status: "ready", text: "Hi, it's Alex <b>about</b> the role. Call me back at www.evil.test please." } });
+    expect(mail.html).toContain(">What they said<");
+    expect(mail.html).toContain("&ldquo;Hi, it&#39;s Alex &lt;b&gt;about&lt;/b&gt; the role. Call me back at [link removed]&nbsp;please.&rdquo;");
+    expect(mail.html).not.toContain("evil.test");
+    expect(mail.html).toMatch(/background:#0b5cc9;[^"]*"[^>]*>Listen</);
+    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-v\/1\/x#transcript"[^>]*>Read transcript</);
+    expect(mail.text).toContain('What they said:\n"Hi, it\'s Alex <b>about</b> the role.');
+    expect(mail.html).toMatch(/<div style="display:none[^>]*>N8 Builds line\. Voicemail: daily spending limit reached\. 30 s message\. &quot;Hi, it/);
+  });
+
+  it("says the transcript is not ready yet, and offers only Listen", () => {
+    const mail = composeVoicemailEmail({ ...ctx, voicemailTranscript: { status: "pending" } });
+    expect(mail.html).toContain(">What they said<");
+    expect(mail.html).toContain("The transcript is not ready yet. Listen to the message&nbsp;instead.");
+    expect(mail.html).not.toContain(">Read transcript</a>");
+    expect(mail.text).toContain("The transcript is not ready yet. Listen to the message instead.");
+  });
+
+  it("shows no block at all when there is no transcript, and treats empty text as none", () => {
+    for (const t of [undefined, null, { status: "ready" as const, text: "   " }]) {
+      const mail = composeVoicemailEmail({ ...ctx, voicemailTranscript: t });
+      expect(mail.html).not.toContain("What they said");
+      expect(mail.html).not.toContain(">Read transcript</a>");
+      expect(mail.html).toContain(">Listen</a>");
+    }
+  });
+});
+
 describe("voicemail email", () => {
   it("emails the owner once with who, when, length, why, and the two links", async () => {
     await flaggedCall();
@@ -70,11 +118,15 @@ describe("voicemail email", () => {
     expect(mail.text).toContain("Telnyx flagged the call as suspected spam, so Hazel did not pick up.");
     // Dec 1 2026 10:00 UTC is 2:00 AM Pacific.
     expect(mail.text).toMatch(/Tue, Dec 1, 2:00 AM PST/);
-    expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+/);
+    expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording/);
     expect(mail.text).toMatch(/Block this number: https:\/\/hub\.example\.test\/blocklist\?action=block&number=%2B15555550100/);
     expect(mail.html).toContain(">Listen</a>");
     expect(mail.html).toContain(">Block this number</a>");
-    expect(mail.html).not.toContain("<img");
+    expect(mail.html).toContain("Voicemail: flagged as likely&nbsp;spam");
+    expect(mail.html).toContain('src="https://hub.example.test/brand/n8builds-40.png"');
+    // No transcript is wired in yet: no What they said block and no Read transcript button.
+    expect(mail.html).not.toContain("What they said");
+    expect(mail.html).not.toContain(">Read transcript</a>");
     const row = await env.DB.prepare("SELECT voicemail_emailed_at FROM calls WHERE call_session_id = 'sess-1'").first<{ voicemail_emailed_at: string | null }>();
     expect(row?.voicemail_emailed_at).toBeTruthy();
   });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CallRow } from "../src/calls";
 import { normalizeSummary } from "../src/summaryfields";
+import { LINES, lineFor } from "../src/lines";
 import { composeSummaryEmail, costLine, fitWords, subjectFor, SUBJECT_MAX } from "../src/summaryemail";
 
 const call: CallRow = {
@@ -88,36 +89,101 @@ describe("subject", () => {
 });
 
 describe("body", () => {
-  it("shows the recruiter facts, mutes what was not given, and lists what is missing", () => {
+  it("shows the recruiter facts that were given, leaves out the rest, and lists what is missing", () => {
     const mail = composeSummaryEmail(recruiter, ctx());
-    for (const label of ["Role", "Hiring company", "Where", "Type", "Pay", "Good times", "Reach them"]) expect(mail.html).toContain(`>${label}</td>`);
-    expect(mail.html).not.toContain(">Wants</td>");
-    expect(mail.html.match(/font-style:italic">not given/g)).toHaveLength(2);
-    expect(mail.html).toContain("Senior platform engineer");
-    expect(mail.html).toContain("(555) 555-0142 or alex@example.test");
-    expect(mail.html).toContain("Still missing");
-    expect(mail.html).toContain("Hiring company</td>");
-    expect(mail.html).toContain("Next step");
-    expect(mail.text).toContain("Hiring company: not given");
-    expect(mail.text).toContain("STILL MISSING\n- Hiring company\n- Pay");
+    for (const label of ["Role", "Where", "Type", "Good times", "Reach them"]) expect(mail.html).toContain(`>${label}</td>`);
+    for (const label of ["Hiring company", "Pay", "Wants"]) expect(mail.html).not.toContain(`>${label}</td>`);
+    expect(mail.html).not.toContain("not given");
+    // The last two words of a value stay together, so a wrap never leaves one word alone.
+    expect(mail.html).toContain("Senior platform&nbsp;engineer");
+    expect(mail.html).toContain("(555) 555-0142 or&nbsp;alex@example.test");
+    expect(mail.html).toContain(">Still missing<");
+    expect(mail.html).toContain("Hiring company<br>");
+    expect(mail.html).toContain(">Next step<");
+    expect(mail.text).not.toContain("not given");
+    expect(mail.text).toContain("Still missing:\n- Hiring company\n- Pay");
+  });
+
+  it("leaves out the facts table entirely when nothing was given", () => {
+    const mail = composeSummaryEmail({ caller_name: "Pat Example", caller_type: "client", gist: "Asked about a quote.", wants: "not given", good_times: "not given", callback: "not given" }, ctx());
+    expect(mail.html).not.toMatch(/>(Wants|Good times|Reach them)<\/td>/);
+    expect(mail.html).not.toContain('width="104"');
+  });
+
+  it("keeps Still missing off a sales pitch and a block-first call", () => {
+    const sales = composeSummaryEmail({ ...recruiter, caller_type: "sales" }, ctx());
+    expect(sales.html).not.toContain("Still missing");
+    const flagged = composeSummaryEmail({ ...recruiter, flags: ["refused_to_identify"] }, ctx());
+    expect(flagged.html).not.toContain("Still missing");
   });
 
   it("uses the shorter rows for other callers and omits an empty missing box", () => {
     const mail = composeSummaryEmail({ ...recruiter, caller_type: "client", wants: "A quote for a website", missing: [] }, ctx());
     expect(mail.html).toContain(">Wants</td>");
-    expect(mail.html).toContain("A quote for a website");
+    expect(mail.html).toContain("A quote for a&nbsp;website");
     expect(mail.html).not.toContain(">Role</td>");
     expect(mail.html).not.toContain("Still missing");
-    expect(mail.text).not.toContain("STILL MISSING");
+    expect(mail.text).not.toContain("Still missing");
   });
 
-  it("shows time in Pacific, length, who answered, cost and the buttons", () => {
+  it("opens with the line, the time, what happened, the length and the cost", () => {
+    const mail = composeSummaryEmail({ ...recruiter, ended_by: "message_taken" }, ctx({ assetOrigin: "https://hub.example.test" }));
+    const top = mail.html.indexOf("N8 Builds");
+    expect(top).toBeGreaterThan(-1);
+    expect(top).toBeLessThan(mail.html.indexOf("Alex Example</div>"));
+    expect(mail.html).toContain(">Tue, Dec 1, 2:14 PM PST<");
+    expect(mail.html).toContain("Message&nbsp;taken");
+    expect(mail.html).toContain('<span style="white-space:nowrap">2 min 5 s call</span> &middot; <span style="white-space:nowrap">about 17 cents</span>');
+    expect(mail.html).toContain('src="https://hub.example.test/brand/n8builds-40.png" width="20" height="20" alt=""');
+    expect(mail.text.split("\n").slice(0, 4)).toEqual(["N8 Builds line, Tue, Dec 1, 2:14 PM PST", "Message taken", "2 min 5 s call. Estimated cost: 17 cents (3 billed minutes)", ""]);
+  });
+
+  it("names the line from the called number, and shows a text-only chip without an origin", () => {
     const mail = composeSummaryEmail(recruiter, ctx());
-    expect(mail.html).toContain("Tue, Dec 1, 2:14 PM PST · 2 min 5 s · answered by Hazel");
-    expect(mail.html).toContain("Estimated cost: 17 cents (3 billed minutes)");
-    expect(mail.html).toContain("N8 Builds line");
-    expect(mail.html).toMatch(/<a href="https:\/\/hub\.example\.test\/calls\/sess-1\/1\/x"[^>]*>Full transcript<\/a>/);
+    expect(mail.html).toContain(">N8 Builds</td>");
+    expect(mail.html).not.toContain("<img");
+    const tfp = composeSummaryEmail(recruiter, ctx({ line: LINES.techforpros, assetOrigin: "https://hub.example.test" }));
+    expect(tfp.html).toContain(">TechForPros</td>");
+    expect(tfp.html).not.toContain("<img");
+    expect(tfp.text.startsWith("TechForPros line")).toBe(true);
+    expect(lineFor("+15555550123", { "+15555550123": "techforpros" }).name).toBe("TechForPros");
+    expect(lineFor("+15555550999", { "+15555550123": "techforpros" }).name).toBe("N8 Builds");
+    expect(lineFor(null).name).toBe("N8 Builds");
+  });
+
+  it("says plainly when the assistant ended the call early, and makes it stand out", () => {
+    const mail = composeSummaryEmail({ ...recruiter, ended_by: "assistant_ended_early" }, ctx());
+    expect(mail.html).toContain("Hazel ended the call&nbsp;early");
+    expect(mail.html).toContain("background:#fdeeec");
+    expect(mail.text).toContain("\nHazel ended the call early\n");
+    const words = (ended_by: string, duration_secs = 125) =>
+      composeSummaryEmail({ ...recruiter, ended_by }, ctx({ match: { call: { ...call, duration_secs }, how: "id" } })).text.split("\n")[1];
+    expect(words("caller_hung_up")).toBe("Caller hung up");
+    expect(words("timed_out", 360)).toBe("Hit the time limit");
+    expect(words("timed_out", 40)).toBe("Ended after silence");
+    expect(words("")).toBe("Hazel answered");
+  });
+
+  it("offers Listen and Read transcript as a pair, only for what exists, landing on the right section", () => {
+    const both = composeSummaryEmail(recruiter, ctx({ media: { recording: true, transcript: true } }));
+    expect(both.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/1\/x#recording"[^>]*>Listen<\/a>/);
+    expect(both.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/1\/x#transcript"[^>]*>Read transcript<\/a>/);
+    // Read transcript is the one filled button on a normal call; Listen is outlined; nothing is black.
+    expect(both.html).toMatch(/background:#0b5cc9;[^"]*"[^>]*>Read transcript</);
+    expect(both.html).toMatch(/background:#ffffff;color:#0b5cc9[^"]*"[^>]*>Listen</);
+    expect(both.html).not.toMatch(/background:#111827/);
+    const audioOnly = composeSummaryEmail(recruiter, ctx({ media: { recording: true, transcript: false } }));
+    expect(audioOnly.html).toContain(">Listen</a>");
+    expect(audioOnly.html).not.toContain(">Read transcript</a>");
+    const none = composeSummaryEmail(recruiter, ctx({ media: { recording: false, transcript: false } }));
+    expect(none.html).not.toMatch(/>(Listen|Read transcript)<\/a>/);
+  });
+
+  it("keeps Block as a quiet link at the bottom on a normal call", () => {
+    const mail = composeSummaryEmail(recruiter, ctx({ media: { recording: true, transcript: true } }));
     expect(mail.html).toMatch(/>Block this number<\/a>/);
+    expect(mail.html.indexOf(">Block this number</a>")).toBeGreaterThan(mail.html.indexOf(">Read transcript</a>"));
+    expect(mail.html).toMatch(/text-decoration:underline">Block this number</);
     expect(costLine(0, 5.7)).toBe("Estimated cost: 6 cents (1 billed minute)");
     expect(costLine(60, 5.7)).toBe("Estimated cost: 6 cents (1 billed minute)");
     expect(costLine(61, 5.7)).toBe("Estimated cost: 11 cents (2 billed minutes)");
@@ -126,13 +192,19 @@ describe("body", () => {
   });
 
   it("is table based with inline styles only, and links to nothing outside the Worker", () => {
-    const mail = composeSummaryEmail(recruiter, ctx());
-    expect(mail.html).not.toMatch(/<style|<img|<script|<link|url\(|@import/i);
+    const mail = composeSummaryEmail(recruiter, ctx({ media: { recording: true, transcript: true }, assetOrigin: "https://hub.example.test" }));
+    expect(mail.html).not.toMatch(/<style|<script|<link|url\(|@import/i);
+    expect(mail.html.match(/<img /g)).toHaveLength(1);
     expect(mail.html).toContain('width="560"');
     expect(mail.html).toContain("max-width:560px");
-    const hrefs = [...mail.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
-    expect(hrefs).toHaveLength(2);
+    const hrefs = [...mail.html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
+    expect(hrefs).toHaveLength(4);
     for (const h of hrefs) expect(h).toMatch(/^https:\/\/hub\.example\.test\//);
+  });
+
+  it("puts the line and what happened in the inbox preview", () => {
+    const mail = composeSummaryEmail({ ...recruiter, ended_by: "message_taken" }, ctx());
+    expect(mail.html).toMatch(/<div style="display:none[^>]*>N8 Builds line\. Message taken\. Next step: Call back tomorrow morning/);
   });
 
   it("escapes caller text and never turns a link the caller said into a link", () => {
@@ -159,9 +231,10 @@ describe("body", () => {
 
 describe("assistant name", () => {
   it("comes from the setting, with a neutral fallback", () => {
-    expect(composeSummaryEmail(recruiter, ctx({ assistantName: "Nova" })).html).toContain("answered by Nova");
+    expect(composeSummaryEmail(recruiter, ctx({ assistantName: "Nova" })).html).toContain("Nova&nbsp;answered");
+    expect(composeSummaryEmail({ ...recruiter, ended_by: "assistant_ended_early" }, ctx({ assistantName: "Nova" })).text).toContain("Nova ended the call early");
     const none = composeSummaryEmail(recruiter, ctx({ assistantName: "" }));
-    expect(none.html).toContain("answered by the assistant");
+    expect(none.html).toContain("The assistant&nbsp;answered");
     expect(none.text).not.toContain("Hazel");
   });
 });
@@ -172,12 +245,24 @@ describe("silent call", () => {
   it("reads sensibly when the caller said nothing", () => {
     const mail = composeSummaryEmail(silent, ctx());
     expect(mail.subject).toBe("No message: silent call from (555) 555-0142");
-    expect(mail.html).toContain("The caller did not say anything.");
-    expect(mail.html).toContain("Nothing to do.");
+    // Said once: "No one spoke" in the strip, no sentence repeating it.
+    expect(mail.html).toContain("No one&nbsp;spoke");
+    expect(mail.html).not.toContain("did not say anything");
+    expect(mail.html).toContain("Nothing to&nbsp;do.");
     expect(mail.html).not.toContain("Still missing");
     expect(mail.html).not.toContain("not given");
-    expect(mail.text).toContain("NEXT STEP\nNothing to do.");
-    expect(mail.html).toContain(">Full transcript</a>");
+    expect(mail.text).toContain("Next step: Nothing to do.");
+    expect(mail.text.split("\n")[1]).toBe("No one spoke");
+    expect(mail.html).toContain(">Read transcript</a>");
+    // Nothing to do, so nothing is the main action: Read transcript is outlined, Block is quiet.
+    expect(mail.html).not.toMatch(/background:#0b5cc9/);
+    expect(mail.html).toMatch(/text-decoration:underline">Block this number</);
+  });
+
+  it("does not use the caller id name as the heading of a silent call", () => {
+    const mail = composeSummaryEmail(silent, ctx());
+    expect(mail.html).toContain(">(555) 555-0142</div>");
+    expect(mail.html).not.toContain("Id Name");
   });
 
   it("is not used for a spam call or a call with any content", () => {
@@ -241,18 +326,38 @@ describe("call flags", () => {
     expect(normalizeSummary({ ended_by: "whatever" }).endedBy).toBe("");
   });
 
-  it("shows a Flagged row, puts Block first, and suggests blocking for a sales pitch", () => {
-    const mail = composeSummaryEmail(flagged(["sales_pitch", "asked_about_codes"], { ended_by: "assistant_ended_early" }), ctx());
+  it("shows Flagged on its own line, then the pills, most serious first", () => {
+    const mail = composeSummaryEmail(flagged(["asked_about_codes", "crisis", "sales_pitch"]), ctx());
+    // The heading is a block of its own: no pill shares its line.
+    expect(mail.html).toMatch(/>Flagged<\/div><div style="line-height:0;font-size:0"><span/);
+    const order = ["Sales pitch", "Crisis", "Asked about codes"].map((l) => mail.html.indexOf(`>${l}</span>`));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // Filled for block and care flags, outlined for notes: the level reads without color.
+    expect(mail.html).toMatch(/background:#b42318;color:#ffffff;border:1px solid #b42318;[^>]*>Sales pitch</);
+    expect(mail.html).toMatch(/background:#5b34c2;color:#ffffff;[^>]*>Crisis</);
+    expect(mail.html).toMatch(/background:#ffffff;color:#172036;border:1px solid #aab2c0;[^>]*>Asked about codes</);
+  });
+
+  it("puts the Block button inside Next step for a sales pitch, and Listen and Read transcript after it", () => {
+    const mail = composeSummaryEmail(flagged(["sales_pitch", "asked_about_codes"], { ended_by: "assistant_ended_early" }), ctx({ media: { recording: true, transcript: true } }));
     expect(mail.subject.startsWith("Sales: Alex Example")).toBe(true);
     expect(mail.subject.length).toBeLessThanOrEqual(SUBJECT_MAX);
-    expect(mail.html).toContain(">Flagged<");
     expect(mail.html).toContain(">Sales pitch<");
     expect(mail.html).toContain(">Asked about codes<");
-    expect(mail.html).toContain("Block this number if you do not want more calls from it.");
-    expect(mail.html.indexOf(">Block this number</a>")).toBeLessThan(mail.html.indexOf(">Full transcript</a>"));
-    expect(mail.text.indexOf("Block this number:")).toBeLessThan(mail.text.indexOf("Full transcript:"));
-    expect(mail.text).toContain("FLAGGED: Sales pitch, Asked about codes");
-    expect(mail.text).toContain("Hazel ended the call early.");
+    expect(mail.html).toContain("Block this number if you do not want more calls from&nbsp;it.");
+    const next = mail.html.indexOf(">Next step<");
+    const block = mail.html.indexOf(">Block this number</a>");
+    expect(next).toBeGreaterThan(-1);
+    expect(block).toBeGreaterThan(next);
+    // The button sits in the same panel as the advice, before anything else follows.
+    expect(mail.html.slice(next, block)).not.toContain("</table>");
+    expect(mail.html.match(/>Block this number<\/a>/g)).toHaveLength(1);
+    expect(block).toBeLessThan(mail.html.indexOf(">Listen</a>"));
+    // Neither Listen nor Read transcript is filled when Block is the main action.
+    expect(mail.html).not.toMatch(/background:#0b5cc9/);
+    expect(mail.text.indexOf("Block this number:")).toBeLessThan(mail.text.indexOf("Read transcript:"));
+    expect(mail.text).toContain("Flagged: Sales pitch, Asked about codes");
+    expect(mail.text).toContain("\nHazel ended the call early\n");
   });
 
   it("keeps the summary's own next step when it gave one", () => {
@@ -278,10 +383,14 @@ describe("call flags", () => {
 
   it("gives crisis and legal calls their own prefix and never the block-first treatment", () => {
     for (const [flag, prefix] of [["crisis", "Crisis call:"], ["legal_or_official", "Legal or official:"]] as const) {
-      const mail = composeSummaryEmail(flagged([flag, "sales_pitch"]), ctx());
+      const mail = composeSummaryEmail(flagged([flag, "sales_pitch"], { suggested_next_step: "Call back today." }), ctx());
       expect(mail.subject.startsWith(prefix)).toBe(true);
-      expect(mail.html.indexOf(">Full transcript</a>")).toBeLessThan(mail.html.indexOf(">Block this number</a>"));
+      expect(mail.html.indexOf(">Read transcript</a>")).toBeLessThan(mail.html.indexOf(">Block this number</a>"));
+      expect(mail.html).toMatch(/text-decoration:underline">Block this number</);
       expect(mail.html).not.toContain("Block this number if you do not");
+      // The next step takes the same violet as the flag, never the red of Block.
+      expect(mail.html).toContain("background:#f1ecfd");
+      expect(mail.html).not.toContain("background:#fdeeec");
     }
   });
 

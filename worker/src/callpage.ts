@@ -1,14 +1,17 @@
 // The private page for one call, and the audio route behind its player.
 //
-//   GET /calls/<session id>/<expiry>/<signature>   the page (who, when, summary, transcript, audio, block)
+//   GET /calls/<session id>/<expiry>/<signature>   the page (who, when, summary, recording, transcript, block)
 //   GET /audio/<session id>/<expiry>/<signature>   the recording from R2, with range requests
 //
 // Both are reached only through links signed with LINK_SECRET (see links.ts). A link that is wrong,
 // expired, or for a call that does not exist gets the same plain 403, so it never says whether a call
 // exists. The audio is served by the Worker itself, never through a public bucket URL.
+//
+// The page follows the email's order (see emailkit.ts), with the recording right under the summary:
+// the emails' Listen and Read transcript buttons land on #recording and #transcript.
 
 import { getCall, getTranscript, type CallRow, type TranscriptMessage } from "./calls";
-import { escapeHtml, formatLength, formatLocalTime } from "./emailkit";
+import { costShort, escapeHtml, formatLength, formatLocalTime, outcomeFor, type Tone } from "./emailkit";
 import {
   AUDIO_LINK_TTL_SECONDS,
   AUDIO_PATH,
@@ -21,26 +24,22 @@ import {
 } from "./links";
 import { isBlocked } from "./blocklist";
 import { copyRecording, getRecording, needsRetry, type RecordingDeps, type RecordingRow } from "./recordings";
-import { assistantName, assistantNameCapitalized } from "./assistant";
+import { assistantNameCapitalized } from "./assistant";
+import { BRAND_PATH, ICON_SIZE, LINES, lineFor, type Line } from "./lines";
+import { DEFAULT_CENTS_PER_MINUTE } from "./limits";
 import { formatPhone } from "./phone";
 import { clean } from "./summary";
-import { FLAG_LABELS, TYPE_LABELS, factRows, isBlockFirst, nextStepFor, normalizeSummary, type Flag, type SummaryFields } from "./summaryfields";
-
-function flagClass(flag: Flag): string {
-  if (flag === "crisis" || flag === "legal_or_official") return "flag care";
-  if (["sales_pitch", "robocall", "abusive", "refused_to_identify", "possible_ai_caller"].includes(flag)) return "flag hot";
-  return "flag";
-}
-
-function flagsHtml(flags: Flag[]): string {
-  if (flags.length === 0) return "";
-  return `<div class="flags"><b>Flagged</b>${flags.map((x) => `<span class="${flagClass(x)}">${escapeHtml(FLAG_LABELS[x])}</span>`).join("")}</div>`;
-}
+import { flagLevel, isSilent, showMissing, typeWords, type CallMedia } from "./summaryemail";
+import { FLAG_LABELS, factRows, isBlockFirst, nextStepFor, normalizeSummary, type SummaryFields } from "./summaryfields";
+import { DARK, FONT_STACK, LIGHT, RADIUS, TAP, type Palette } from "./tokens";
+import { VOICEMAIL_PENDING, voicemailWords, type VoicemailTranscript } from "./voicemail";
 
 export interface CallPageDeps extends RecordingDeps {
   linkSecret: string;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
+  /** The estimated rate, for the cost line. Defaults to the built-in rate. */
+  centsPerMinute?: number;
   /** Runs work after the response (`ctx.waitUntil`). It must never throw. */
   background: (work: Promise<unknown>) => void;
 }
@@ -81,6 +80,12 @@ async function authorize(url: URL, prefix: string, action: CallLinkAction, secre
   return check === "ok" ? parsed.sessionId : null;
 }
 
+/** Whether the call page has a recording and a transcript to show, so an email offers only what exists. */
+export async function callMedia(db: D1Database, sessionId: string): Promise<CallMedia> {
+  const [recording, messages] = await Promise.all([getRecording(db, sessionId).catch(() => null), getTranscript(db, sessionId).catch(() => [])]);
+  return { recording: recording !== null, transcript: messages.some((m) => m.role !== "system" && m.role !== "tool") };
+}
+
 // -- The page -----------------------------------------------------------------------------------
 
 function nonce(): string {
@@ -90,67 +95,91 @@ function nonce(): string {
   return btoa(bin);
 }
 
+function vars(p: Palette): string {
+  return `--page:${p.page};--card:${p.card};--line:${p.line};--ink:${p.ink};--ink2:${p.ink2};--soft:${p.soft};--action:${p.action};--on-action:${p.onAction};--danger:${p.danger};--on-danger:${p.onDanger};--danger-soft:${p.dangerSoft};--danger-ink:${p.dangerInk};--care:${p.care};--on-care:${p.onCare};--care-soft:${p.careSoft};--care-ink:${p.careInk};--warn-soft:${p.warnSoft};--warn-ink:${p.warnInk};--ok:${p.ok}`;
+}
+
+const LINE_CSS = Object.values(LINES)
+  .map((l) => `.chip.l-${l.id}{background:${l.chipBg};color:${l.chipFg}}`)
+  .join("");
+
 const CSS = `
-:root{--bg:#f3f4f6;--card:#fff;--ink:#111827;--muted:#6b7280;--line:#e5e7eb;--accent:#1d4ed8;--next-bg:#fff6d6;--next-edge:#e0a800;--next-ink:#3d2f00;--miss-bg:#fdeceb;--miss-edge:#d9534f;--miss-ink:#6e1a14;--assistant:#eef2ff;--caller:#f3f4f6;--danger:#b42318}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--card:#141a24;--ink:#e5e7eb;--muted:#9aa3b2;--line:#263041;--accent:#8ab4ff;--next-bg:#3a3010;--next-edge:#e0a800;--next-ink:#fde9a8;--miss-bg:#3a1714;--miss-edge:#e5645c;--miss-ink:#fbc9c4;--assistant:#1c2740;--caller:#1b2230;--danger:#ff8a80}}
+:root{${vars(LIGHT)};color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{${vars(DARK)}}.chip{box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-main{max-width:40rem;margin:0 auto;padding:16px}
-section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 16px}
-h1{font-size:1.6rem;line-height:1.2;margin:0 0 4px;overflow-wrap:anywhere}
-h2{font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
-.sub{color:var(--muted);margin:0}
-.pill{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--line);font-size:.8rem;font-weight:700;margin:0 0 8px}
-.pill.warn{background:#fee2e2;color:#7f1d1d}
-.box{border-left:4px solid;border-radius:6px;padding:10px 12px;margin:12px 0 0}
-.next{background:var(--next-bg);border-color:var(--next-edge);color:var(--next-ink)}
-.miss{background:var(--miss-bg);border-color:var(--miss-edge);color:var(--miss-ink)}
-.box b{display:block;font-size:.75rem;letter-spacing:.05em;text-transform:uppercase}
-.box ul{margin:4px 0 0;padding-left:1.2rem}
-dl{margin:12px 0 0;display:grid;grid-template-columns:7.5rem 1fr;gap:0}
-dt,dd{margin:0;padding:7px 0;border-top:1px solid var(--line)}
-dt{color:var(--muted);font-size:.9rem}
-dd{overflow-wrap:anywhere}
-.none{color:var(--muted);font-style:italic}
-audio{width:100%;margin:4px 0 0}
-.msg{margin:0 0 10px;padding:10px 12px;border-radius:12px;overflow-wrap:anywhere;white-space:pre-wrap}
-.msg.assistant{background:var(--assistant)}
-.msg.caller{background:var(--caller)}
-.who{display:block;font-size:.8rem;font-weight:700;color:var(--muted);margin:0 0 2px}
-.flags{margin:10px 0 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.flags b{font-size:.75rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-right:2px}
-.flag{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.8rem;font-weight:700;background:#fef3c7;color:#78350f}
-.flag.hot{background:#fee2e2;color:#7f1d1d}
-.flag.care{background:#dbeafe;color:#1e3a8a}
-.btn{display:block;text-align:center;font-weight:700;text-decoration:none;padding:13px 16px;border-radius:10px;border:2px solid var(--danger);color:var(--danger);min-height:48px}
+html{scroll-padding-top:12px}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.5 ${FONT_STACK};-webkit-text-size-adjust:100%}
+main{max-width:36rem;margin:0 auto;padding:12px 8px 32px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:${RADIUS.card}px;padding:20px;margin:0 0 12px}
+.card:target{outline:2px solid var(--action);outline-offset:2px}
+h1{font-size:22px;line-height:28px;margin:18px 0 0;overflow-wrap:anywhere}
+h2{font-size:15px;line-height:22px;margin:0 0 10px}
+p,dd,li{margin:0;text-wrap:pretty}
+.strip{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:4px 11px;border-radius:8px;font-size:13px;line-height:20px;font-weight:700;white-space:nowrap}
+.chip.icon{padding-left:4px}
+.chip img{display:block;border-radius:5px}
+${LINE_CSS}
+.time{font-size:13px;color:var(--ink2);white-space:nowrap;text-align:right}
+.outcome{margin:12px 0 0;padding:10px 14px;border-radius:${RADIUS.control}px;background:var(--soft)}
+.outcome b{display:block;font-size:16px;line-height:22px;font-weight:600}
+.outcome.ok b{color:var(--ok);font-weight:700}
+.outcome.warn{background:var(--warn-soft)}.outcome.warn b{color:var(--warn-ink);font-weight:700}
+.outcome.danger{background:var(--danger-soft)}.outcome.danger b{color:var(--danger-ink);font-weight:700}
+.meta{display:block;font-size:13px;line-height:18px;color:var(--ink2);margin-top:2px}
+.nw{white-space:nowrap}
+.sub{color:var(--ink2);font-size:15px;line-height:22px}
+.flags{margin:14px 0 0}
+.flags h2{font-size:13px;line-height:18px;color:var(--ink2);margin:0 0 6px}
+.flags ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.flags+.about{margin-top:16px}
+.flag{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;line-height:18px;font-weight:700;border:1px solid #aab2c0;color:var(--ink);background:var(--card)}
+.flag.block{background:var(--danger);border-color:var(--danger);color:var(--on-danger)}
+.flag.care{background:var(--care);border-color:var(--care);color:var(--on-care)}
+.about{margin:14px 0 0}
+.panel{margin:16px 0 0;padding:12px 14px 14px;border-radius:${RADIUS.control}px;background:var(--soft)}
+.panel h2{font-size:13px;line-height:18px;margin:0 0 4px}
+.panel.danger{background:var(--danger-soft)}.panel.danger h2{color:var(--danger-ink)}
+.panel.care{background:var(--care-soft)}.panel.care h2{color:var(--care-ink)}
+.panel.warn{background:var(--warn-soft);color:var(--warn-ink)}
+.panel ul{margin:0;padding-left:1.2rem}
+.btn{display:block;margin:12px 0 0;min-height:${TAP + 4}px;padding:12px 10px;border-radius:${RADIUS.control}px;font-weight:700;font-size:15px;line-height:20px;text-align:center;text-decoration:none;border:2px solid var(--danger);background:var(--danger);color:var(--on-danger)}
+.btn:focus-visible,.quiet a:focus-visible{outline:3px solid var(--action);outline-offset:2px}
+dl{margin:0;display:grid;grid-template-columns:104px 1fr}
+dt,dd{margin:0;padding:8px 0;border-top:1px solid var(--line);line-height:22px}
+dt:first-of-type,dd:first-of-type{border-top:0}
+dt{color:var(--ink2);font-size:14px;padding-right:12px}
+dd{font-size:15px;overflow-wrap:anywhere}
+.details .panel{margin-top:12px}
+audio{display:block;width:100%}
+.none{color:var(--ink2)}
+.said{font-size:17px;line-height:26px}
+.msg{margin:0 0 10px;padding:10px 12px;border-radius:12px;overflow-wrap:anywhere;white-space:pre-wrap;background:var(--soft)}
+.msg.caller{background:var(--card);border:1px solid var(--line)}
+.msg:last-child{margin-bottom:0}
+.who{display:block;font-size:13px;font-weight:700;color:var(--ink2);margin:0 0 2px}
+.quiet{margin:0;padding:0 21px}
+.quiet a{display:inline-block;padding:10px 0;min-height:${TAP}px;font-weight:700;font-size:14px;line-height:24px;color:var(--danger)}
+.quiet span{color:var(--ink2);font-size:14px}
 `;
 
-function routeLabel(route: string | null, assistant: string | undefined): string {
-  if (route === "assistant") return `Answered by ${assistantName(assistant)}`;
-  if (route === "voicemail") return "Voicemail";
-  if (route === "blocked") return "Blocked, never answered";
-  return "Call";
-}
-
-function fallbackWords(call: CallRow, assistant: string | undefined): string {
-  const reason = call.fallback_reason ?? "";
-  if (reason === "daily_limit") return "The daily spending limit was reached.";
-  if (reason === "monthly_limit") return "The monthly spending limit was reached.";
-  if (reason !== "") return `${assistantNameCapitalized(assistant)} could not start on this call.`;
-  if (call.route === "voicemail" && call.screening === "flagged") return "Telnyx flagged the call as suspected spam.";
-  return "";
-}
+const TONE_CLASS: Record<Tone, string> = { neutral: "", ok: " ok", warn: " warn", danger: " danger" };
 
 function relative(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-function transcriptHtml(call: CallRow, messages: TranscriptMessage[], assistant: string | undefined): string {
+function nw(parts: string[]): string {
+  return parts
+    .filter((p) => p !== "")
+    .map((p) => `<span class="nw">${escapeHtml(p)}</span>`)
+    .join(" &middot; ");
+}
+
+function messagesHtml(call: CallRow, messages: TranscriptMessage[], assistant: string | undefined): string {
   const shown = messages.filter((m) => m.role !== "system" && m.role !== "tool");
-  if (shown.length === 0) {
-    return `<p class="none">No transcript was saved for this call.</p>`;
-  }
+  if (shown.length === 0) return `<p class="none">No transcript was saved for this call.</p>`;
   const first = shown.map((m) => (m.sentAt ? Date.parse(m.sentAt) : NaN)).find((t) => !Number.isNaN(t));
   const startedMs = call.started_at ? Date.parse(call.started_at) : NaN;
   // Times are relative to the call's start; if that is unknown, to the first message.
@@ -166,16 +195,128 @@ function transcriptHtml(call: CallRow, messages: TranscriptMessage[], assistant:
     .join("");
 }
 
-function summaryHtml(f: SummaryFields): string {
-  const rows = factRows(f)
-    .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v ? escapeHtml(v) : `<span class="none">not given</span>`}</dd>`)
-    .join("");
-  return [
-    f.gist ? `<p>${escapeHtml(f.gist)}</p>` : "",
-    nextStepFor(f) ? `<div class="box next"><b>Next step</b>${escapeHtml(nextStepFor(f))}</div>` : "",
-    `<dl>${rows}</dl>`,
-    f.missing.length > 0 ? `<div class="box miss"><b>Still missing</b><ul>${f.missing.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul></div>` : "",
-  ].join("");
+function chipHtml(line: Line): string {
+  const img = line.icon
+    ? `<img src="${BRAND_PATH}/${line.icon.x1}" srcset="${BRAND_PATH}/${line.icon.x1} 1x, ${BRAND_PATH}/${line.icon.x2} 2x" width="${ICON_SIZE}" height="${ICON_SIZE}" alt="">`
+    : "";
+  return `<span class="chip l-${line.id}${line.icon ? " icon" : ""}">${img}${escapeHtml(line.name)}</span>`;
+}
+
+function audioHtml(recording: RecordingRow | null, audioUrl: string | null): string {
+  if (recording?.stored_at && audioUrl) return `<audio controls preload="metadata" src="${escapeHtml(audioUrl)}"></audio>`;
+  return `<p class="none">The recording is still being saved. Reload this page in a minute.</p>`;
+}
+
+export interface CallPageInput {
+  call: CallRow;
+  summary: SummaryFields | null;
+  messages: TranscriptMessage[];
+  recording: RecordingRow | null;
+  /** The signed audio link, present once the recording is stored. */
+  audioUrl: string | null;
+  /** The signed block (or unblock) link, or null when the call has no number. */
+  blockUrl: string | null;
+  blocked: boolean;
+  assistantName?: string;
+  centsPerMinute: number;
+  /** What a voicemail caller said; see VoicemailTranscript. Omitted or null: no such block. */
+  voicemailTranscript?: VoicemailTranscript | null;
+  /** The nonce of the page's one style element. */
+  nonce: string;
+}
+
+/** The call page's HTML. Pure: everything it shows is passed in. */
+export function renderCallPage(input: CallPageInput): string {
+  const { call, summary } = input;
+  const isVoicemail = call.route === "voicemail";
+  const line = lineFor(call.to_number);
+  const number = formatPhone(call.from_number);
+  const idName = clean(call.caller_name, 100);
+  const silent = summary !== null && isSilent(summary);
+  const name = (silent ? "" : summary?.callerName || idName) || number || "Unknown caller";
+  const duration = isVoicemail ? call.recording_secs : (call.duration_secs ?? call.recording_secs);
+  const length = formatLength(duration);
+  const outcome = outcomeFor({
+    route: call.route,
+    endedBy: summary?.endedBy ?? "",
+    silent,
+    durationSecs: duration,
+    fallbackReason: call.fallback_reason,
+    screening: call.screening,
+    assistantName: input.assistantName,
+  });
+  const meta = isVoicemail
+    ? [length ? `${length} message` : ""]
+    : [length ? `${length} call` : "", call.route === "assistant" ? costShort(call.duration_secs, input.centsPerMinute) : ""];
+  const details = summary && !silent ? [[typeWords(summary), summary.organization !== name ? summary.organization : ""], [number !== name ? number : ""]] : [[number !== name ? number : ""]];
+  const blockFirst = !input.blocked && summary !== null && !silent && isBlockFirst(summary);
+  const nextStep = silent ? "Nothing to do." : summary ? nextStepFor(summary) : "";
+  const blockLabel = input.blocked ? "Unblock this number" : "Block this number";
+
+  const flagsHtml =
+    summary && summary.flags.length > 0
+      ? `<div class="flags"><h2>Flagged</h2><ul>${[...summary.flags]
+          .sort((a, b) => ["block", "care", "info"].indexOf(flagLevel(a)) - ["block", "care", "info"].indexOf(flagLevel(b)))
+          .map((x) => `<li class="flag ${flagLevel(x)}">${escapeHtml(FLAG_LABELS[x])}</li>`)
+          .join("")}</ul></div>`
+      : "";
+  // A silent call has nothing to summarize: "No one spoke" above says it.
+  const about = silent ? "" : (summary?.gist ?? "");
+  const care = !silent && summary !== null && summary.flags.some((x) => flagLevel(x) === "care");
+  const nextHtml = nextStep
+    ? `<div class="panel${blockFirst ? " danger" : care ? " care" : ""}"><h2>Next step</h2><p>${escapeHtml(nextStep)}</p>${blockFirst && input.blockUrl ? `<a class="btn" href="${escapeHtml(input.blockUrl)}">Block this number</a>` : ""}</div>`
+    : "";
+
+  const head = `<article class="card">
+<div class="strip">${chipHtml(line)}<span class="time">${escapeHtml(formatLocalTime(call.started_at ?? call.received_at))}</span></div>
+<div class="outcome${TONE_CLASS[outcome.tone]}"><b>${escapeHtml(outcome.text)}</b>${meta.some((m) => m !== "") ? `<span class="meta">${nw(meta)}</span>` : ""}</div>
+<h1>${escapeHtml(name)}</h1>
+${details
+  .filter((parts) => parts.some((p) => p !== ""))
+  .map((parts) => `<p class="sub">${nw(parts)}</p>`)
+  .join("\n")}
+${flagsHtml}
+${about ? `<p class="about">${escapeHtml(about)}</p>` : ""}
+${nextHtml}
+</article>`;
+
+  const recordingHtml = input.recording ? `<section class="card" id="recording"><h2>Recording</h2>${audioHtml(input.recording, input.audioUrl)}</section>` : "";
+
+  const words = voicemailWords(input.voicemailTranscript);
+  const saidHtml =
+    isVoicemail && input.voicemailTranscript
+      ? `<section class="card" id="transcript"><h2>What they said</h2>${words !== "" ? `<p class="said">&ldquo;${escapeHtml(words)}&rdquo;</p>` : `<p class="none">${escapeHtml(VOICEMAIL_PENDING)}</p>`}</section>`
+      : "";
+
+  const facts = summary && !silent ? factRows(summary).filter(([, v]) => v !== "") : [];
+  const missing = summary && !silent && showMissing(summary) ? summary.missing : [];
+  const detailsHtml =
+    facts.length > 0 || missing.length > 0
+      ? `<section class="card details"><h2>Details</h2>${facts.length > 0 ? `<dl>${facts.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl>` : ""}${
+          missing.length > 0 ? `<div class="panel warn"><h2>Still missing</h2><ul>${missing.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul></div>` : ""
+        }</section>`
+      : "";
+
+  // A voicemail has no conversation; its words are in "What they said" above.
+  const transcriptHtml = isVoicemail && input.messages.length === 0 ? "" : `<section class="card" id="transcript"><h2>Transcript</h2>${messagesHtml(call, input.messages, input.assistantName)}</section>`;
+
+  const quietHtml = input.blockUrl && !blockFirst ? `<p class="quiet">${input.blocked ? "<span>This number is blocked.</span> " : ""}<a href="${escapeHtml(input.blockUrl)}">${blockLabel}</a></p>` : "";
+
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>${escapeHtml(`Call from ${name}`)}</title>
+<style nonce="${input.nonce}">${CSS}</style></head>
+<body><main>
+${head}
+${recordingHtml}
+${saidHtml}
+${detailsHtml}
+${transcriptHtml}
+${quietHtml}
+</main></body></html>`;
 }
 
 async function loadSummary(db: D1Database, sessionId: string): Promise<SummaryFields | null> {
@@ -190,12 +331,6 @@ async function loadSummary(db: D1Database, sessionId: string): Promise<SummaryFi
   } catch {
     return null;
   }
-}
-
-function audioHtml(recording: RecordingRow | null, audioUrl: string | null): string {
-  if (recording?.stored_at && audioUrl) return `<audio controls preload="metadata" src="${escapeHtml(audioUrl)}"></audio>`;
-  if (recording) return `<p class="none">The recording is still being saved. Reload this page in a minute.</p>`;
-  return `<p class="none">There is no recording for this call.</p>`;
 }
 
 function page(html: string): Response {
@@ -229,50 +364,26 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
 
   const origin = url.origin;
   const audioUrl = recording?.stored_at ? await buildCallLink(origin, deps.linkSecret, "audio", sessionId, AUDIO_LINK_TTL_SECONDS) : null;
-  const action = blocked ? "unblock" : "block";
-  const blockUrl = call.from_number ? await buildLink(origin, deps.linkSecret, action, call.from_number, PAGE_LINK_TTL_SECONDS) : null;
-
-  const number = formatPhone(call.from_number);
-  const idName = clean(call.caller_name, 100);
-  const name = summary?.callerName || idName || number || "Unknown caller";
-  const sub = [summary?.organization, number].filter((p): p is string => typeof p === "string" && p !== "").join(" · ");
-  const length = formatLength(call.duration_secs ?? call.recording_secs);
-  const meta = [formatLocalTime(call.started_at ?? call.received_at), length].filter((p) => p !== "").join(" · ");
-  const route = routeLabel(call.route, deps.assistantName);
-  const endedEarly = summary?.endedBy === "assistant_ended_early" ? `${assistantNameCapitalized(deps.assistantName)} ended the call early` : "";
-  const why = [fallbackWords(call, deps.assistantName), endedEarly].filter((p) => p !== "").join(". ");
-  const blockButton = blockUrl ? `<section><a class="btn" href="${escapeHtml(blockUrl)}">${blocked ? "Unblock this number" : "Block this number"}</a></section>` : "";
-  const blockFirst = !blocked && summary !== null && isBlockFirst(summary);
-  const label = summary ? TYPE_LABELS[summary.callerType] : "";
+  const blockUrl = call.from_number ? await buildLink(origin, deps.linkSecret, blocked ? "unblock" : "block", call.from_number, PAGE_LINK_TTL_SECONDS) : null;
 
   const n = nonce();
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<meta name="color-scheme" content="light dark">
-<title>${escapeHtml(`Call from ${name}`)}</title>
-<style nonce="${n}">${CSS}</style></head>
-<body><main>
-<section>
-${label ? `<span class="pill${summary?.isSpam ? " warn" : ""}">${escapeHtml(summary?.isSpam ? `Possible spam · ${label}` : label)}</span>` : ""}
-<h1>${escapeHtml(name)}</h1>
-${sub ? `<p class="sub">${escapeHtml(sub)}</p>` : ""}
-${summary ? flagsHtml(summary.flags) : ""}
-<p class="sub">${escapeHtml(meta)}</p>
-<p class="sub">${escapeHtml([route, why].filter((p) => p !== "").join(". "))}</p>
-</section>
-${blockFirst ? blockButton : ""}
-${summary ? `<section><h2>Summary</h2>${summaryHtml(summary)}</section>` : ""}
-<section><h2>Recording</h2>${audioHtml(recording, audioUrl)}</section>
-<section><h2>Transcript</h2>${transcriptHtml(call, messages, deps.assistantName)}</section>
-${blockFirst ? "" : blockButton}
-</main></body></html>`;
-
-  const res = page(html);
+  const res = page(
+    renderCallPage({
+      call,
+      summary,
+      messages,
+      recording,
+      audioUrl,
+      blockUrl,
+      blocked,
+      assistantName: deps.assistantName,
+      centsPerMinute: deps.centsPerMinute ?? DEFAULT_CENTS_PER_MINUTE,
+      nonce: n,
+    }),
+  );
   res.headers.set(
     "content-security-policy",
-    `default-src 'none'; style-src 'nonce-${n}'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    `default-src 'none'; style-src 'nonce-${n}'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   );
   return res;
 }

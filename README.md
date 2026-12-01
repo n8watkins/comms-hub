@@ -49,7 +49,7 @@ Use one HubSpot user login with access to independent CRM accounts where support
 | Texting and history | Same app, or a small web app (PWA), on Cloudflare Workers and D1 | To build |
 | Desktop calling | Telnyx WebRTC in the web app | To build after the phone app |
 | Native cellular calling | Telnyx Mobile Voice/VoLTE | Research only; optional if existing number, SMS and AI fallback are compatible |
-| AI receptionist | Native Telnyx AI Assistant | Preferred; validate routing, tools and retention |
+| AI receptionist | Native Telnyx AI Assistant first, as the working reference; then our own receptionist on a raw voice model (Gemini Live first, OpenAI Realtime as the comparison) behind the same handoff point | Owner decision 2026-11-30; the AI is a swappable piece, chosen by a listening test on the same script |
 | CRM | HubSpot Free | Deferred; D1 holds the history first, and the owner's Tether people tracker is a candidate home for relationship history |
 | Contact directory | Existing Google Contacts, three labels | Approved design; selective synchronization to be implemented |
 | Calendar / meeting | Existing Google Calendar, free booking page and Google Meet | Use directly; no Calendly subscription |
@@ -194,7 +194,7 @@ Most technical work can be delegated (previous rough planning estimate: 80–85%
 | Google Workspace | Deferred; one seat if and when professional email volume justifies it |
 | Call forwarding | Two legs per call. Telnyx list prices read 2026-11-30: inbound local from $0.0032/min, outbound US from $0.005/min, plus a $0.002/min Voice API fee, so about $0.010 to $0.012/min. Telnyx also lists "Call transfer $0.10 per invocation"; whether that applies to this flow is unconfirmed |
 | App-based calling | Inbound leg plus $0.002/min for SIP or browser calling, so about $0.007/min at list prices |
-| AI receptionist | $0.05/min voice engine plus model tokens and the inbound leg, about $0.06/min, each call rounded up to a full minute |
+| AI receptionist | Telnyx assistant: $0.05/min voice engine plus model tokens and the inbound leg, about $0.06/min, each call rounded up to a full minute. Own build on Gemini Live: about $0.03/min including the inbound leg and Telnyx's $0.0035/min audio streaming fee, from third-party price figures still to confirm |
 | Mobile Voice/eSIM | Optional; only after pricing and feature compatibility are confirmed |
 | Paid alternatives | Consider only after a tested limitation justifies the cost |
 

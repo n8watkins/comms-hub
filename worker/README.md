@@ -106,23 +106,48 @@ It lives in `../failover` and has its own README.
 
 After an assistant call, Telnyx posts the insight (see `../scripts/telnyx-setup-routing.mjs` for its schema).
 The email is table-based HTML with inline styles and a plain-text alternative.
-It has no images and loads nothing from outside.
-It reads, top to bottom: a colored pill with the caller type, the local time, the call length and "answered by Hazel"; the caller's name, then organization and number; the gist; a highlighted "Next step"; a facts table; a "Still missing" box (left out when empty); the buttons "Full transcript" and "Block this number"; and small print with the estimated cost and "N8 Builds line".
+Its only image is the line icon, served by this Worker; it loads nothing else.
+It reads, top to bottom:
+
+- a status strip: the line chip (icon and name, for example N8 Builds) and the local time, then one panel with what happened in plain words ("Message taken", "Hazel ended the call early", "Caller hung up", "Hit the time limit", "No one spoke") with the call length and the estimated cost;
+- the caller's name, then the caller type and organization, then the number;
+- "Flagged" on its own line with the flags as pills, most serious first;
+- the gist;
+- "Next step", with the "Block this number" button inside it when blocking is the advice;
+- the facts that were given;
+- "Still missing", when following up makes sense (not for a sales pitch, spam or a call to block);
+- "Listen" and "Read transcript" side by side, each offered only when the call has a recording or a transcript, and landing on that section of the call page;
+- "Block this number" as a quiet link, when it is not already the main action.
+
+"Hazel ended the call early" has a red panel so it stands out.
+The one filled button is Block (red) on a call the owner will probably block, and Read transcript (blue) otherwise; Listen is the filled one on a voicemail.
+The colors, type sizes and radii come from `src/tokens.ts`, shared with the call page; `test/tokens.test.ts` checks every text color against WCAG AA.
 The subject is `<Caller type>: <Name> (<Organization>) <very short gist>`, cut at a word boundary to about 70 characters.
 It starts with "Possible spam: " only when the summary says `is_spam` is true.
 A call where the caller said nothing gets "No message: silent call from <number>" and "Nothing to do".
 The facts table depends on the caller type.
 For a recruiter it has role, hiring company, where, type, pay, good times and how to reach them.
 For anyone else it has what they want, good times and how to reach them.
-A row the caller did not give stays in the table, muted, as "not given".
+A row the caller did not give is left out, and with no rows at all there is no table.
 The cost is the billed minutes (the length rounded up, at least one) times `ASSISTANT_CENTS_PER_MINUTE`.
 Summaries stored before the richer schema (fields `company`, `reason` and the old caller types) are still read and shown.
-Every field is untrusted text: links are removed, text is cut to a safe length and HTML is escaped, and the only links in an email are the two this Worker signs.
+Every field is untrusted text: links are removed, text is cut to a safe length and HTML is escaped, and the only links in an email are the ones this Worker signs.
+
+### Lines and the line icon
+
+The line a call came in on is found from the number that was called (`calls.to_number`) in `src/lines.ts`.
+Any number not listed in `LINE_BY_NUMBER` is N8 Builds; a second line (TechForPros) is an entry in `LINES` plus its number in `LINE_BY_NUMBER`.
+The icon is a 20 px chip image, served by this Worker at `/brand/n8builds-20.png` and `/brand/n8builds-40.png` (public, cached for a year).
+Emails use the 40 px file drawn at 20 px, because Gmail does not support `srcset`; Gmail fetches it through its image proxy.
+When images are off, the chip keeps its navy color and the name "N8 Builds", so the line is still clear.
 
 ### Voicemail email
 
 When `call.recording.saved` arrives for a call on the voicemail route, the Worker emails the owner once.
-It has the caller's number and caller id name, the local time, the length of the message, why the caller got voicemail in plain words (suspected spam, Hazel could not start, daily or monthly limit reached), a "Listen" link to the call page and the "Block this number" link.
+It opens with the same status strip as the summary email, where the outcome says why the caller got voicemail ("Voicemail: daily spending limit reached", "Voicemail: flagged as likely spam", "Voicemail: Hazel could not start"), with the length of the message.
+Then the caller id name and number, a "What they said" block, "Listen" (the main action) and the quiet "Block this number" link.
+"What they said" comes from `composeVoicemailEmail`'s `voicemailTranscript` input: `{ status: "ready", text }` shows the words and adds "Read transcript"; `{ status: "pending" }` says the transcript is not ready yet and to listen instead; no value shows no block.
+Nothing supplies a transcript yet; speech to text for voicemail is a follow-up.
 Nothing is sent when the recording is shorter than two seconds, or when a voicemail call ends without a recording.
 The email is claimed in D1 first (`calls.voicemail_claimed_at`, then `voicemail_emailed_at`), so repeated or overlapping events send exactly one.
 The send runs after the event was answered (`ctx.waitUntil`), with one retry.
@@ -131,13 +156,14 @@ The event itself is still answered 200, because a 5xx would also send it to the 
 
 ### Call page
 
-`GET /calls/<session id>/<expiry>/<signature>` shows one call: who called, when (Pacific), length, route and why, the summary fields, the whole transcript as a conversation (Hazel and Caller, with times relative to the start of the call), an audio player when a recording exists, and a Block or Unblock button.
+`GET /calls/<session id>/<expiry>/<signature>` shows one call in the same order and words as the email: the status strip, who called, flags, the gist and the next step (with Block inside it when blocking is the advice); then the recording (`#recording`), the details, and the whole transcript as a conversation (`#transcript`, Hazel and Caller, with times relative to the start of the call), or "What they said" for a voicemail.
+Sections that have nothing to show are left out, and the section an email button points to is outlined when the page opens on it.
 The block button is the existing signed confirmation page (`/blocklist`), so opening it changes nothing by itself.
 The link is signed like the block links: HMAC-SHA256 with `LINK_SECRET` over `view`, the call session id and the expiry.
 Links in emails last 30 days.
 A wrong, expired or tampered link, a link for a call that does not exist, and any other method than GET or HEAD all get the same plain 403, so the page never says whether a call exists.
-The page sends `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex` and a Content-Security-Policy with a per-response nonce (`default-src 'none'`, `style-src 'nonce-...'`, `media-src 'self'`, `frame-ancestors 'none'`).
-It has no scripts and loads nothing from outside, and works in light and dark.
+The page sends `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex` and a Content-Security-Policy with a per-response nonce (`default-src 'none'`, `style-src 'nonce-...'`, `img-src 'self'`, `media-src 'self'`, `frame-ancestors 'none'`).
+It has no scripts and loads nothing from outside (the line icon comes from this Worker), and works in light and dark.
 `GET /audio/<session id>/<expiry>/<signature>` serves the recording from R2 for the player.
 It uses its own `audio` signature and a six hour expiry, which the page creates when it is opened.
 It answers range requests (206, 416) so that a phone can seek.
@@ -183,6 +209,7 @@ Check it with `npx wrangler r2 bucket lifecycle list comms-hub-recordings`.
 | `GET /blocklist`, `POST /blocklist` | Signed block and unblock links. GET shows a confirmation page, POST changes the list. |
 | `GET /calls/<id>/<exp>/<sig>` | The private page for one call. Signed link only, otherwise 403. |
 | `GET /audio/<id>/<exp>/<sig>` | The recording of one call, with range requests. Signed link only. |
+| `GET /brand/<file>` | The line icons used in the emails and on the call page. Public, cached. |
 | `POST /telnyx/events` | The application's webhook URL. All Call Control events arrive here. |
 | `POST /telnyx/insight` | Insight webhook. Stores the summary and emails it once. |
 
@@ -375,11 +402,11 @@ The order matters, because the new code needs the new tables, the bucket and the
   Press "Listen": the page must show the player, and the audio must play and seek.
   Hang up without saying anything after the beep: the recording is short or missing, and no email may arrive.
 - Summary: call, talk to Hazel as a recruiter would (name, company, role, pay, a callback number), and hang up.
-  The email must show the pill, the gist, the next step, the facts and what is missing, and the subject must be about 70 characters at most.
-  Call and say nothing: the email must say "No message".
+  The email must open with the N8 Builds chip and icon, the outcome, length and cost, then show the gist, the next step, the facts that were given and what is missing, and the subject must be about 70 characters at most.
+  Call and say nothing: the email must say "No one spoke".
   Call as a vague human (a short, unclear message): the email must not say "Possible spam".
-- Call page: press "Full transcript".
-  The transcript must read as a conversation with times.
+- Call page: press "Read transcript", then go back and press "Listen".
+  The page must open on the transcript (a conversation with times) and on the player, each outlined.
   Open the same link with one character changed: a plain 403.
   Press "Block this number" on the page: a confirmation page, and nothing changes until you press the button.
 - Recording copy: `npx wrangler r2 object get comms-hub-recordings/recordings/<session id>.mp3 --remote --file <local file>` fetches it.

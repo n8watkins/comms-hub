@@ -19,9 +19,9 @@ sealed interface SignInState {
 
     /** Field errors, as string resources. */
     data class Invalid(
-        @StringRes val username: Int?,
-        @StringRes val password: Int?,
-        @StringRes val number: Int?,
+        @StringRes val usernameError: Int?,
+        @StringRes val passwordError: Int?,
+        @StringRes val numberError: Int?,
     ) : SignInState
 
     data object Checking : SignInState
@@ -40,11 +40,11 @@ class SignInViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value == SignInState.Checking) return
         val e164 = PhoneNumbers.toE164(number)
         val invalid = SignInState.Invalid(
-            username = R.string.sign_in_error_username.takeIf { username.isBlank() },
-            password = R.string.sign_in_error_password.takeIf { password.isEmpty() },
-            number = R.string.sign_in_error_number.takeIf { e164 == null },
+            usernameError = R.string.sign_in_error_username.takeIf { username.isBlank() },
+            passwordError = R.string.sign_in_error_password.takeIf { password.isEmpty() },
+            numberError = R.string.sign_in_error_number.takeIf { e164 == null },
         )
-        if (invalid.username != null || invalid.password != null || invalid.number != null) {
+        if (invalid.usernameError != null || invalid.passwordError != null || invalid.numberError != null) {
             _state.value = invalid
             return
         }

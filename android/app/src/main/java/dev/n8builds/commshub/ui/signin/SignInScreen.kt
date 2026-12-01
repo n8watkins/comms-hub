@@ -96,8 +96,8 @@ fun SignInScreen(viewModel: SignInViewModel = viewModel()) {
                     label = { Text(stringResource(R.string.sign_in_username)) },
                     singleLine = true,
                     enabled = !busy,
-                    isError = errors?.username != null,
-                    supportingText = errors?.username?.let { { Text(stringResource(it)) } },
+                    isError = errors?.usernameError != null,
+                    supportingText = errors?.usernameError?.let { { Text(stringResource(it)) } },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Ascii,
                         imeAction = ImeAction.Next,
@@ -114,8 +114,8 @@ fun SignInScreen(viewModel: SignInViewModel = viewModel()) {
                     label = { Text(stringResource(R.string.sign_in_password)) },
                     singleLine = true,
                     enabled = !busy,
-                    isError = errors?.password != null,
-                    supportingText = errors?.password?.let { { Text(stringResource(it)) } },
+                    isError = errors?.passwordError != null,
+                    supportingText = errors?.passwordError?.let { { Text(stringResource(it)) } },
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showPassword = !showPassword }) {
@@ -144,9 +144,9 @@ fun SignInScreen(viewModel: SignInViewModel = viewModel()) {
                     placeholder = { Text(stringResource(R.string.sign_in_number_placeholder)) },
                     singleLine = true,
                     enabled = !busy,
-                    isError = errors?.number != null,
+                    isError = errors?.numberError != null,
                     supportingText = {
-                        Text(stringResource(errors?.number ?: R.string.sign_in_number_help))
+                        Text(stringResource(errors?.numberError ?: R.string.sign_in_number_help))
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),

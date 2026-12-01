@@ -19,12 +19,12 @@ export async function handleInsight(
   const match = await findCallForInsight(db, event.callHints);
   await db
     .prepare(
-      `INSERT OR IGNORE INTO insights (conversation_id, call_sid, matched_by, insight_group_id, summary_json, received_at)
+      `INSERT OR IGNORE INTO insights (conversation_id, call_session_id, matched_by, insight_group_id, summary_json, received_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
     )
     .bind(
       event.conversationId,
-      match?.call.call_sid ?? null,
+      match?.call.call_session_id ?? null,
       match?.how ?? null,
       event.insightGroupId,
       JSON.stringify(event.summary),
@@ -46,11 +46,11 @@ export async function handleInsight(
 
   // Use the stored summary and match of the first delivery so a retry sends the same email.
   const stored = await db
-    .prepare("SELECT call_sid, matched_by, summary_json FROM insights WHERE conversation_id = ?1")
+    .prepare("SELECT call_session_id, matched_by, summary_json FROM insights WHERE conversation_id = ?1")
     .bind(event.conversationId)
-    .first<{ call_sid: string | null; matched_by: "id" | "recent" | null; summary_json: string }>();
+    .first<{ call_session_id: string | null; matched_by: "id" | "recent" | null; summary_json: string }>();
   const summary = stored ? (JSON.parse(stored.summary_json) as Record<string, unknown>) : event.summary;
-  const call = stored?.call_sid ? await getCall(db, stored.call_sid) : null;
+  const call = stored?.call_session_id ? await getCall(db, stored.call_session_id) : null;
   const storedMatch: CallMatch = call ? { call, how: stored?.matched_by ?? "recent" } : null;
 
   const email = composeSummaryEmail(summary, storedMatch);

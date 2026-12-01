@@ -1,13 +1,13 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import worker from "../src/index";
 import { clean, composeSummaryEmail, parseInsightEvent } from "../src/summary";
-import { makeEnv, makeKeys, nowSeconds, resetDb, type SentEmail, type TestKeys } from "./helpers";
+import { FakeTelnyx, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type SentEmail, type TestKeys } from "./helpers";
 
 let keys: TestKeys;
 let sent: SentEmail[];
 let testEnv: Env;
 let failNext = false;
+const worker = makeWorker(new FakeTelnyx());
 
 beforeEach(async () => {
   await resetDb();
@@ -37,20 +37,14 @@ function body(overrides: Record<string, unknown> = {}, results: unknown[] = [{ i
 }
 
 async function post(raw: string, opts: { sign?: boolean; ts?: string } = {}) {
-  const ts = opts.ts ?? nowSeconds();
-  const headers: Record<string, string> =
-    opts.sign === false ? {} : { "telnyx-timestamp": ts, "telnyx-signature-ed25519": await keys.sign(ts, raw) };
-  return worker.fetch(
-    new Request("https://hub.example.test/telnyx/insight", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: raw }),
-    testEnv,
-  );
+  return worker.fetch(await signedRequest(keys, "/telnyx/insight", raw, opts), testEnv);
 }
 
-async function addCall(sid: string, from: string, receivedAt: string, route = "assistant", sessionId: string | null = null) {
+async function addCall(sessionId: string, from: string, receivedAt: string, route = "assistant", controlId: string | null = null, conversationId: string | null = null) {
   await env.DB.prepare(
-    `INSERT INTO calls (call_sid, from_number, to_number, received_at, screening, route, auth_method, param_names, call_session_id, updated_at)
-     VALUES (?1, ?2, '+15555550199', ?3, 'clear', ?4, 'token', '', ?5, ?3)`,
-  ).bind(sid, from, receivedAt, route, sessionId).run();
+    `INSERT INTO calls (call_session_id, call_control_id, from_number, to_number, received_at, screening, route, conversation_id, updated_at)
+     VALUES (?1, ?2, ?3, '+15555550199', ?4, 'clear', ?5, ?6, ?4)`,
+  ).bind(sessionId, controlId, from, receivedAt, route, conversationId).run();
 }
 
 describe("POST /telnyx/insight", () => {
@@ -58,12 +52,8 @@ describe("POST /telnyx/insight", () => {
     const raw = body();
     expect((await post(raw, { sign: false })).status).toBe(401);
     expect((await post(raw, { ts: String(Math.floor(Date.now() / 1000) - 600) })).status).toBe(401);
-    const ts = nowSeconds();
-    const tampered = new Request("https://hub.example.test/telnyx/insight", {
-      method: "POST",
-      headers: { "telnyx-timestamp": ts, "telnyx-signature-ed25519": await keys.sign(ts, raw) },
-      body: raw.replace("Example", "Evil"),
-    });
+    const signed = await signedRequest(keys, "/telnyx/insight", raw);
+    const tampered = new Request(signed.url, { method: "POST", headers: signed.headers, body: raw.replace("Example", "Evil") });
     expect((await worker.fetch(tampered, testEnv)).status).toBe(401);
     expect(sent).toHaveLength(0);
   });
@@ -76,7 +66,7 @@ describe("POST /telnyx/insight", () => {
   });
 
   it("stores the summary against the conversation and emails a plain, link-free summary", async () => {
-    await addCall("call-1", "+15555550100", new Date(Date.now() - 60_000).toISOString(), "assistant", "conv-1");
+    await addCall("sess-1", "+15555550100", new Date(Date.now() - 60_000).toISOString(), "assistant", "cc-1", "conv-1");
     const res = await post(body());
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("emailed");
@@ -92,7 +82,7 @@ describe("POST /telnyx/insight", () => {
     expect(mail.text + mail.html).not.toMatch(/https?:\/\//);
     expect(mail.text).toContain("[link removed]");
     const stored = await env.DB.prepare("SELECT * FROM insights WHERE conversation_id = 'conv-1'").first<Record<string, unknown>>();
-    expect(stored).toMatchObject({ call_sid: "call-1", matched_by: "id", insight_group_id: "g1" });
+    expect(stored).toMatchObject({ call_session_id: "sess-1", matched_by: "id", insight_group_id: "g1" });
     expect(stored?.emailed_at).toBeTruthy();
   });
 
@@ -122,7 +112,7 @@ describe("POST /telnyx/insight", () => {
   it("matches the most recent unmatched assistant call when the insight carries no call id, and says so", async () => {
     await addCall("old", "+15555550111", new Date(Date.now() - 5 * 3600_000).toISOString());
     await addCall("vm", "+15555550122", new Date(Date.now() - 30_000).toISOString(), "voicemail");
-    await addCall("call-2", "+15555550133", new Date(Date.now() - 90_000).toISOString());
+    await addCall("sess-2", "+15555550133", new Date(Date.now() - 90_000).toISOString());
     await post(body());
     expect(sent[0]?.text).toContain("+15555550133 (matched by time, check it is the right call)");
   });

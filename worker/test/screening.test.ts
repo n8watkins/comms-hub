@@ -1,40 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { detectSpamFlag, paramNames } from "../src/screening";
-
-const p = (init: Record<string, string>) => new URLSearchParams(init);
+import { detectSpamFlag, payloadKeys } from "../src/screening";
 
 describe("detectSpamFlag", () => {
-  it("is clear for a normal call", () => {
-    expect(detectSpamFlag(p({ From: "+15555550100", To: "+15555550101", CallerName: "Alex Example" }))).toEqual({
-      flagged: false,
-      signal: null,
-    });
+  it("is clear for a normal call and when the field is missing", () => {
+    expect(detectSpamFlag({ from: "+15555550100", caller_id_name: "Alex Example" })).toEqual({ flagged: false, signal: null });
+    expect(detectSpamFlag({})).toEqual({ flagged: false, signal: null });
   });
 
-  it("flags a SPAM LIKELY caller name under any parameter name", () => {
-    expect(detectSpamFlag(p({ From: "+15555550100", CallerName: "SPAM LIKELY" })).flagged).toBe(true);
-    expect(detectSpamFlag(p({ FromSipUri: '"SPAM LIKELY" <sip:+15555550100@x>' })).flagged).toBe(true);
-    expect(detectSpamFlag(p({ SomethingNew: "spam likely" })).signal).toBe("SomethingNew");
+  it("flags the documented call_screening_result string", () => {
+    expect(detectSpamFlag({ call_screening_result: "spam_likely" })).toEqual({ flagged: true, signal: "call_screening_result" });
   });
 
-  it("flags the screening result in its documented spellings", () => {
-    expect(detectSpamFlag(p({ call_screening_result: "spam_likely" })).flagged).toBe(true);
-    expect(detectSpamFlag(p({ CallScreeningResult: "spam_likely" })).flagged).toBe(true);
-    expect(detectSpamFlag(p({ "SipHeader_X-Telnyx-Call-Screening": "SPAM LIKELY" })).flagged).toBe(true);
-    expect(detectSpamFlag(p({ call_screening_result: '{"action":"flag","reputation":"spam_likely"}' })).flagged).toBe(true);
-    expect(detectSpamFlag(p({ CallReputation: "spam" })).flagged).toBe(true);
+  it("flags the object form of the result", () => {
+    const result = { action: "flag", reputation: "spam_likely", shaken_stir_attestation: "C" };
+    expect(detectSpamFlag({ call_screening_result: result }).flagged).toBe(true);
   });
 
-  it("does not flag a clean screening result", () => {
-    expect(detectSpamFlag(p({ call_screening_result: "not_spam" })).flagged).toBe(false);
-    expect(detectSpamFlag(p({ CallScreeningResult: "" })).flagged).toBe(false);
-    expect(detectSpamFlag(p({ CallerName: "Spamela Smith" })).flagged).toBe(false);
+  it("does not flag clean results", () => {
+    expect(detectSpamFlag({ call_screening_result: "not_spam" }).flagged).toBe(false);
+    expect(detectSpamFlag({ call_screening_result: null }).flagged).toBe(false);
+    expect(detectSpamFlag({ call_screening_result: { action: "none", reputation: "clean" } }).flagged).toBe(false);
+    expect(detectSpamFlag({ caller_id_name: "Spamela Smith" }).flagged).toBe(false);
+  });
+
+  it("uses the SPAM LIKELY caller name as a secondary signal", () => {
+    expect(detectSpamFlag({ caller_id_name: "SPAM LIKELY" })).toEqual({ flagged: true, signal: "caller_id_name" });
   });
 });
 
-describe("paramNames", () => {
-  it("returns sorted unique names and no values", () => {
-    const names = paramNames(new URLSearchParams("b=2&a=secret&b=3"));
-    expect(names).toEqual(["a", "b"]);
+describe("payloadKeys", () => {
+  it("returns sorted field names and no values", () => {
+    expect(payloadKeys({ b: "secret", a: 1 })).toEqual(["a", "b"]);
   });
 });

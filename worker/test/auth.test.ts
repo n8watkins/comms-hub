@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authenticateSignedOnly, authenticateTelnyx, safeEqual, verifySignature } from "../src/auth";
+import { authenticateTelnyx, verifySignature } from "../src/auth";
 import { makeKeys } from "./helpers";
 
 const NOW = 1_800_000_000;
@@ -49,58 +49,22 @@ describe("verifySignature", () => {
   });
 });
 
-describe("safeEqual", () => {
-  it("compares strings of different lengths", async () => {
-    expect(await safeEqual("abc", "abc")).toBe(true);
-    expect(await safeEqual("abc", "abcd")).toBe(false);
-    expect(await safeEqual("", "x")).toBe(false);
-  });
-});
-
 describe("authenticateTelnyx", () => {
-  const envFor = async () => {
+  it("accepts a valid signature", async () => {
     const keys = await makeKeys();
-    return { keys, env: { TELNYX_PUBLIC_KEY: keys.publicKeyBase64, WEBHOOK_TOKEN: "secret-token" } };
-  };
-
-  it("accepts the shared token when there are no signature headers", async () => {
-    const { env } = await envFor();
-    const r = await authenticateTelnyx(new Request("https://x.test/telnyx/voice?k=secret-token", { method: "POST" }), "", env);
-    expect(r).toEqual({ ok: true, method: "token" });
-  });
-
-  it("rejects a wrong or missing token", async () => {
-    const { env } = await envFor();
-    expect((await authenticateTelnyx(new Request("https://x.test/a?k=nope", { method: "POST" }), "", env)).ok).toBe(false);
-    expect((await authenticateTelnyx(new Request("https://x.test/a", { method: "POST" }), "", env)).ok).toBe(false);
-  });
-
-  it("accepts a valid signature without a token", async () => {
-    const { keys, env } = await envFor();
     const ts = String(NOW);
     const request = new Request("https://x.test/a", {
       method: "POST",
-      headers: { "telnyx-signature-ed25519": await keys.sign(ts, "a=b"), "telnyx-timestamp": ts },
+      headers: { "telnyx-signature-ed25519": await keys.sign(ts, "{}"), "telnyx-timestamp": ts },
     });
-    expect(await authenticateTelnyx(request, "a=b", env, NOW)).toEqual({ ok: true, method: "signature" });
+    expect(await authenticateTelnyx(request, "{}", { TELNYX_PUBLIC_KEY: keys.publicKeyBase64 }, NOW)).toEqual({ ok: true });
   });
 
-  it("rejects bad signature headers even when the token is right", async () => {
-    const { env } = await envFor();
-    const request = new Request("https://x.test/a?k=secret-token", {
-      method: "POST",
-      headers: { "telnyx-signature-ed25519": "AAAA", "telnyx-timestamp": String(NOW) },
-    });
-    expect((await authenticateTelnyx(request, "a=b", env, NOW)).ok).toBe(false);
-  });
-});
-
-describe("authenticateSignedOnly", () => {
-  it("never accepts a token", async () => {
+  it("has no token path: a query parameter never authenticates", async () => {
     const keys = await makeKeys();
-    const r = await authenticateSignedOnly(new Request("https://x.test/a?k=secret-token", { method: "POST" }), "{}", {
-      TELNYX_PUBLIC_KEY: keys.publicKeyBase64,
-    });
-    expect(r.ok).toBe(false);
+    for (const url of ["https://x.test/a?k=anything", "https://x.test/a?token=anything", "https://x.test/a"]) {
+      const result = await authenticateTelnyx(new Request(url, { method: "POST" }), "{}", { TELNYX_PUBLIC_KEY: keys.publicKeyBase64 });
+      expect(result.ok).toBe(false);
+    }
   });
 });

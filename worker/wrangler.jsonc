@@ -18,7 +18,7 @@
   "secrets": {
     "required": [
       "TELNYX_PUBLIC_KEY",
-      "WEBHOOK_TOKEN",
+      "TELNYX_API_KEY",
       "ASSISTANT_ID",
       "EMAIL_TO",
       "EMAIL_FROM"

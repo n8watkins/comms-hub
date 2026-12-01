@@ -104,7 +104,7 @@ export function composeSummaryEmail(summary: Record<string, unknown>, match: Cal
   const who = name || number || "unknown caller";
   const reason = clean(summary.reason, 80);
 
-  const numberLine = !match
+  const numberLine = !match || !number
     ? "not known (the call could not be matched to a record)"
     : match.how === "id"
       ? number

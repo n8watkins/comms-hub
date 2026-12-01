@@ -3,7 +3,7 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 // Silences the "missing secrets" notice; the real values below are fake test values.
-for (const name of ["TELNYX_PUBLIC_KEY", "WEBHOOK_TOKEN", "ASSISTANT_ID", "EMAIL_TO", "EMAIL_FROM"]) {
+for (const name of ["TELNYX_PUBLIC_KEY", "TELNYX_API_KEY", "ASSISTANT_ID", "EMAIL_TO", "EMAIL_FROM"]) {
   process.env[name] ??= "test";
 }
 
@@ -17,7 +17,7 @@ export default defineConfig(async () => {
           bindings: {
             TEST_MIGRATIONS: migrations,
             // Obviously fake values for the secrets; tests set their own where it matters.
-            WEBHOOK_TOKEN: "test-token",
+            TELNYX_API_KEY: "test-api-key",
             ASSISTANT_ID: "assistant-test-0000",
             EMAIL_TO: "owner@example.test",
             EMAIL_FROM: "calls@example.test",

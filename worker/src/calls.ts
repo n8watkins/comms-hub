@@ -1,120 +1,188 @@
-// Call history in D1. Every function is idempotent: Telnyx delivers webhooks at least once.
+// Call history in D1, written from Call Control events.
+//
+// Events can arrive in any order and more than once, so every write is an upsert on the call
+// session id and each column keeps its first value (identity, screening, route) or its latest
+// non-empty value (status details, recording), with `status` only moving forward.
 
 export type Route = "assistant" | "voicemail";
 export type ScreeningLabel = "flagged" | "clear";
+export type CallStatus = "initiated" | "answered" | "completed";
 
-export interface InboundCall {
-  callSid: string;
-  from: string;
-  to: string;
-  screening: ScreeningLabel;
-  route: Route;
-  authMethod: string;
-  paramNames: string[];
+export interface CallPatch {
+  callControlId?: string | null;
+  callLegId?: string | null;
+  from?: string | null;
+  to?: string | null;
+  direction?: string | null;
+  startedAt?: string | null;
+  screening?: ScreeningLabel | null;
+  screeningSignal?: string | null;
+  route?: Route | null;
+  status?: CallStatus | null;
+  answeredAt?: string | null;
+  endedAt?: string | null;
+  durationSecs?: number | null;
+  hangupCause?: string | null;
+  hangupSource?: string | null;
+  conversationId?: string | null;
+  endReason?: string | null;
+  recordingUrl?: string | null;
+  recordingStartedAt?: string | null;
+  recordingEndedAt?: string | null;
+  recordingSecs?: number | null;
 }
-
-export const TERMINAL_STATUSES = ["completed", "busy", "no-answer", "canceled", "failed"] as const;
 
 function nowIso(): string {
   return new Date().toISOString();
 }
 
-/**
- * Records an inbound call once. A duplicate delivery keeps the first row and returns the route
- * that was stored the first time, so the caller always gets the same instructions.
- */
-export async function recordInboundCall(db: D1Database, call: InboundCall): Promise<Route> {
+const rank = (column: string): string =>
+  `CASE ${column} WHEN 'initiated' THEN 1 WHEN 'answered' THEN 2 WHEN 'completed' THEN 3 ELSE 0 END`;
+
+// First value wins: set once, never changed by a later or duplicate event.
+const keepFirst = (c: string): string => `${c} = COALESCE(calls.${c}, excluded.${c})`;
+// Latest non-empty value wins.
+const keepLatest = (c: string): string => `${c} = COALESCE(excluded.${c}, calls.${c})`;
+
+const FIRST_COLUMNS = [
+  "call_control_id",
+  "call_leg_id",
+  "from_number",
+  "to_number",
+  "direction",
+  "started_at",
+  "screening",
+  "screening_signal",
+  "route",
+];
+const LATEST_COLUMNS = [
+  "answered_at",
+  "ended_at",
+  "duration_secs",
+  "hangup_cause",
+  "hangup_source",
+  "conversation_id",
+  "end_reason",
+  "recording_url",
+  "recording_started_at",
+  "recording_ended_at",
+  "recording_secs",
+];
+
+const UPSERT = `
+INSERT INTO calls (
+  call_session_id, call_control_id, call_leg_id, from_number, to_number, direction, started_at, received_at,
+  screening, screening_signal, route, status, answered_at, ended_at, duration_secs, hangup_cause, hangup_source,
+  conversation_id, end_reason, recording_url, recording_started_at, recording_ended_at, recording_secs, updated_at
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?8)
+ON CONFLICT(call_session_id) DO UPDATE SET
+  ${FIRST_COLUMNS.map(keepFirst).join(",\n  ")},
+  status = CASE WHEN ${rank("excluded.status")} > ${rank("calls.status")} THEN excluded.status ELSE calls.status END,
+  ${LATEST_COLUMNS.map(keepLatest).join(",\n  ")},
+  updated_at = excluded.updated_at`;
+
+/** Creates the call row or merges the patch into it. Safe to repeat and to apply in any order. */
+export async function upsertCall(db: D1Database, callSessionId: string, patch: CallPatch): Promise<void> {
+  await db
+    .prepare(UPSERT)
+    .bind(
+      callSessionId,
+      patch.callControlId ?? null,
+      patch.callLegId ?? null,
+      patch.from ?? null,
+      patch.to ?? null,
+      patch.direction ?? null,
+      patch.startedAt ?? null,
+      nowIso(),
+      patch.screening ?? null,
+      patch.screeningSignal ?? null,
+      patch.route ?? null,
+      patch.status ?? null,
+      patch.answeredAt ?? null,
+      patch.endedAt ?? null,
+      patch.durationSecs ?? null,
+      patch.hangupCause ?? null,
+      patch.hangupSource ?? null,
+      patch.conversationId ?? null,
+      patch.endReason ?? null,
+      patch.recordingUrl ?? null,
+      patch.recordingStartedAt ?? null,
+      patch.recordingEndedAt ?? null,
+      patch.recordingSecs ?? null,
+    )
+    .run();
+}
+
+/** The assistant could not take the call, so it was moved to voicemail. Overrides the first route. */
+export async function markVoicemailFallback(db: D1Database, callSessionId: string, reason: string): Promise<void> {
   const now = nowIso();
   await db
     .prepare(
-      `INSERT OR IGNORE INTO calls
-        (call_sid, from_number, to_number, received_at, screening, route, auth_method, param_names, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?4)`,
+      `INSERT INTO calls (call_session_id, received_at, route, fallback_reason, updated_at)
+       VALUES (?1, ?2, 'voicemail', ?3, ?2)
+       ON CONFLICT(call_session_id) DO UPDATE SET
+         route = 'voicemail',
+         fallback_reason = COALESCE(calls.fallback_reason, excluded.fallback_reason),
+         updated_at = excluded.updated_at`,
     )
-    .bind(call.callSid, call.from, call.to, now, call.screening, call.route, call.authMethod, call.paramNames.join(","))
+    .bind(callSessionId, now, reason)
     .run();
-  const row = await db.prepare("SELECT route FROM calls WHERE call_sid = ?1").bind(call.callSid).first<{ route: Route }>();
-  return row?.route ?? call.route;
 }
 
-export interface StatusUpdate {
-  callSid: string;
-  status: string | null;
-  durationSecs: number | null;
-  callSessionId: string | null;
+export async function hasSeenEvent(db: D1Database, eventId: string): Promise<boolean> {
+  const row = await db.prepare("SELECT 1 AS seen FROM events WHERE event_id = ?1").bind(eventId).first();
+  return row !== null;
 }
 
-/** Updates the final status and duration. A terminal status is never overwritten by a later non-terminal one. */
-export async function applyStatus(db: D1Database, update: StatusUpdate): Promise<boolean> {
-  const terminal = TERMINAL_STATUSES.map((s) => `'${s}'`).join(",");
-  const result = await db
+/** Marks an event as fully handled. Called after processing, so a failed attempt is retried. */
+export async function markEventSeen(
+  db: D1Database,
+  event: { id: string; type: string; callSessionId: string | null; occurredAt: string | null; payloadKeys: string[] },
+): Promise<void> {
+  await db
     .prepare(
-      `UPDATE calls SET
-         status = CASE WHEN status IN (${terminal}) AND ?2 NOT IN (${terminal}) THEN status ELSE COALESCE(?2, status) END,
-         duration_secs = COALESCE(?3, duration_secs),
-         call_session_id = COALESCE(?4, call_session_id),
-         updated_at = ?5
-       WHERE call_sid = ?1`,
+      `INSERT OR IGNORE INTO events (event_id, event_type, call_session_id, occurred_at, received_at, payload_keys)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
     )
-    .bind(update.callSid, update.status, update.durationSecs, update.callSessionId, nowIso())
+    .bind(event.id, event.type, event.callSessionId, event.occurredAt, nowIso(), event.payloadKeys.join(","))
     .run();
-  return result.meta.changes > 0;
-}
-
-export interface RecordingUpdate {
-  callSid: string;
-  recordingSid: string | null;
-  recordingUrl: string | null;
-  recordingSecs: number | null;
-}
-
-export async function applyRecording(db: D1Database, update: RecordingUpdate): Promise<boolean> {
-  const result = await db
-    .prepare(
-      `UPDATE calls SET
-         recording_sid = COALESCE(?2, recording_sid),
-         recording_url = COALESCE(?3, recording_url),
-         recording_secs = COALESCE(?4, recording_secs),
-         updated_at = ?5
-       WHERE call_sid = ?1`,
-    )
-    .bind(update.callSid, update.recordingSid, update.recordingUrl, update.recordingSecs, nowIso())
-    .run();
-  return result.meta.changes > 0;
-}
-
-export async function applyEndReason(db: D1Database, callSid: string, reason: string | null): Promise<boolean> {
-  const result = await db
-    .prepare("UPDATE calls SET end_reason = COALESCE(?2, end_reason), updated_at = ?3 WHERE call_sid = ?1")
-    .bind(callSid, reason, nowIso())
-    .run();
-  return result.meta.changes > 0;
 }
 
 export interface CallRow {
-  call_sid: string;
-  from_number: string;
-  to_number: string;
+  call_session_id: string;
+  call_control_id: string | null;
+  from_number: string | null;
+  to_number: string | null;
   received_at: string;
-  screening: ScreeningLabel;
-  route: Route;
+  screening: ScreeningLabel | null;
+  route: Route | null;
+}
+
+const CALL_COLUMNS = "call_session_id, call_control_id, from_number, to_number, received_at, screening, route";
+
+export async function getCall(db: D1Database, callSessionId: string): Promise<CallRow | null> {
+  return db.prepare(`SELECT ${CALL_COLUMNS} FROM calls WHERE call_session_id = ?1`).bind(callSessionId).first<CallRow>();
 }
 
 export type CallMatch = { call: CallRow; how: "id" | "recent" } | null;
 
-const CALL_COLUMNS = "call_sid, from_number, to_number, received_at, screening, route";
 export const RECENT_WINDOW_MS = 3 * 60 * 60 * 1000;
 
 /**
- * Finds the call an insight belongs to. First by any id the insight carries; failing that, the
- * most recent assistant call from the last three hours that has no insight yet (approximate).
+ * Finds the call an insight belongs to. First by any id the insight carries (call session id, call
+ * control id or conversation id); failing that, the most recent assistant call from the last three
+ * hours that has no insight yet (approximate, and the email says so).
  */
 export async function findCallForInsight(db: D1Database, hints: string[]): Promise<CallMatch> {
   const ids = [...new Set(hints.filter((h) => h.length > 0))].slice(0, 10);
   if (ids.length > 0) {
     const marks = ids.map((_, i) => `?${i + 1}`).join(",");
     const byId = await db
-      .prepare(`SELECT ${CALL_COLUMNS} FROM calls WHERE call_sid IN (${marks}) OR call_session_id IN (${marks}) LIMIT 1`)
+      .prepare(
+        `SELECT ${CALL_COLUMNS} FROM calls
+         WHERE call_session_id IN (${marks}) OR call_control_id IN (${marks}) OR conversation_id IN (${marks})
+         ORDER BY received_at DESC LIMIT 1`,
+      )
       .bind(...ids)
       .first<CallRow>();
     if (byId) return { call: byId, how: "id" };
@@ -124,14 +192,10 @@ export async function findCallForInsight(db: D1Database, hints: string[]): Promi
     .prepare(
       `SELECT ${CALL_COLUMNS} FROM calls
        WHERE route = 'assistant' AND received_at >= ?1
-         AND NOT EXISTS (SELECT 1 FROM insights i WHERE i.call_sid = calls.call_sid)
+         AND NOT EXISTS (SELECT 1 FROM insights i WHERE i.call_session_id = calls.call_session_id)
        ORDER BY received_at DESC LIMIT 1`,
     )
     .bind(since)
     .first<CallRow>();
   return recent ? { call: recent, how: "recent" } : null;
-}
-
-export async function getCall(db: D1Database, callSid: string): Promise<CallRow | null> {
-  return db.prepare(`SELECT ${CALL_COLUMNS} FROM calls WHERE call_sid = ?1`).bind(callSid).first<CallRow>();
 }

@@ -1,4 +1,6 @@
 import { env } from "cloudflare:workers";
+import { createWorker } from "../src/index";
+import { createTelnyxClient } from "../src/telnyx";
 
 export interface SentEmail {
   to: string;
@@ -43,27 +45,101 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     DB: env.DB,
     EMAIL: EMAIL as unknown as SendEmail,
     TELNYX_PUBLIC_KEY: keys.publicKeyBase64,
-    WEBHOOK_TOKEN: "test-token",
+    TELNYX_API_KEY: "test-api-key",
     ASSISTANT_ID: "assistant-test-0000",
     EMAIL_TO: "owner@example.test",
     EMAIL_FROM: "calls@example.test",
   };
 }
 
-export function form(params: Record<string, string>): string {
-  return new URLSearchParams(params).toString();
+export interface RecordedCommand {
+  action: string;
+  callControlId: string;
+  body: Record<string, unknown>;
+  authorization: string | null;
 }
 
-export function formRequest(path: string, params: Record<string, string>, headers: Record<string, string> = {}): Request {
-  return new Request(`https://hub.example.test${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
-    body: form(params),
+/** A fake Telnyx API. `fail` decides per command whether to answer with an error status. */
+export class FakeTelnyx {
+  readonly commands: RecordedCommand[] = [];
+  fail: (command: RecordedCommand) => number | "network" | null = () => null;
+
+  readonly fetch: typeof fetch = (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const match = /^\/v2\/calls\/(.+)\/actions\/([a-z_]+)$/.exec(url.pathname);
+    if (!match || url.origin !== "https://api.telnyx.com") return Promise.resolve(new Response("unexpected url", { status: 599 }));
+    const command: RecordedCommand = {
+      action: match[2] ?? "",
+      callControlId: decodeURIComponent(match[1] ?? ""),
+      body: JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>,
+      authorization: new Headers(init?.headers).get("authorization"),
+    };
+    this.commands.push(command);
+    const failure = this.fail(command);
+    if (failure === "network") return Promise.reject(new TypeError("network down"));
+    if (failure) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ errors: [{ code: "90041", title: "Call has already ended" }] }), { status: failure }),
+      );
+    }
+    return Promise.resolve(new Response(JSON.stringify({ data: { result: "ok" } }), { status: 200 }));
+  };
+
+  actions(): string[] {
+    return this.commands.map((c) => c.action);
+  }
+
+  last(action: string): RecordedCommand | undefined {
+    return [...this.commands].reverse().find((c) => c.action === action);
+  }
+}
+
+export function makeWorker(telnyx: FakeTelnyx) {
+  return createWorker({
+    makeClient: (e) => createTelnyxClient({ apiKey: e.TELNYX_API_KEY, fetch: telnyx.fetch }),
   });
 }
 
-export async function resetDb(): Promise<void> {
-  await env.DB.batch([env.DB.prepare("DELETE FROM insights"), env.DB.prepare("DELETE FROM calls")]);
+export async function signedRequest(keys: TestKeys, path: string, body: unknown, opts: { ts?: string; sign?: boolean } = {}): Promise<Request> {
+  const raw = typeof body === "string" ? body : JSON.stringify(body);
+  const ts = opts.ts ?? String(Math.floor(Date.now() / 1000));
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (opts.sign !== false) {
+    headers["telnyx-timestamp"] = ts;
+    headers["telnyx-signature-ed25519"] = await keys.sign(ts, raw);
+  }
+  return new Request(`https://hub.example.test${path}`, { method: "POST", headers, body: raw });
 }
 
-export const nowSeconds = (): string => String(Math.floor(Date.now() / 1000));
+export async function resetDb(): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM insights"),
+    env.DB.prepare("DELETE FROM events"),
+    env.DB.prepare("DELETE FROM calls"),
+  ]);
+}
+
+let counter = 0;
+export function callEvent(type: string, payload: Record<string, unknown>, id?: string, occurredAt?: string) {
+  counter += 1;
+  return {
+    data: {
+      record_type: "event",
+      event_type: type,
+      id: id ?? `evt-${counter}`,
+      occurred_at: occurredAt ?? new Date().toISOString(),
+      payload: { call_control_id: "v3:cc-1", call_session_id: "sess-1", call_leg_id: "leg-1", ...payload },
+    },
+    meta: { attempt: 1, delivered_to: "https://hub.example.test/telnyx/events" },
+  };
+}
+
+export const INITIATED = {
+  direction: "incoming",
+  from: "+15555550100",
+  to: "+15555550199",
+  caller_id_name: "Alex Example",
+  state: "parked",
+  start_time: "2026-12-01T10:00:00.000Z",
+  shaken_stir_attestation: "A",
+};

@@ -1,16 +1,11 @@
 // Authentication for inbound Telnyx requests.
 //
-// Telnyx signs webhooks with Ed25519 (headers `telnyx-signature-ed25519` and `telnyx-timestamp`).
-// The signed message is `${timestamp}|${raw body}`, the signature and the account public key
-// (Mission Control Portal) are base64, and the timestamp must be within 5 minutes.
-// Telnyx documents those headers on its TeXML callbacks but does not say whether the voice URL
-// instruction fetch is signed, so a request is accepted when EITHER check passes:
-//   1. a valid Ed25519 signature, or
-//   2. the shared secret `k` query parameter (compared in constant time).
-// A request that carries signature headers which fail verification is always rejected.
+// Telnyx signs Voice API (Call Control) and AI insight webhooks with Ed25519 (headers
+// `telnyx-signature-ed25519` and `telnyx-timestamp`). The signed message is
+// `${timestamp}|${raw body}`; the signature and the account public key (Mission Control Portal)
+// are base64; the timestamp must be within 5 minutes. Every route requires a valid signature.
 
-export type AuthMethod = "signature" | "token";
-export type AuthResult = { ok: true; method: AuthMethod } | { ok: false; reason: string };
+export type AuthResult = { ok: true } | { ok: false; reason: string };
 
 export const MAX_SKEW_SECONDS = 300;
 
@@ -58,36 +53,8 @@ export async function verifySignature(
   }
 }
 
-/** Constant-time string comparison that does not leak the length of the secret. */
-export async function safeEqual(a: string, b: string): Promise<boolean> {
-  const [ha, hb] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(a)),
-    crypto.subtle.digest("SHA-256", encoder.encode(b)),
-  ]);
-  return crypto.subtle.timingSafeEqual(ha, hb);
-}
-
+/** Verifies the signature headers of a webhook request against the raw body. */
 export async function authenticateTelnyx(
-  request: Request,
-  rawBody: string,
-  env: Pick<Env, "TELNYX_PUBLIC_KEY" | "WEBHOOK_TOKEN">,
-  nowSeconds?: number,
-): Promise<AuthResult> {
-  const signature = request.headers.get("telnyx-signature-ed25519");
-  const timestamp = request.headers.get("telnyx-timestamp");
-  if (signature !== null || timestamp !== null) {
-    const result = await verifySignature(env.TELNYX_PUBLIC_KEY, rawBody, signature, timestamp, nowSeconds);
-    return result.ok ? { ok: true, method: "signature" } : { ok: false, reason: result.reason };
-  }
-  const token = new URL(request.url).searchParams.get("k");
-  if (token && env.WEBHOOK_TOKEN && (await safeEqual(token, env.WEBHOOK_TOKEN))) {
-    return { ok: true, method: "token" };
-  }
-  return { ok: false, reason: "no valid credentials" };
-}
-
-/** The insight webhook is a documented signed webhook: the signature is mandatory. */
-export async function authenticateSignedOnly(
   request: Request,
   rawBody: string,
   env: Pick<Env, "TELNYX_PUBLIC_KEY">,
@@ -100,5 +67,5 @@ export async function authenticateSignedOnly(
     request.headers.get("telnyx-timestamp"),
     nowSeconds,
   );
-  return result.ok ? { ok: true, method: "signature" } : { ok: false, reason: result.reason };
+  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
 }

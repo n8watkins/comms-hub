@@ -12,6 +12,7 @@ import { readRingConfig } from "./ring";
 import { runJobs, type ScheduledJob } from "./scheduled";
 import { parseInsightEvent } from "./summary";
 import { createTelnyxClient, type TelnyxClient } from "./telnyx";
+import { transcriptionOn, whisper } from "./transcribe";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -88,6 +89,8 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
         assistantName: env.ASSISTANT_NAME,
         hubUrl: env.HUB_URL,
         ring: readRingConfig(env, log),
+        // Voicemail transcripts cost money past the free allowance, so they run only when switched on.
+        transcription: transcriptionOn(env.VOICEMAIL_TRANSCRIPTION) && env.AI ? { speechToText: whisper(env.AI) } : null,
         background,
         log,
       },

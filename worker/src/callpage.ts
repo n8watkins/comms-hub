@@ -39,6 +39,7 @@ import { NAME_DIFFERS, carrierWords, contactDetails, contactMatch, factRows, nex
 import { SHARED_CSS, brandHtml, nonce, numberActionsPage, tokenVars } from "./pagekit";
 import { DARK, FONT_STACK, LIGHT, RADIUS, TAP } from "./tokens";
 import { VOICEMAIL_PENDING, voicemailWords, type VoicemailTranscript } from "./voicemail";
+import { voicemailTranscriptOf } from "./transcribe";
 
 export interface CallPageDeps extends RecordingDeps {
   linkSecret: string;
@@ -461,6 +462,8 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
       contactName: contact?.display_name ?? null,
       assistantName: deps.assistantName,
       centsPerMinute: deps.centsPerMinute ?? DEFAULT_CENTS_PER_MINUTE,
+      // Stored by transcribe.ts after the voicemail; null while transcription is off or it failed.
+      voicemailTranscript: voicemailTranscriptOf(call),
       nonce: n,
     }),
   );

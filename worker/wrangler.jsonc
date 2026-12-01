@@ -4,6 +4,19 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-30",
   "observability": { "enabled": true, "head_sampling_rate": 1 },
+  // The Hub web app (worker/web), built before every `wrangler dev` and `wrangler deploy`.
+  "build": { "command": "npm --prefix web run build", "watch_dir": "web/src" },
+  // Workers Static Assets. Every request reaches the Worker first (its own routes, the /api, and the
+  // app's HTML with its security headers, see src/api/shell.ts), except the hashed files in /assets/,
+  // which are served directly. `binding` lets the Worker read the built files.
+  "assets": {
+    "directory": "./web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "run_worker_first": ["/*", "!/assets/*"]
+  },
+  // Lets GET /api/status say which Worker version is running.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "d1_databases": [
     {
       "binding": "DB",
@@ -33,6 +46,9 @@
     "MONTHLY_LIMIT_CENTS": "2500"
   },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
+  // Four more are optional and so not listed here (see README, "Owner API and the Hub"):
+  // ACCESS_TEAM_DOMAIN, ACCESS_AUD and OWNER_EMAIL (the Hub and its API refuse everyone until all three
+  // are set), and WEBRTC_CREDENTIAL_ID (browser calling shows "not set up yet" without it).
   "secrets": {
     "required": [
       "TELNYX_PUBLIC_KEY",

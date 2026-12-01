@@ -44,21 +44,36 @@ Use one HubSpot user login with access to independent CRM accounts where support
 | Layer | Preferred initial solution | Status |
 |---|---|---|
 | Voice, SMS/MMS, phone numbers | Telnyx | Two numbers already purchased; voice and messaging profiles need configuration |
-| Desktop communications | VoIPSuite web | First candidate to evaluate; not yet adopted or audited |
-| Mobile texting | VoIPSuite Mobile | Evaluate synchronization, notifications, MFA and supported devices |
-| Mobile calling | Existing VoIPSuite capabilities first; Linphone only as fallback | Native background calling remains an unresolved requirement |
+| Incoming calls | Telnyx forwards to the owner's cell as a normal phone call, with a "press 1 to accept" prompt | Preferred; a regular call rings a locked phone reliably and the prompt keeps carrier voicemail from answering |
+| Outgoing calls | Bridge calling: tap a contact in the web app, Telnyx rings the owner's phone, then connects the other party showing the professional number | Preferred; no dialer app to install or trust |
+| Texting and history | Small web app (PWA) on Cloudflare Workers and D1, with web push notifications | To build; validate push on the owner's phone |
+| App-based calling | SIP app such as Linphone, or Telnyx WebRTC in the web app | Optional later; only if forwarding proves insufficient |
 | Native cellular calling | Telnyx Mobile Voice/VoLTE | Research only; optional if existing number, SMS and AI fallback are compatible |
 | AI receptionist | Native Telnyx AI Assistant | Preferred; validate routing, tools and retention |
-| CRM | HubSpot Free | N8 Builds first; independent TechForPros CRM later |
+| CRM | HubSpot Free | Deferred; D1 holds the history first, and the owner's Tether people tracker is a candidate home for relationship history |
 | Contact directory | Existing Google Contacts, three labels | Approved design; selective synchronization to be implemented |
 | Calendar / meeting | Existing Google Calendar, free booking page and Google Meet | Use directly; no Calendly subscription |
 | Email | Current Cloudflare Email Routing to personal Gmail | Keep for now; outbound custom-domain email and logging must be assessed |
 | Professional mailbox | Google Workspace Starter | Deferred until real correspondence justifies it; no second seat by default |
 | Integration / hosting | Existing Cloudflare Workers paid plan | Prefer event-driven Workers, Queues, D1, KV and R2 where useful |
 | Personal messaging | Signal | Separate; optional selective integration with existing personal messaging workflow later |
-| Future custom client | Lightweight web/PWA; native mobile only if justified | Deferred until the evaluation demonstrates a real gap |
+| Native mobile client | None | Deferred; native mobile only if the web app shows a real gap |
 
-VoIPSuite is an evaluation choice, not a permanent architectural dependency. Its Node/MongoDB deployment requirements may not fit Workers directly. Check security, maintenance, hosting cost, mobile support, and API/webhook extensibility before connecting production credentials. Avoid paying for a persistent server merely to satisfy the preference for an existing app. If it is unsuitable, use its appropriately licensed ideas as a reference and evaluate a minimal API-first web client or another provider-compatible interface.
+### Design principle: ringing comes first
+
+The number goes on a resume, so the one failure that matters is a call that does not ring.
+Apps that ring over the internet are unreliable on a locked phone; a normal phone call is not.
+Incoming calls are therefore forwarded to the owner's cell, at the cost of a second per-minute leg, and everything else is kept as small as possible.
+
+### Why not VoIPSuite
+
+VoIPSuite was the first candidate and was reviewed on 2026-11-30.
+It is free, open-source (GPL-3.0) software, but it is an always-on Node, MongoDB and socket.io server that cannot run on Workers.
+Its own guide hosts it on a free plan that sleeps after 15 minutes of inactivity and takes up to 30 seconds to wake, kept awake by an uptime pinger.
+It also expects to own the Telnyx webhook, which conflicts with the shared message store and the AI receptionist.
+With calls forwarded to the cell, the app-based calling it provides is no longer needed.
+It remains a fair zero-cost way to try texting quickly, and nothing more.
+Never enter production Telnyx credentials into a copy hosted by someone else.
 
 ## 5. Target architecture
 
@@ -81,8 +96,10 @@ Likewise, local SIP call logs are not guaranteed to synchronize between clients.
 ### Calls
 
 - Select N8 Builds or TechForPros as the outgoing identity; confirm the active line before dialing. Default to a contact's appropriate identity where feasible.
-- Incoming N8 Builds calls ring the available desktop/mobile endpoint(s) for a configurable period (initial proposal: 20 seconds).
-- If answered, connect the human call. If unanswered, declined, unavailable, or during quiet hours/manual DND, connect the caller to the AI receptionist.
+- Incoming N8 Builds calls are forwarded to the owner's cell for a configurable period (initial proposal: 20 seconds). The owner hears which line is being called and presses 1 to accept.
+- If accepted, connect the human call. If not accepted, declined, unavailable, or during quiet hours/manual DND, connect the caller to the AI receptionist.
+- The AI's summary reaches the owner by email or Telegram, not by text, so call handling does not depend on SMS registration.
+- Outgoing calls use bridge calling from the web app, so the other party sees the professional number.
 - Avoid personal carrier voicemail intercepting forwarded calls. Test busy, rejected, no-answer, app-offline and network-loss cases.
 - Record a normalized call activity, caller identity if known, timestamp, duration, answer outcome and permitted summary in N8 Builds CRM.
 - Preserve caller ID privacy. A callback from the professional interface must use the professional number, not the personal T-Mobile line.
@@ -126,25 +143,23 @@ Likewise, local SIP call logs are not guaranteed to synchronize between clients.
 | Phase | Agent responsibilities | Owner responsibilities | Completion gate |
 |---|---|---|---|
 | 0. Read-only audit | Review official docs; inventory existing Telnyx resources; confirm number capabilities; inspect pricing and API access; document proposed changes | Securely provision dedicated API access; complete outstanding account verification | Reviewed inventory, no production changes |
-| 1. Voice and SMS foundation | Propose outbound profiles, SIP/WebRTC architecture, caller ID, separate messaging profile, spending controls; prepare 10DLC registration | Approve billable settings and registration; provide accurate registration info, complete identity/OTP verification | Valid voice configuration and messaging registration submitted/approved as applicable |
-| 2. Client evaluation | Audit VoIPSuite license/security/deployment; evaluate hosted vs self-hosted options; validate voice routing, webhook ownership and cross-device history | Approve any hosting cost; install/sign in on mobile; test actual notifications | Selected client with documented limitations, no unaudited credential sharing |
-| 3. Communications integration | Design and deploy approved event-driven backend; implement verified webhook handling, shared records, deduplication, API texting, delivery events and retries | Authorize scoped Cloudflare access; approve production deployment and test messages | Real calls and texts recorded correctly; manual/API messages reconcile |
-| 4. AI routing | Configure native Telnyx AI; implement ring-first/no-answer/DND routing, tools, summaries and fault recovery | Approve greeting, voice, hours, consent policy and spending limits; test real calls | Human-first routing and AI fallback reliably verified |
-| 5. CRM and contacts | Configure N8 Builds CRM, scoped access, contact categories, selective sync, activity logging, identity matching and duplicate handling | Create free CRM account; authorize Google/HubSpot integration; review imported contacts | Correct contact and activity records; personal/other brand data excluded |
-| 6. Scheduling | Implement Google free/busy, booking policy and Meet invitations; connect AI tools and CRM records | Authorize OAuth; approve schedule rules; test guest invitation | A live test call successfully books a correct Google Meet event |
-| 7. Production release | Run acceptance tests; document configuration and rollback; prepare resume/portfolio updates | Test real devices and approve public rollout; update external profiles | Public number can reliably receive calls and texts |
-| 8. Improvements | LinkedIn export/notification import, AI relationship summaries, follow-up drafts, selective email logging, app improvements, cross-account search | Approve additional permissions, data imports, and any recurring costs | Add features only when useful and compliant |
+| 1. SMS registration | Prepare and submit 10DLC registration; propose a separate messaging profile and spending controls | Approve fees and registration; provide accurate registration info, complete identity/OTP verification | Registration submitted; approval is an external wait |
+| 2. Calls with AI fallback | Deploy the Worker that handles call webhooks; forward to the cell with press-1 accept; no-answer/DND handoff to the native Telnyx AI; summary to the owner by email or Telegram; record every call in D1 | Authorize scoped Cloudflare access; approve greeting, voice, hours, consent policy and spending limits; test real calls | Human-first routing and AI fallback reliably verified; the number can be published for calls |
+| 3. Texting and bridge calling | Build the web app: conversations, send/receive, delivery status, web push, bridge calling; verified webhooks, deduplication and retries on the shared store | Approve production deployment and test messages; install the web app on the phone | Real calls and texts recorded correctly; manual/API messages reconcile |
+| 4. Scheduling | Implement Google free/busy, booking policy and Meet invitations; connect them as AI tools | Authorize OAuth; approve schedule rules; test guest invitation | A live test call successfully books a correct Google Meet event |
+| 5. Relationship history | Decide between Tether and HubSpot Free; contact categories, selective sync, activity logging, identity matching and duplicate handling | Authorize the integrations; review imported contacts | Correct contact and activity records; personal/other brand data excluded |
+| 6. Improvements | LinkedIn export/notification import, AI relationship summaries, follow-up drafts, selective email logging, app-based calling, TechForPros environment | Approve additional permissions, data imports, and any recurring costs | Add features only when useful and compliant |
 
-Voice setup and client evaluation may proceed in parallel with carrier registration. Do not let a registration delay prevent safe voice testing. Do not publish the number before critical voice and SMS acceptance tests pass.
+Calls do not depend on carrier registration, so phase 2 proceeds while phase 1 waits for approval. Do not publish the number for calls before the voice acceptance tests pass, or for texts before the SMS acceptance tests pass.
 
 ## 8. Agent organization
 
-One orchestrator maintains decisions, status, dependencies, approval requests and acceptance results. Four specialist workstreams can operate in parallel against mocks or read-only configuration:
+One orchestrator maintains decisions, status, dependencies, approval requests and acceptance results. Up to four specialist workstreams can operate in parallel against mocks or read-only configuration:
 
 | Workstream | Scope |
 |---|---|
 | Telnyx infrastructure | Number inventory, voice/messaging configuration, registration preparation, call routing, AI assistants |
-| Communications client | VoIPSuite due diligence, licensing/security, deployment options, desktop/mobile reliability and alternative evaluation |
+| Communications client | Web app for texting, history and bridge calling; web push and real-device reliability |
 | Cloudflare integration | Event ingestion, persistence, programmable messaging, scheduling, authorization, monitoring and recovery |
 | CRM and Google | HubSpot accounts and activities, contact labels and synchronization, calendar and meeting integrations |
 
@@ -176,7 +191,7 @@ Most technical work can be delegated (previous rough planning estimate: 80–85%
 | HubSpot | Free plan initially; test API and record/user limits |
 | Google Contacts / Calendar / Meet | Existing free services initially |
 | Google Workspace | Deferred; one seat if and when professional email volume justifies it |
-| VoIPSuite | Open-source software; hosting, deployment and security costs still possible |
+| Call forwarding | Each forwarded or bridged call bills two per-minute legs; expected to be about a cent a minute in the US, to be confirmed from the account's rates |
 | Mobile Voice/eSIM | Optional; only after pricing and feature compatibility are confirmed |
 | Paid alternatives | Consider only after a tested limitation justifies the cost |
 
@@ -186,10 +201,11 @@ Estimates discussed previously are not quotes. The first agent should prepare a 
 
 | Question | Why it matters |
 |---|---|
-| Can VoIPSuite be deployed securely and economically without a continuously running paid server? | Determines whether to reuse it or choose a smaller client |
-| Does VoIPSuite support reliable native mobile calling or only web calling and native messaging? | Determines whether an additional mobile calling app or eSIM is necessary |
-| Does VoIPSuite retain messages sent by external API calls? Can it forward or share webhook events? | Determines synchronization architecture and source of truth |
-| Can desktop and mobile endpoints ring together with a controllable no-answer fallback? | Critical to not missing recruiter calls |
+| Can a call in a programmed Telnyx flow be handed to the native AI Assistant after a no-answer? | The whole ring-first design depends on it; otherwise the AI must be driven another way |
+| Does the press-1 accept step reliably keep carrier voicemail from taking a forwarded call? | Critical to not missing recruiter calls |
+| What are the real per-minute rates for the inbound, forwarded and AI legs on this account? | Sets the monthly spending ceiling |
+| Do web push notifications for texts arrive reliably on the owner's phone? | Determines whether texting needs anything beyond the web app |
+| Does a sole proprietor registration cover only one number and one campaign? | Determines whether the TechForPros number needs its own business registration |
 | Can existing Telnyx numbers be used with Mobile Voice/eSIM, and can native SMS coexist with programmable SMS? | Optional simplification; not a prerequisite |
 | Which Telnyx call-routing interface supports the chosen client and AI fallback? | Avoid incompatible TeXML/Call Control commands and conflicting number assignments |
 | What are the exact registration requirements for N8 Builds? | Determines legal outbound SMS use and fees |
@@ -249,4 +265,4 @@ These are starting points from the planning discussion, not a current audit or c
 
 ## 15. First assignment (when implementation is authorized)
 
-Perform a read-only Telnyx account audit and a VoIPSuite due-diligence review. Confirm the two existing numbers, current voice/messaging assignments, supported operations, registration requirements and actual fees. Compare the application deployment options and determine how its routing and webhooks will coexist with an AI assistant and the central messaging service. Deliver proposed changes, security risks, cost estimates, dependencies, human approval requests and rollback steps. Do not implement application code or modify production resources until the owner authorizes the next phase.
+Perform a read-only Telnyx account audit. Confirm the two existing numbers, current voice/messaging assignments, supported operations, registration requirements and actual fees. Confirm against current Telnyx documentation that a forwarded call with a press-1 accept step can fall back to the native AI Assistant. Deliver proposed changes, security risks, cost estimates, dependencies, human approval requests and rollback steps. Do not implement application code or modify production resources until the owner authorizes the next phase.

@@ -102,9 +102,9 @@ const PLAY_ICON = svgIcon("listen");
 const PAUSE_ICON = svgIcon("pause", 18, "ico off");
 const DOC_ICON = svgIcon("transcript");
 /** A field label with its muted icon; a label without one is indented so the words line up. */
-function dtHtml(label: string): string {
+function dtHtml(label: string, indent = true): string {
   const icon = fieldIcon(label);
-  return `<dt${icon ? "" : ' class="noi"'}>${icon}${escapeHtml(label)}</dt>`;
+  return `<dt${icon || !indent ? "" : ' class="noi"'}>${icon}${escapeHtml(label)}</dt>`;
 }
 
 /** The shield before the carrier's verdict, and the person before the contact match. */
@@ -372,7 +372,7 @@ ${nextHtml}
   const missing = summary && !silent && showMissing(summary) ? summary.missing : [];
   const detailsHtml =
     facts.length > 0 || missing.length > 0
-      ? `<section class="card details"><h2>Details</h2>${facts.length > 0 ? `<dl>${facts.map(([k, v]) => `${dtHtml(k)}<dd>${escapeHtml(v)}</dd>`).join("")}</dl>` : ""}${
+      ? `<section class="card details"><h2>Details</h2>${facts.length > 0 ? `<dl>${facts.map(([k, v]) => `${dtHtml(k, facts.some(([l]) => fieldIcon(l) !== ""))}<dd>${escapeHtml(v)}</dd>`).join("")}</dl>` : ""}${
           missing.length > 0 ? `<div class="panel warn"><h2>Still missing</h2><ul>${missing.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul></div>` : ""
         }</section>`
       : "";

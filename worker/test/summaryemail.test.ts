@@ -92,6 +92,9 @@ describe("subject", () => {
     expect(composeSummaryEmail({ ...recruiter, is_spam: "true" }, ctx()).subject.startsWith("Possible spam: ")).toBe(true);
     expect(composeSummaryEmail({ ...recruiter, is_spam: false }, ctx()).subject).not.toContain("spam");
     expect(composeSummaryEmail({ ...recruiter, caller_type: "robocall_or_scam" }, ctx()).subject).not.toContain("Possible spam");
+    // Under the name: "Possible spam (Sales)", but plainly "Possible spam" when the type is unknown.
+    expect(composeSummaryEmail({ ...recruiter, is_spam: true, caller_type: "sales" }, ctx()).text).toContain("\nPossible spam (Sales), Example Staffing\n");
+    expect(composeSummaryEmail({ ...recruiter, is_spam: true, caller_type: "other" }, ctx()).text).toContain("\nPossible spam, Example Staffing\n");
   });
 
   it("falls back to the caller id name, then the number", () => {

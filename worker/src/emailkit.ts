@@ -314,9 +314,16 @@ const LABEL_INDENT = DETAIL_ICON_SIZE + ICON_GAP;
 /** The label column: wide enough for the icon and "Hiring company" on one line. */
 const LABEL_W = 128;
 
-function labelCell(assetOrigin: string | null | undefined, label: string, top: string): string {
-  const icon = labelIcon(assetOrigin, label);
-  const indent = !icon && iconUrl(assetOrigin, "x") ? `padding-left:${LABEL_INDENT}px;` : "";
+/** Whether a table of these labels shows icons: only with the Worker's origin, and only when one has an icon. */
+function tableHasIcons(assetOrigin: string | null | undefined, labels: string[]): boolean {
+  return iconUrl(assetOrigin, "x") !== null && labels.some((l) => FIELD_ICON[l] !== undefined);
+}
+
+/** A field label cell. In a table with icons the column is wider and a label without one is indented. */
+function labelCell(assetOrigin: string | null | undefined, label: string, top: string, withIcons: boolean): string {
+  const icon = withIcons ? labelIcon(assetOrigin, label) : "";
+  const indent = withIcons && !icon ? `padding-left:${LABEL_INDENT}px;` : "";
+  // The column keeps one width wherever icons can show, so the contact and fact values line up.
   const width = iconUrl(assetOrigin, "x") ? LABEL_W : 104;
   return `<td valign="top" width="${width}" style="width:${width}px;${top}font-family:${FONT};font-size:${TYPE.label}px;line-height:22px;color:${C.ink2};white-space:nowrap;${indent}">${icon}${escapeHtml(label)}</td>`;
 }
@@ -361,13 +368,14 @@ const E164 = /^\+[1-9]\d{6,14}$/;
 export function contactTable(rows: ContactRow[], assetOrigin?: string | null): string {
   const shown = rows.filter((r) => r.value !== "");
   if (shown.length === 0) return "";
+  const withIcons = tableHasIcons(assetOrigin, shown.map((r) => r.label));
   const body = shown
     .map((r) => {
       const value = r.tel && E164.test(r.tel)
         ? `<a href="tel:${escapeHtml(r.tel)}" style="color:${C.action};text-decoration:none;font-weight:600;white-space:nowrap">${escapeHtml(r.value)}</a>`
         : escapeHtml(r.value);
       const note = r.note ? `<div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${verificationColor(r.note)}">${verdictHtml(r.note, assetOrigin)}</div>` : "";
-      return `<tr>${labelCell(assetOrigin, r.label, "padding:3px 12px 3px 0;")}<td valign="top" style="padding:3px 0;font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${value}${note}</td></tr>`;
+      return `<tr>${labelCell(assetOrigin, r.label, "padding:3px 12px 3px 0;", withIcons)}<td valign="top" style="padding:3px 0;font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${value}${note}</td></tr>`;
     })
     .join("");
   return `<tr><td style="padding:10px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${body}</table></td></tr>`;
@@ -382,8 +390,8 @@ export interface Button {
   href: string;
   /** "primary": filled blue. "danger": filled red. "secondary": outlined. */
   tone: "primary" | "danger" | "secondary";
-  /** An icon shown before the label (Listen, Read transcript); needs the Worker's origin. */
-  icon?: "listen" | "transcript";
+  /** An icon shown before the label (Listen, Read transcript, Call back); needs the Worker's origin. */
+  icon?: "listen" | "transcript" | "phone";
 }
 
 /** Where the button icons come from; set per email by the caller of `mediaButtons`. */
@@ -444,10 +452,10 @@ function buttonRow(items: Button[], assetOrigin?: string | null): string {
  * a pair at equal width (Confirm and Decline on a proposed time). `afterHtml` comes last inside the
  * panel (the number actions inside the next step).
  */
-export function panel(title: string, innerHtml: string, tone: PanelTone, action?: Button | Button[] | null, afterHtml = ""): string {
+export function panel(title: string, innerHtml: string, tone: PanelTone, action?: Button | Button[] | null, afterHtml = "", assetOrigin?: string | null): string {
   const c = PANEL[tone];
   const actions = action ? (Array.isArray(action) ? action : [action]) : [];
-  const actionHtml = actions.length > 0 ? `<div style="margin-top:12px">${actions.length === 1 && actions[0] ? buttonHtml(actions[0]) : buttonRow(actions)}</div>` : "";
+  const actionHtml = actions.length > 0 ? `<div style="margin-top:12px">${actions.length === 1 && actions[0] ? buttonHtml(actions[0], assetOrigin) : buttonRow(actions, assetOrigin)}</div>` : "";
   // The title carries the tone; the words stay in the main ink so a long next step reads calmly.
   const body = tone === "warn" ? c.ink : C.ink;
   const inner = innerHtml ? `<div style="font-size:${TYPE.body}px;line-height:24px;color:${body};margin-top:4px">${innerHtml}</div>` : "";
@@ -552,10 +560,12 @@ export function box(title: string, innerHtml: string, tone: "next" | "missing"):
 export function factsTable(rows: Array<[string, string]>, assetOrigin?: string | null): string {
   const given = rows.filter(([, value]) => value !== "" && value.toLowerCase() !== "not given");
   if (given.length === 0) return "";
+  // A table whose fields have no icon (only "Wants") is not indented.
+  const withIcons = tableHasIcons(assetOrigin, given.map(([label]) => label));
   const body = given
     .map(
       ([label, value], i) =>
-        `<tr>${labelCell(assetOrigin, label, `padding:8px 12px 8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}`)}<td valign="top" style="padding:8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${noOrphan(escapeHtml(value))}</td></tr>`,
+        `<tr>${labelCell(assetOrigin, label, `padding:8px 12px 8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}`, withIcons)}<td valign="top" style="padding:8px 0;${i === 0 ? "" : `border-top:1px solid ${C.line};`}font-family:${FONT};font-size:${TYPE.small}px;line-height:22px;color:${C.ink};overflow-wrap:anywhere">${noOrphan(escapeHtml(value))}</td></tr>`,
     )
     .join("");
   return `<tr><td style="padding:12px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${body}</table></td></tr>`;

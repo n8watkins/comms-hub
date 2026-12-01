@@ -84,10 +84,11 @@ export function showMissing(f: SummaryFields): boolean {
   return f.missing.length > 0 && !f.isSpam && !isBlockFirst(f) && f.callerType !== "sales" && f.callerType !== "robocall_or_scam";
 }
 
-/** The caller-type words under the name: "Recruiter", or "Possible spam (Sales)". */
+/** The caller-type words under the name: "Recruiter", "Possible spam (Sales)", or "Possible spam" for an unknown type. */
 export function typeWords(f: SummaryFields): string {
   const label = TYPE_LABELS[f.callerType];
-  return f.isSpam ? `Possible spam (${label})` : f.callerType === "other" ? "" : label;
+  if (f.isSpam) return f.callerType === "other" ? "Possible spam" : `Possible spam (${label})`;
+  return f.callerType === "other" ? "" : label;
 }
 
 /** What exists for a call: the page offers Listen only with a recording and Read transcript only with a transcript. */

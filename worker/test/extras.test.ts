@@ -147,6 +147,10 @@ describe("the hold-expired email", () => {
     expect(mail.html).toContain('src="https://hub.example.test/brand/n8-tile-72.png"');
     expect(mail.html).toMatch(/href="https:\/\/calls\.example\.test\/call\/sess-1"[^>]*>Open in call history<\/a>/);
     expect(mail.text).toContain("Open in call history: https://calls.example.test/call/sess-1");
+    // Call back carries the phone icon, white on the filled button; a second hold's is blue on an outlined one.
+    expect(mail.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-phone-white\.png"[^>]*>Call Alex back<\/a>/);
+    const two = composeHoldExpiredEmail([hold, { ...hold, guestName: "Robin Sample" }], new Date("2026-12-07T18:00:00.000Z"), "https://hub.example.test");
+    expect(two.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-phone-blue\.png"[^>]*>Call Robin back<\/a>/);
     // No Block or Send to voicemail: these are people the owner chose to meet.
     expect(mail.html).not.toContain(">Block</a>");
   });

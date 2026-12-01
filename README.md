@@ -191,7 +191,9 @@ Most technical work can be delegated (previous rough planning estimate: 80–85%
 | HubSpot | Free plan initially; test API and record/user limits |
 | Google Contacts / Calendar / Meet | Existing free services initially |
 | Google Workspace | Deferred; one seat if and when professional email volume justifies it |
-| Call forwarding | Each forwarded or bridged call bills two per-minute legs; expected to be about a cent a minute in the US, to be confirmed from the account's rates |
+| Call forwarding | Two legs per call. Telnyx list prices read 2026-11-30: inbound local from $0.0032/min, outbound US from $0.005/min, plus a $0.002/min Voice API fee, so about $0.010 to $0.012/min. Telnyx also lists "Call transfer $0.10 per invocation"; whether that applies to this flow is unconfirmed |
+| App-based calling | Inbound leg plus $0.002/min for SIP or browser calling, so about $0.007/min at list prices |
+| AI receptionist | $0.05/min voice engine plus model tokens and the inbound leg, about $0.06/min, each call rounded up to a full minute |
 | Mobile Voice/eSIM | Optional; only after pricing and feature compatibility are confirmed |
 | Paid alternatives | Consider only after a tested limitation justifies the cost |
 

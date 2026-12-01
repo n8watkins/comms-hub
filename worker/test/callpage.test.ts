@@ -79,6 +79,13 @@ describe("call links", () => {
     expect(await verifyCallLink(TEST_LINK_SECRET, "view", id, Number(exp), sig, Number(exp) + 1)).toBe("expired");
   });
 
+  it("match the link scripts/call-link.mjs prints (one test vector, computed with node:crypto)", async () => {
+    const exp = 1_900_000_000;
+    expect(await buildCallLink(ORIGIN, TEST_LINK_SECRET, "view", "sess-test-1", 0, exp)).toBe(
+      `${ORIGIN}${CALL_PAGE_PATH}/sess-test-1/${exp}/knl5wfJTeLsuuUCB8REiKqEmXhzSlIVOfsgjb-s8Iq8`,
+    );
+  });
+
   it("refuses a bad session id and a short secret", async () => {
     expect(await buildCallLink(ORIGIN, TEST_LINK_SECRET, "view", "../x", 10)).toBeNull();
     expect(await buildCallLink(ORIGIN, "short", "view", "abc", 10)).toBeNull();

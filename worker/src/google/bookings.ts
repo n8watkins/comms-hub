@@ -171,7 +171,7 @@ export interface BookingDeps {
 
 const PAGE_LABEL = "Proposed time";
 
-/** What the owner needs to recognise the proposal, as plain lines for a details panel. */
+/** What the owner needs to recognize the proposal, as plain lines for a details panel. */
 function bookingLines(b: Booking): string[] {
   return [
     `${kindLabel(b.kind)} with ${b.guest_name}`,

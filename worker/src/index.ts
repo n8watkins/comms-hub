@@ -57,7 +57,7 @@ type Background = Pick<ExecutionContext, "waitUntil">;
 
 async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: string, ctx: Background | undefined): Promise<Response> {
   const event = parseCallEvent(parseJson(raw));
-  if (!event) return text(400, "unrecognised payload");
+  if (!event) return text(400, "unrecognized payload");
   // Work that runs after the answer (the recording copy, the voicemail email). In a Worker it is handed
   // to waitUntil; without a context (tests) it is awaited before the function returns.
   const pending: Promise<unknown>[] = [];
@@ -107,7 +107,7 @@ async function handleInsightRoute(env: Env, raw: string, origin: string): Promis
   if (body === undefined) return text(400, "invalid json");
   const event = parseInsightEvent(body);
   if (event === "ignore") return text(200, "ignored");
-  if (event === null) return text(400, "unrecognised payload");
+  if (event === null) return text(400, "unrecognized payload");
   try {
     const outcome = await handleInsight(env, event, origin);
     log("insight", { conversationId: event.conversationId, outcome });

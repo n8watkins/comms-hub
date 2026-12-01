@@ -314,6 +314,8 @@ describe("renderCallPage for a voicemail", () => {
     fallback_reason: null,
     status: "completed",
     answered_by: null,
+    app_ring_secs: null,
+    cell_ring_secs: null,
     human_leg_control_id: null,
   };
   const recording = { call_session_id: "sess-v", recording_id: "r", r2_key: "k", size_bytes: 1, content_type: "audio/mpeg", stored_at: "x", attempts: 1, last_attempt_at: null };

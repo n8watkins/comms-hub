@@ -11,7 +11,7 @@
 // the emails' Listen and Read transcript buttons land on #recording and #transcript.
 
 import { getCall, getTranscript, type CallRow, type TranscriptMessage } from "./calls";
-import { costShort, escapeHtml, formatLength, formatLocalTime, outcomeFor, type Tone } from "./emailkit";
+import { costShort, escapeHtml, formatLength, formatLocalTime, outcomeFor, ringMeta, type Tone } from "./emailkit";
 import {
   AUDIO_LINK_TTL_SECONDS,
   AUDIO_PATH,
@@ -244,10 +244,13 @@ export function renderCallPage(input: CallPageInput): string {
     fallbackReason: call.fallback_reason,
     screening: call.screening,
     assistantName: input.assistantName,
+    answeredBy: call.answered_by,
   });
+  // How long the owner's phones rang comes last: who answered, or that nobody did, is in the outcome.
+  const rang = ringMeta(call.app_ring_secs, call.cell_ring_secs);
   const meta = isVoicemail
-    ? [length ? `${length} message` : ""]
-    : [length ? `${length} call` : "", call.route === "assistant" ? costShort(call.duration_secs, input.centsPerMinute) : ""];
+    ? [length ? `${length} message` : "", ...rang]
+    : [length ? `${length} call` : "", call.route === "assistant" ? costShort(call.duration_secs, input.centsPerMinute) : "", ...rang];
   const details = summary && !silent ? [[typeWords(summary), summary.organization !== name ? summary.organization : ""], [number !== name ? number : ""]] : [[number !== name ? number : ""]];
   const blockFirst = !input.blocked && summary !== null && !silent && isBlockFirst(summary);
   const nextStep = silent ? "Nothing to do." : summary ? nextStepFor(summary) : "";
@@ -297,8 +300,9 @@ ${nextHtml}
         }</section>`
       : "";
 
-  // A voicemail has no conversation; its words are in "What they said" above.
-  const transcriptHtml = isVoicemail && input.messages.length === 0 ? "" : `<section class="card" id="transcript"><h2>Transcript</h2>${messagesHtml(call, input.messages, input.assistantName)}</section>`;
+  // A voicemail has no conversation; its words are in "What they said" above. A call the owner took
+  // himself has no assistant conversation either.
+  const transcriptHtml = (isVoicemail || call.route === "human") && input.messages.length === 0 ? "" :`<section class="card" id="transcript"><h2>Transcript</h2>${messagesHtml(call, input.messages, input.assistantName)}</section>`;
 
   const quietHtml = input.blockUrl && !blockFirst ? `<p class="quiet">${input.blocked ? "<span>This number is blocked.</span> " : ""}<a href="${escapeHtml(input.blockUrl)}">${blockLabel}</a></p>` : "";
 

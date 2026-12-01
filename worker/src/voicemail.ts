@@ -2,7 +2,7 @@
 // listen (the call page) and the block link. Sent once per call, claimed in D1 like the other emails.
 
 import { claimVoicemailEmail, getCall, markVoicemailEmailed, releaseVoicemailEmail, type CallRow } from "./calls";
-import { actionPair, escapeHtml, formatLength, formatLocalTime, identity, noOrphan, outcomeFor, panel, quietLink, shell, strip } from "./emailkit";
+import { actionPair, escapeHtml, formatLength, formatLocalTime, identity, noOrphan, outcomeFor, panel, quietLink, ringMeta, shell, strip } from "./emailkit";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
 import { assistantNameCapitalized, assistantName } from "./assistant";
 import { lineFor } from "./lines";
@@ -69,7 +69,7 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
     assistantName: ctx.assistantName,
   });
   const time = formatLocalTime(call.started_at ?? call.received_at);
-  const meta = [length ? `${length} message` : ""];
+  const meta = [length ? `${length} message` : "", ...ringMeta(call.app_ring_secs, call.cell_ring_secs)];
   const t = ctx.voicemailTranscript ?? null;
   const words = voicemailWords(t);
   const said = words !== "" ? noOrphan(`&ldquo;${escapeHtml(words)}&rdquo;`) : t?.status === "pending" ? noOrphan(escapeHtml(VOICEMAIL_PENDING)) : "";

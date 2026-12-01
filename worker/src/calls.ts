@@ -182,11 +182,14 @@ export interface CallRow {
   fallback_reason: string | null;
   status: CallStatus | null;
   answered_by: HumanDevice | null;
+  /** How long the owner's phone app and cell rang before someone answered or the call moved on; null if not rung. */
+  app_ring_secs: number | null;
+  cell_ring_secs: number | null;
   human_leg_control_id: string | null;
 }
 
 const CALL_COLUMNS =
-  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, human_leg_control_id";
+  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id";
 
 export async function getCall(db: D1Database, callSessionId: string): Promise<CallRow | null> {
   return db.prepare(`SELECT ${CALL_COLUMNS} FROM calls WHERE call_session_id = ?1`).bind(callSessionId).first<CallRow>();

@@ -17,6 +17,7 @@ import {
   noOrphan,
   outcomeFor,
   panel,
+  ringMeta,
   paragraph,
   quietLink,
   shell,
@@ -225,8 +226,9 @@ function render(p: Parts, assetOrigin: string | null | undefined): Email {
   const text = [
     [`${p.line.name} line`, p.time].filter((x) => x !== "").join(", "),
     p.outcome.text,
-    // The length, then the cost in full (the HTML shows the short "about 6 cents").
-    [p.meta[0] ?? "", p.costDetail].filter((m) => m !== "").join(". "),
+    // The length, then the cost in full (the HTML shows the short "about 6 cents"), then how long the
+    // owner's phones rang first, if they did.
+    [p.meta[0] ?? "", p.costDetail, ...p.meta.slice(2)].filter((m) => m !== "").join(". "),
     "",
     p.name,
     ...p.details.map((parts) => parts.filter((x) => x !== "").join(", ")),
@@ -281,7 +283,8 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
     assistantName: ctx.assistantName,
   });
   const length = formatLength(duration);
-  const meta = [length ? `${length} call` : "", costShort(duration, ctx.centsPerMinute)];
+  // A call that rang the owner's phones first says how long; the length and cost only count the assistant.
+  const meta = [length ? `${length} call` : "", costShort(duration, ctx.centsPerMinute), ...ringMeta(call?.app_ring_secs, call?.cell_ring_secs)];
   const notes: string[] = [];
   if (!call) notes.push("This summary could not be matched to a call record.");
   else if (ctx.match?.how === "recent") notes.push("Matched to this call by time. Check it is the right one.");

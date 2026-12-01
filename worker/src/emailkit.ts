@@ -93,6 +93,20 @@ export interface OutcomeInput {
   fallbackReason: string | null;
   screening: string | null;
   assistantName?: string;
+  /** Which of the owner's phones took a call on the `human` route: "app" or "cell". */
+  answeredBy?: string | null;
+}
+
+/**
+ * How long the owner's phones rang before the call was answered or moved on (human-first routing), as
+ * short parts for the meta line: "App rang 8 s", "Cell rang 20 s". Empty when no phone was rung.
+ */
+export function ringMeta(appRingSecs: number | null | undefined, cellRingSecs: number | null | undefined): string[] {
+  const part = (who: string, secs: number | null | undefined): string => {
+    const length = secs === null || secs === undefined ? "" : formatLength(secs);
+    return length ? `${who} rang ${length}` : "";
+  };
+  return [part("App", appRingSecs), part("Cell", cellRingSecs)].filter((p) => p !== "");
 }
 
 /**
@@ -113,6 +127,10 @@ export function outcomeFor(input: OutcomeInput): Outcome {
     return { text: "Voicemail", tone: "neutral" };
   }
   if (input.route === "blocked") return { text: "Blocked, never answered", tone: "neutral" };
+  if (input.route === "human") {
+    const where = input.answeredBy === "app" ? " on the app" : input.answeredBy === "cell" ? " on your cell" : "";
+    return { text: `You answered${where}`, tone: "ok" };
+  }
   if (input.silent) return { text: "No one spoke", tone: "neutral" };
   switch (input.endedBy) {
     case "assistant_ended_early":

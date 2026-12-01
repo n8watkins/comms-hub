@@ -450,16 +450,20 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
 async function onHangup(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
   const p = event.payload;
   if (sessionId) {
-    await bestEffort(deps, "hangup", () =>
-      upsertCall(deps.db, sessionId, {
+    await bestEffort(deps, "hangup", async () => {
+      // The length counts from the answer when it is known: a caller who first waited while the owner's
+      // phones rang (human-first routing) was not talking, or billed for the assistant, during that time.
+      // Without a known answer it counts from the start of the call, as before.
+      const answeredAt = (await getCall(deps.db, sessionId).catch(() => null))?.answered_at ?? null;
+      await upsertCall(deps.db, sessionId, {
         callControlId: str(p.call_control_id),
         status: "completed",
         endedAt: event.occurredAt,
-        durationSecs: secondsBetween(str(p.start_time), event.occurredAt),
+        durationSecs: secondsBetween(answeredAt, event.occurredAt) ?? secondsBetween(str(p.start_time), event.occurredAt),
         hangupCause: str(p.hangup_cause),
         hangupSource: str(p.hangup_source),
-      }),
-    );
+      });
+    });
   }
   // The caller hung up while one of the owner's phones may still be ringing: stop it at once. The caller's
   // leg names the ringing leg in its client_state; without any state of ours, D1 is asked instead.

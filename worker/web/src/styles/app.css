@@ -193,6 +193,9 @@ html.preview-host {
 .topbar.scrolled {
   border-bottom-color: var(--line);
 }
+.topbar-fill {
+  flex: 1;
+}
 .topbar .topbar-back {
   margin-left: -10px;
   padding-left: 6px;
@@ -737,8 +740,8 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   color: var(--ink-3);
 }
 .row-meeting {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: flex-start;
   gap: 6px;
   margin-top: 6px;
   font-size: 13px;
@@ -747,6 +750,10 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 .row-meeting.pending {
   color: var(--accent);
+}
+.row-meeting svg {
+  flex: none;
+  margin-top: 2px;
 }
 .unseen-dot {
   display: inline-block;
@@ -2022,16 +2029,27 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   color: var(--ink-2);
 }
 .holds .booking + .booking {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 .booking {
   display: grid;
   gap: 12px;
 }
-.holds .booking {
-  padding: 12px;
+.booking.compact {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 10px;
   border-radius: 12px;
   background: var(--card);
+}
+.booking.compact .booking-title {
+  font-size: 14px;
+}
+.btn-small {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 14px;
 }
 .booking-main {
   display: grid;
@@ -2332,8 +2350,9 @@ a.booking-title {
   height: var(--ribbon, 22px);
   display: grid;
   place-items: center;
-  background: var(--ink);
-  color: var(--bg);
+  background: var(--card);
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
   font-weight: 650;
   pointer-events: none;

@@ -255,9 +255,12 @@ function Shell() {
           <a key={d.id} className="rail-link" href={hrefFor(d.view)} aria-current={dest === d.id ? "page" : undefined} onClick={link(d.view)}>
             <Icon name={d.icon} /> {d.label}
             {d.id === "voicemail" && newVoicemail > 0 ? (
-              <span className="count num" aria-label={`${newVoicemail} new`}>
-                {newVoicemail}
-              </span>
+              <>
+                <span className="sr-only">, {newVoicemail} new</span>
+                <span className="count num" aria-hidden="true">
+                  {newVoicemail}
+                </span>
+              </>
             ) : null}
           </a>
         ))}
@@ -272,9 +275,10 @@ function Shell() {
             <Icon name="back" size={20} /> {backTo.label}
           </button>
         ) : null}
-        <h1 className="title" style={view.name === "call" ? { visibility: "hidden" } : undefined}>
-          {view.name === "call" ? "Call" : titleOf(view)}
-        </h1>
+        {/* With Back showing, the page's own heading names the screen; the bar keeps only Back. */}
+        {backTo ? <span className="topbar-fill" /> : <h1 className="title">{titleOf(view)}</h1>}
+        {/* A settings section's page heading is an h2 under the hidden list's h1; this names the page. */}
+        {view.name === "settings" && view.section ? <h1 className="sr-only">{`Settings: ${titleOf(view)}`}</h1> : null}
         <LineChip />
       </header>
 
@@ -286,12 +290,13 @@ function Shell() {
             <span className="tab-icon">
               <Icon name={d.icon} size={22} />
               {d.id === "voicemail" && newVoicemail > 0 ? (
-                <span className="badge num" aria-label={`${newVoicemail} new`}>
+                <span className="badge num" aria-hidden="true">
                   {newVoicemail}
                 </span>
               ) : null}
             </span>
             <span className="tab-label">{d.label}</span>
+            {d.id === "voicemail" && newVoicemail > 0 ? <span className="sr-only">, {newVoicemail} new</span> : null}
           </a>
         ))}
       </nav>

@@ -112,8 +112,10 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
         {meeting ? (
           <span className={`row-meeting${meeting.status === "pending" ? " pending" : ""}`}>
             <Icon name="calendar" size={14} />
-            <span className="num">{meetingTime(meeting.startsAt ?? "")}</span>
-            {meeting.status === "pending" ? <span>, to confirm</span> : null}
+            <span>
+              {meeting.status === "pending" ? "To confirm: " : "Meeting: "}
+              {meetingTime(meeting.startsAt ?? "")}
+            </span>
           </span>
         ) : null}
         <Flags flags={call.flags} limit={2} />
@@ -165,7 +167,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (v: string)
         type="search"
         enterKeyHint="search"
         autoComplete="off"
-        placeholder="Search names, numbers, what they wanted"
+        placeholder="Search calls"
         aria-keyshortcuts="/"
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -177,7 +179,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (v: string)
         }}
       />
       {value ? (
-        <button type="button" className="search-clear" aria-label="Clear the search" onClick={() => onChange("")}>
+        <button type="button" className="search-clear" aria-label="Clear" onClick={() => onChange("")}>
           <Icon name="close" size={16} />
         </button>
       ) : null}

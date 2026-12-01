@@ -10,11 +10,12 @@ import { ago, dialable, formatPhone } from "../lib/format";
 import { go, hrefFor, type ScreenList } from "../lib/router";
 import { Empty, ListSkeleton, Notice } from "../ui/bits";
 import { Icon } from "../ui/icons";
+import { capitalize } from "../lib/words";
 import { useBlockActions } from "./blocking";
 
 const LISTS: Array<{ id: ScreenList; label: string }> = [
   { id: "blocked", label: "Blocked" },
-  { id: "voicemail", label: "Straight to voicemail" },
+  { id: "voicemail", label: "Voicemail only" },
 ];
 
 function ListSwitch({ list }: { list: ScreenList }) {
@@ -122,7 +123,11 @@ function BlockedList() {
                 <div className="row-text">
                   <div className="primary num">{formatPhone(b.number)}</div>
                   <div className="secondary">
-                    {[b.note, `blocked ${ago(b.createdAt)}`, b.calls > 0 ? `${b.calls} ${b.calls === 1 ? "call" : "calls"}, last ${ago(b.lastCallAt)}` : null].filter(Boolean).join(". ")}
+                    {[b.note, `Blocked ${ago(b.createdAt)}`, b.calls > 0 ? `${b.calls} ${b.calls === 1 ? "call" : "calls"} since, last ${ago(b.lastCallAt)}` : null]
+                      .filter(Boolean)
+                      .map((s) => capitalize(String(s).replace(/\.$/, "")))
+                      .join(". ")}
+                    .
                   </div>
                 </div>
                 <button type="button" className="btn" onClick={() => actions.unblock(b.number)} disabled={actions.busy || !online} aria-label={`Unblock ${formatPhone(b.number)}`}>
@@ -162,7 +167,7 @@ function VoicemailOnlyList() {
               <li key={b.number}>
                 <div className="row-text">
                   <div className="primary num">{formatPhone(b.number)}</div>
-                  <div className="secondary">{[b.note, `added ${ago(b.createdAt)}`].filter(Boolean).join(". ")}</div>
+                  <div className="secondary">{[b.note, `Added ${ago(b.createdAt)}`].filter(Boolean).join(". ")}</div>
                 </div>
               </li>
             ))}

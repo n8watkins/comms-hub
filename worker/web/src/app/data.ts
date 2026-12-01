@@ -182,13 +182,30 @@ function useEntry(key: string | null): { entry: Entry | undefined; error: ApiErr
 export const listKey = (filter: CallFilter): string => `calls.${filter}`;
 export const callKey = (id: string): string => `call:${id}`;
 
+/**
+ * Which calls of the full list a filter shows, as the Worker decides it (worker/src/api/history.ts).
+ * Used only to show a filter at once from the list already here; the server's answer replaces it.
+ */
+export const IN_FILTER: Record<CallFilter, (c: CallListItem) => boolean> = {
+  all: () => true,
+  missed: (c) => c.route === "voicemail",
+  voicemail: (c) => c.route === "voicemail" && c.audio !== "none",
+  assistant: (c) => c.route === "assistant",
+  human: (c) => c.route === "human",
+  blocked: (c) => c.route === "blocked",
+  flagged: (c) => c.flags.length > 0,
+};
+
 export function useCallList(filter: CallFilter) {
   const { api, store, historyVersion, reportError } = useHub();
   const key = listKey(filter);
-  // A list kept on this device seeds the store once, so the first screen is never blank.
+  // Seeds the store once, so a list is never blank while the server answers: the copy kept on this
+  // device, else the matching calls of the full list already here.
   if (!store.get(key)) {
     const device = readDevice(key);
+    const all = filter === "all" ? undefined : (store.get(listKey("all"))?.value as CallPage | undefined);
     if (device) store.seed(key, device);
+    else if (all) store.seed(key, { value: { calls: all.calls.filter(IN_FILTER[filter]), nextCursor: null }, at: store.get(listKey("all"))?.at ?? new Date().toISOString(), confirmed: false });
   }
   const { entry, error } = useEntry(key);
   const loadingMore = useRef(false);

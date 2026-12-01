@@ -55,7 +55,7 @@ export function useDecideBooking() {
 }
 
 /** One booking: what, when, how long it is held, and Confirm or Decline while it waits. */
-export function BookingCard({ booking: b, compact = false, linkToCall = false }: { booking: Booking; compact?: boolean; linkToCall?: boolean }) {
+export function BookingCard({ booking: b, compact = false }: { booking: Booking; compact?: boolean }) {
   const { decide, busy } = useDecideBooking();
   const [declining, setDeclining] = useState(false);
   const pending = b.status === "pending";
@@ -72,24 +72,43 @@ export function BookingCard({ booking: b, compact = false, linkToCall = false }:
               ? `Held until ${meetingTime(b.expiresAt)}`
               : "Held on your calendar";
   const title = bookingTitle(b);
-  return (
-    <div className={`booking${compact ? " compact" : ""}${pending ? " pending" : ""}`}>
-      <div className="booking-main">
+  if (compact) {
+    // One line in the list: what and when, and Confirm. Decline and the details are on the call.
+    return (
+      <div className="booking compact">
         <span className="booking-icon" aria-hidden="true">
           <Icon name="calendar" size={18} />
         </span>
         <div className="booking-text">
-          {linkToCall && b.callId ? (
+          {b.callId ? (
             <a className="booking-title" href={hrefFor({ name: "call", id: b.callId })} onClick={(e) => b.callId && openCall(e, b.callId)}>
               {title}
             </a>
           ) : (
             <strong className="booking-title">{title}</strong>
           )}
-          {b.startsAt ? <span className="booking-when num">{meetingTime(b.startsAt, b.endsAt)}</span> : null}
-          {!compact && b.reason ? <span className="booking-why">About: {b.reason}</span> : null}
+          {b.startsAt ? <span className="booking-when">{meetingTime(b.startsAt)}</span> : null}
+        </div>
+        {pending ? (
+          <button type="button" className="btn btn-primary btn-small" disabled={busy === b.id} onClick={() => decide(b, "confirm")} aria-label={`Confirm ${title}`}>
+            {busy === b.id ? "Confirming..." : "Confirm"}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <div className={`booking${pending ? " pending" : ""}`}>
+      <div className="booking-main">
+        <span className="booking-icon" aria-hidden="true">
+          <Icon name="calendar" size={18} />
+        </span>
+        <div className="booking-text">
+          <strong className="booking-title">{title}</strong>
+          {b.startsAt ? <span className="booking-when">{meetingTime(b.startsAt, b.endsAt)}</span> : null}
+          {b.reason ? <span className="booking-why">About: {b.reason}</span> : null}
           <span className="booking-status">{status}</span>
-          {!compact && pending ? (
+          {pending ? (
             <span className="booking-why">
               {b.hasGuestEmail
                 ? b.emailIsNew
@@ -132,15 +151,18 @@ export function PendingHolds() {
   const res = useResource("bookings", () => api.pendingBookings(), { live: true });
   const list = res.data?.filter((b) => b.status === "pending") ?? [];
   if (list.length === 0) return null;
-  const soonest = list[0]?.expiresAt;
+  const soonest = list
+    .map((b) => b.expiresAt)
+    .filter((e): e is string => Boolean(e))
+    .sort()[0];
   return (
     <section className="holds" aria-labelledby="holds-h">
       <h2 id="holds-h">
-        {list.length === 1 ? "A meeting waits for you" : `${list.length} meetings wait for you`}
-        {soonest ? <span className="holds-sub">The first hold ends {untilWords(soonest)}.</span> : null}
+        {list.length === 1 ? "1 meeting to confirm" : `${list.length} meetings to confirm`}
+        {soonest ? <span className="holds-sub">{list.length === 1 ? "The hold ends" : "The first hold ends"} {untilWords(soonest)}. Open one to decline it.</span> : null}
       </h2>
       {list.map((b) => (
-        <BookingCard key={b.id} booking={b} compact linkToCall />
+        <BookingCard key={b.id} booking={b} compact />
       ))}
     </section>
   );

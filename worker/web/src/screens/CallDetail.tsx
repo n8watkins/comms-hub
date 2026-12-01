@@ -280,8 +280,8 @@ export function CallDetailPane({ id }: { id: string }) {
           </p>
         ) : null}
         <p className="when">
-          <span className="num">{fullTime(call.startedAt)}</span>
-          {pacific ? <span className="num"> ({pacific})</span> : null}
+          <span>{fullTime(call.startedAt)}</span>
+          {pacific ? <span> ({pacific})</span> : null}
           {length ? <span> for {durationWords(length)}</span> : null}
         </p>
         <Flags flags={call.flags} />

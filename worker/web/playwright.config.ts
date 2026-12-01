@@ -1,5 +1,6 @@
 // Smoke tests of the real Worker and the built app, run locally with the fictional dataset.
-// `npm run e2e` starts e2e/server.mjs (local D1, R2 and a stand-in for Access), headless and muted.
+// `npm run e2e` (e2e/run.mjs) starts e2e/server.mjs (local D1, R2 and a stand-in for Access), then runs
+// these headless and muted.
 
 import { defineConfig, devices } from "@playwright/test";
 import { WORKER_PORT, accessToken } from "./e2e/keys.mjs";
@@ -24,12 +25,5 @@ export default defineConfig({
     { name: "phone", use: { ...devices["Pixel 7"], browserName: "chromium" } },
     { name: "desktop", use: { viewport: { width: 1440, height: 900 }, browserName: "chromium" } },
   ],
-  webServer: {
-    command: "node e2e/server.mjs",
-    url: `http://127.0.0.1:${WORKER_PORT}/health`,
-    timeout: 180_000,
-    reuseExistingServer: false,
-    stdout: "ignore",
-    stderr: "pipe",
-  },
+  // The local Worker is started by e2e/run.mjs (`npm run e2e`), not by Playwright; see that file for why.
 });

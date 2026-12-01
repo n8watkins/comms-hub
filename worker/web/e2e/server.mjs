@@ -77,16 +77,12 @@ const dev = spawn(
     ...fake("LINK_SECRET", "e2e-link-secret-0123456789"),
     ...fake("HEALTH_TOKEN", "e2e-health-token"),
   ],
-  // Its own process group, so stopping it also stops wrangler's workerd child.
-  { cwd: workerDir, env, stdio: ["ignore", "inherit", "inherit"], detached: true },
+  // Same process group as this script: Playwright (or Ctrl+C) stops the whole group, workerd included.
+  { cwd: workerDir, env, stdio: ["ignore", "inherit", "inherit"] },
 );
 
 const stop = () => {
-  try {
-    if (dev.pid) process.kill(-dev.pid, "SIGTERM");
-  } catch {
-    // Already gone.
-  }
+  dev.kill("SIGTERM");
   jwksServer.close();
 };
 process.on("SIGTERM", stop);

@@ -315,7 +315,8 @@ A browser registered with a login token for the same credential receives that ca
 So the two lanes meet at one value: `APP_SIP_URI` names the credential whose id is `WEBRTC_CREDENTIAL_ID`.
 
 Outbound calls from the dial pad and "Call back" go out through the same credential connection and its outbound voice profile.
-Set the connection's caller id to the professional number in the Telnyx portal (outbound settings, ANI override), so the person called sees the line, not a random number.
+Set the connection's caller id to the professional number (the credential connection's `outbound.ani_override`, with `ani_override_type` `always`; OpenAPI: "Set a phone number as the ani_override value to override caller id number on outbound calls"), so the person called sees the line.
+The app does not send a caller number of its own.
 
 The browser's rules, as the app explains them on screen: a page may only play sound after the person has clicked, tapped or pressed a key on it, so the ringtone is silent until the first interaction (the incoming sheet says so); the microphone is asked for on the first call, after a plain sentence about why.
 Hold uses the SDK's `hold()` and `unhold()`; the microphone and speaker pickers use `setAudioInDevice` and the audio element's `setSinkId` (not in Safari, where the system speaker is used).

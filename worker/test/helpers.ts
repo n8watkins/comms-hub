@@ -188,23 +188,15 @@ export async function signedRequest(keys: TestKeys, path: string, body: unknown,
   return new Request(`https://hub.example.test${path}`, { method: "POST", headers, body: raw });
 }
 
+/**
+ * Empties every table the migrations created, read from the schema itself, so a table added by a new
+ * migration is never left holding rows from an earlier test. The migrations' own bookkeeping stays.
+ */
 export async function resetDb(): Promise<void> {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM contacts_cache"),
-    env.DB.prepare("DELETE FROM call_tool_state"),
-    env.DB.prepare("DELETE FROM google_state"),
-    env.DB.prepare("DELETE FROM bookings"),
-    env.DB.prepare("DELETE FROM contact_suggestions"),
-    env.DB.prepare("DELETE FROM oauth_states"),
-    env.DB.prepare("DELETE FROM transcript_messages"),
-    env.DB.prepare("DELETE FROM call_recordings"),
-    env.DB.prepare("DELETE FROM insights"),
-    env.DB.prepare("DELETE FROM insight_flags"),
-    env.DB.prepare("DELETE FROM events"),
-    env.DB.prepare("DELETE FROM blocked_numbers"),
-    env.DB.prepare("DELETE FROM limit_alerts"),
-    env.DB.prepare("DELETE FROM calls"),
-  ]);
+  const rows = await env.DB.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations'",
+  ).all<{ name: string }>();
+  await env.DB.batch(rows.results.map((r) => env.DB.prepare(`DELETE FROM "${r.name}"`)));
 }
 
 let counter = 0;

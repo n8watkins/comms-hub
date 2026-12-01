@@ -1,0 +1,157 @@
+// The D1 migrations, applied one by one to a database of their own (MIGRATION_DB in vitest.config.ts).
+// 0002 and 0004 both rebuild the calls table to widen its route CHECK; these tests prove that rows and
+// every column survive both rebuilds, on an empty database and on one that already holds real rows.
+
+import { env } from "cloudflare:workers";
+import { beforeEach, describe, expect, it } from "vitest";
+
+interface Migration {
+  name: string;
+  queries: string[];
+}
+
+const db = (env as unknown as { MIGRATION_DB: D1Database }).MIGRATION_DB;
+const migrations = (env as unknown as { TEST_MIGRATIONS: Migration[] }).TEST_MIGRATIONS;
+
+const NAMES = [
+  "0001_init.sql",
+  "0002_guardrails.sql",
+  "0003_transcripts_recordings.sql",
+  "0004_ring_human_first.sql",
+  "0005_contacts_calendar.sql",
+  "0006_call_flags.sql",
+];
+
+async function apply(name: string): Promise<void> {
+  const migration = migrations.find((m) => m.name === name);
+  if (!migration) throw new Error(`no migration ${name}`);
+  await db.batch(migration.queries.map((q) => db.prepare(q)));
+}
+
+async function tables(): Promise<string[]> {
+  const rows = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").all<{ name: string }>();
+  return rows.results.map((r) => r.name);
+}
+
+async function columns(table: string): Promise<string[]> {
+  const rows = await db.prepare(`SELECT name FROM pragma_table_info('${table}') ORDER BY cid`).all<{ name: string }>();
+  return rows.results.map((r) => r.name);
+}
+
+async function indexes(table: string): Promise<string[]> {
+  const rows = await db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND name NOT LIKE 'sqlite_%' ORDER BY name`).bind(table).all<{ name: string }>();
+  return rows.results.map((r) => r.name);
+}
+
+/** One calls row with a distinct, valid value in every column the table has right now. */
+async function fullRow(id: string, route: string): Promise<Record<string, unknown>> {
+  const row: Record<string, unknown> = {};
+  for (const name of await columns("calls")) {
+    if (name === "call_session_id") row[name] = id;
+    else if (name === "route") row[name] = route;
+    else if (name === "screening") row[name] = "flagged";
+    else if (name === "status") row[name] = "completed";
+    else if (name === "answered_by") row[name] = "app";
+    else if (name.endsWith("_secs")) row[name] = name.length + 100;
+    else row[name] = `${id}:${name}`;
+  }
+  const names = Object.keys(row);
+  await db
+    .prepare(`INSERT INTO calls (${names.join(", ")}) VALUES (${names.map((_, i) => `?${i + 1}`).join(", ")})`)
+    .bind(...names.map((n) => row[n]))
+    .run();
+  return row;
+}
+
+async function readRow(id: string): Promise<Record<string, unknown> | null> {
+  return db.prepare("SELECT * FROM calls WHERE call_session_id = ?1").bind(id).first<Record<string, unknown>>();
+}
+
+beforeEach(async () => {
+  // Start from an empty database every time.
+  const existing = await tables();
+  if (existing.length > 0) await db.batch(existing.map((t) => db.prepare(`DROP TABLE IF EXISTS "${t}"`)));
+});
+
+describe("migrations", () => {
+  it("are exactly 0001 to 0006, in order", () => {
+    expect(migrations.map((m) => m.name)).toEqual(NAMES);
+  });
+
+  it("apply in order on an empty database", async () => {
+    for (const name of NAMES) await apply(name);
+    expect(await tables()).toEqual(
+      [
+        "blocked_numbers",
+        "bookings",
+        "call_recordings",
+        "call_tool_state",
+        "calls",
+        "contact_suggestions",
+        "contacts_cache",
+        "events",
+        "google_state",
+        "insight_flags",
+        "insights",
+        "limit_alerts",
+        "oauth_states",
+        "transcript_messages",
+      ].sort(),
+    );
+    expect(await columns("calls")).toEqual(
+      expect.arrayContaining(["caller_name", "voicemail_claimed_at", "voicemail_emailed_at", "answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id"]),
+    );
+    expect(await columns("insights")).toContain("ended_by");
+    expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+  });
+
+  it("keep every row and column of a live database through both rebuilds of the calls table", async () => {
+    // The live database: 0001 with real rows.
+    await apply("0001_init.sql");
+    const assistant = await fullRow("s-assistant", "assistant");
+    const voicemail = await fullRow("s-voicemail", "voicemail");
+    await db.batch([
+      db.prepare("INSERT INTO events (event_id, event_type, call_session_id, occurred_at, received_at, payload_keys) VALUES ('e1', 'call.initiated', 's-assistant', 'o', 'r', 'from,to')"),
+      db.prepare("INSERT INTO insights (conversation_id, call_session_id, matched_by, insight_group_id, summary_json, received_at, email_claimed_at, emailed_at) VALUES ('c1', 's-assistant', 'id', 'g', '{}', 'r', 'cl', 'em')"),
+    ]);
+
+    // 0002 rebuilds calls (route gains 'blocked'); a row written in between has every 0002 column.
+    await apply("0002_guardrails.sql");
+    const blocked = await fullRow("s-blocked", "blocked");
+    await db.prepare("INSERT INTO blocked_numbers (number, note, created_at) VALUES ('+15555550100', 'n', 'c')").run();
+
+    // 0003 adds columns; a row written in between has them filled.
+    await apply("0003_transcripts_recordings.sql");
+    const withName = await fullRow("s-named", "assistant");
+    expect(withName.caller_name).toBe("s-named:caller_name");
+
+    // 0004 rebuilds calls again (route gains 'human'), then 0005 and 0006.
+    await apply("0004_ring_human_first.sql");
+    await apply("0005_contacts_calendar.sql");
+    await apply("0006_call_flags.sql");
+
+    const later = ["answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id"];
+    for (const before of [assistant, voicemail, blocked, withName]) {
+      const after = await readRow(String(before.call_session_id));
+      expect(after).not.toBeNull();
+      // Every column the row had is unchanged...
+      for (const [name, value] of Object.entries(before)) expect([name, after?.[name]]).toEqual([name, value]);
+      // ...and the columns added later exist and are empty.
+      for (const name of later) expect([name, after?.[name]]).toEqual([name, null]);
+    }
+    // Rows that predate 0003 have its columns, empty.
+    expect((await readRow("s-assistant"))?.caller_name).toBeNull();
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM calls").first<number>("n")).toBe(4);
+    expect(await db.prepare("SELECT event_type FROM events WHERE event_id = 'e1'").first<string>("event_type")).toBe("call.initiated");
+    expect(await db.prepare("SELECT emailed_at, ended_by FROM insights WHERE conversation_id = 'c1'").first()).toEqual({ emailed_at: "em", ended_by: null });
+    expect(await db.prepare("SELECT note FROM blocked_numbers").first<string>("note")).toBe("n");
+    expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+
+    // The new route and its columns work, and the CHECK constraints still hold.
+    const human = await fullRow("s-human", "human");
+    expect((await readRow("s-human"))?.answered_by).toBe(human.answered_by);
+    await db.prepare("UPDATE calls SET answered_by = 'cell' WHERE call_session_id = 's-human'").run();
+    await expect(db.prepare("UPDATE calls SET route = 'other' WHERE call_session_id = 's-human'").run()).rejects.toThrow(/CHECK/);
+    await expect(db.prepare("UPDATE calls SET answered_by = 'desk' WHERE call_session_id = 's-human'").run()).rejects.toThrow(/CHECK/);
+  });
+});

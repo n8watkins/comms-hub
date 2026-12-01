@@ -1,0 +1,93 @@
+// The preview build's API: answers from a recording of the real Worker (fixtures.json, made by
+// scripts/capture.mjs), with every time moved forward so the newest call is always a few minutes old.
+// Blocking, unblocking and device tokens work in memory for the visit; nothing leaves the page.
+
+import type { Api } from "../api/client";
+import { ApiError, type BlockedNumber, type CallDetail, type CallFilter, type CallListItem, type Device, type LineStatus, type Session } from "../api/types";
+import audio from "virtual:preview-audio";
+import raw from "./fixtures.json";
+
+interface Fixtures {
+  capturedAt: string;
+  session: Session;
+  status: LineStatus;
+  calls: Record<CallFilter, CallListItem[]>;
+  details: Record<string, CallDetail>;
+  blocked: BlockedNumber[];
+  devices: Device[];
+}
+
+const data = raw as unknown as Fixtures;
+const shift = Date.now() - Date.parse(data.capturedAt);
+
+function move<T>(value: T): T {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)) {
+    return new Date(Date.parse(value) + shift).toISOString() as T;
+  }
+  if (Array.isArray(value)) return value.map(move) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, move(v)])) as T;
+  return value;
+}
+
+const state = {
+  calls: move(data.calls),
+  details: move(data.details),
+  blocked: move(data.blocked),
+  devices: move(data.devices),
+  status: move(data.status),
+};
+
+const wait = <T>(value: T, ms = 260): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
+
+/**
+ * States the screenshot runner asks for before the page loads (`window.__HUB_START.demo`; the preview's
+ * address carries only a view name): `loading` holds the list in its loading state, `empty` shows empty
+ * lists, `signedout` an ended session, `error` a failing server, `nocalling` calling not set up.
+ */
+const demo = (window as unknown as { __HUB_START?: { demo?: string } }).__HUB_START?.demo ?? null;
+
+/** The preview's device tokens are made up and say so in the token itself. */
+export const FAKE_TOKEN_PREFIX = "chd_PREVIEW_FAKE_";
+
+export const fakeApi: Api = {
+  session: () => (demo === "signedout" ? Promise.reject(new ApiError(401, "signed_out", "Your sign-in has ended.")) : wait(data.session, 120)),
+  status: () => wait(state.status),
+  calls: (filter) =>
+    demo === "loading"
+      ? new Promise(() => undefined)
+      : demo === "error"
+        ? Promise.reject(new ApiError(503, "unavailable", "The server could not be reached."))
+        : wait({ calls: demo === "empty" ? [] : state.calls[filter], nextCursor: null }),
+  call: (id) => {
+    const call = state.details[id];
+    if (!call) return Promise.reject(new ApiError(404, "not_found", "There is nothing here."));
+    return wait({ ...call, blocked: state.blocked.some((b) => b.number === call.from) });
+  },
+  audioUrl: (id) => audio[id] ?? "",
+  blocked: () => wait(state.blocked),
+  block: (number, note) => {
+    const existing = state.blocked.find((b) => b.number === number);
+    if (existing) return wait(existing);
+    const calls = state.calls.all.filter((c) => c.from === number);
+    const entry: BlockedNumber = { number, note: note?.trim() || null, createdAt: new Date().toISOString(), lastCallAt: calls[0]?.startedAt ?? null, calls: calls.length };
+    state.blocked = [entry, ...state.blocked];
+    return wait(entry);
+  },
+  unblock: (number) => {
+    state.blocked = state.blocked.filter((b) => b.number !== number);
+    return wait(undefined);
+  },
+  devices: () => wait(state.devices),
+  createDevice: (name) => {
+    const bytes = crypto.getRandomValues(new Uint8Array(20));
+    const token = `${FAKE_TOKEN_PREFIX}${btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+    const device: Device = { id: `preview${state.devices.length}`, name, prefix: token.slice(0, 10), createdAt: new Date().toISOString(), lastUsedAt: null, current: false };
+    state.devices = [device, ...state.devices];
+    return wait({ device, token });
+  },
+  revokeDevice: (id) => {
+    state.devices = state.devices.filter((d) => d.id !== id);
+    return wait(undefined);
+  },
+  callingToken: () => Promise.reject(new ApiError(503, "calling_not_configured", "The preview does not place real calls.")),
+};

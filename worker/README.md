@@ -212,6 +212,201 @@ Check it with `npx wrangler r2 bucket lifecycle list comms-hub-recordings`.
 | `GET /brand/<file>` | The line icons used in the emails and on the call page. Public, cached. |
 | `POST /telnyx/events` | The application's webhook URL. All Call Control events arrive here. |
 | `POST /telnyx/insight` | Insight webhook. Stores the summary and emails it once. |
+| `/api/...` | The owner API (JSON). Cloudflare Access or a device token. See "Owner API and the Hub". |
+| Every other path | The Hub web app (`web/`), served as static assets. Unknown paths answer 404. |
+
+## Owner API and the Hub
+
+The Hub is the owner's signed-in home: calls, voicemail, transcripts, the block list, line status, and calling from the browser.
+It is one web app (`web/`) on top of one JSON API (`src/api/`), and the Android app is meant to use the same API.
+The history lives only on the server, so every client shows the same calls; a client never keeps its own history.
+The emailed call page (`/calls/<signed link>`) stays as it is.
+
+### Authentication
+
+Every `/api` request is authenticated before anything is read, in `src/api/auth.ts`.
+There are two ways in, and no other.
+
+1. Cloudflare Access, for the browser.
+   Access sits in front of the Hub's hostname and adds the header `Cf-Access-Jwt-Assertion` to every request after the owner signs in.
+   The Worker verifies it on every request (`src/access.ts`): an RS256 signature against the team's keys at `<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` (cached, refreshed for an unknown key id), the issuer, the audience `ACCESS_AUD`, the expiry with one minute of tolerance, and the `email` claim, which must equal `OWNER_EMAIL` (case does not matter).
+   The keys are never taken from the token.
+   Until all three settings are present, everyone gets 401.
+2. A device token, for the Android app.
+   The header is `Authorization: Bearer chd_<43 characters>`.
+   A token is 32 random bytes, created only from a signed-in browser session (Settings, Devices), shown once, and stored only as its SHA-256 hash (`device_tokens`, migration 0007).
+   Revoking deletes the row, so the next request with it gets 401.
+   A device token cannot create device tokens, and can revoke only itself.
+
+Writes from the browser (`POST`, `DELETE`) must also come from the Hub's own pages, because the browser sends Access's cookie on its own.
+The Worker requires `Sec-Fetch-Site: same-origin`, or, from a browser that does not send it, an `Origin` equal to its own origin; anything else gets 403 `cross_site`.
+Bearer requests need no such check, because a browser never adds that header by itself.
+
+Every API response has `Cache-Control: no-store`, no CORS headers, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a Content-Security-Policy of `default-src 'none'` and `Strict-Transport-Security`.
+The app's HTML has its own strict policy (`src/api/shell.ts`): scripts and styles only from the Worker itself, connections only to itself and Telnyx's signaling hosts (`wss://*.telnyx.com`), no frames.
+
+Errors are JSON: `{"error": {"code": "...", "message": "..."}}`, with a stable code and one plain sentence.
+Codes include `unauthorized`, `session_expired`, `cross_site`, `not_found`, `bad_filter`, `bad_cursor`, `bad_number`, `calling_not_configured`, `calling_unavailable`, `web_session_required`, `too_many_devices` and `server_error`.
+
+### Routes
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/session` | `{signedInAs, assistantName, calling: {configured}}`. `signedInAs` is `{kind: "access", email}` or `{kind: "device", id, name}`. |
+| `GET /api/calls?filter=&cursor=&limit=` | `{calls: CallListItem[], nextCursor}`, newest first, 30 per page by default (at most 100). |
+| `GET /api/calls/<id>` | `{call: CallDetail}`, or 404. |
+| `GET`, `HEAD /api/calls/<id>/audio` | The recording from R2, with range requests (206, 416). 404 when there is none. |
+| `GET /api/blocked` | `{blocked: [{number, note, createdAt, lastCallAt, calls}]}`. |
+| `POST /api/blocked` | Body `{number, note?}`. 201 when added, 200 when it was already blocked. The number may be typed as people write it; it is stored as E.164. |
+| `DELETE /api/blocked/<E.164, URL-encoded>` | 204, or 404 when it was not blocked. |
+| `GET /api/status` | `{status: LineStatus}`. Read-only. |
+| `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |
+| `GET /api/devices` | `{devices: [{id, name, prefix, createdAt, lastUsedAt, current}]}`. |
+| `POST /api/devices` | Body `{name}`. 201 `{device, token}`; the token is never shown again. Browser session only. |
+| `DELETE /api/devices/<id>` | 204. |
+
+Filters: `all`, `missed` (the voicemail route, with or without a message), `voicemail` (with a recording), `assistant`, `human` (answered by the owner, once the human-first routing is deployed), `blocked`, `flagged` (any flag in `insight_flags`).
+The cursor is opaque; it encodes the last row's time and id, so pages never repeat or skip a call.
+
+A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed` or `blocked`), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`) and `recordingSecs`.
+A `CallDetail` adds `to`, `answeredAt`, `screening`, `endedBy`, `summary` (`{gist, nextStep, facts: [{label, value}], missing, blockFirst}` or null), `transcript` (`[{role: "assistant" | "caller" | "other", text, at}]`, without system and tool messages) and `blocked` (whether the number is blocked now).
+Every text field is the caller's or a model's words, cleaned as in the emails; clients must show it as text, never as HTML.
+When a detail is opened for a call whose recording copy failed, the copy is retried in the background, as the call page does.
+
+`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting) and `calling.configured`.
+
+### How the Android app should use it
+
+1. The owner creates a device token in the Hub (Settings, Devices) and pastes it into the app once.
+   The app keeps it in Android's encrypted storage and sends it as `Authorization: Bearer ...`.
+2. The app talks to a hostname that is not behind Access (the Worker's workers.dev address, or a second hostname without an Access application), because Access would stop a request that has no Access session before it reaches the Worker.
+   The Worker's own checks protect the API on every hostname.
+3. It reads the same routes as the web app: `/api/calls` with filters and cursors, `/api/calls/<id>`, the audio route, `/api/blocked`, `/api/status`.
+   It refreshes the list when it opens, when it returns to the foreground and after every call; it never keeps a history of its own beyond a cache for offline display.
+4. For calling it asks `POST /api/calling/token` and logs the Telnyx Android SDK in with that token, if the SDK accepts login tokens (not settled; see the Telnyx section).
+5. On sign-out it calls `DELETE /api/devices/<its own id>` (from `/api/session`), which revokes its token.
+6. A 401 means the token was revoked: the app forgets it and asks for a new one.
+
+### Setting up Cloudflare Access (run later, by the operator)
+
+These steps change the Cloudflare account, so the reviewer runs them.
+Agents never create Access applications.
+
+1. Give the Hub its own hostname on a zone in the account, for example `hub.<your domain>`: in the Worker's settings, Domains and Routes, add a Custom Domain (or add `"routes": [{"pattern": "hub.<your domain>", "custom_domain": true}]` to `wrangler.jsonc` and deploy).
+   The workers.dev address stays as it is: Telnyx's webhooks, the signed email links and the Android app use it.
+2. In the Cloudflare dashboard, go to Zero Trust, Access controls, Applications, and add a self-hosted application for exactly that hostname.
+3. Add one policy: action Allow, include Emails, the owner's address.
+   Nothing else.
+4. Choose the identity provider (the one-time PIN by email works without any setup).
+5. Open the application again, and under Additional settings copy the Application Audience (AUD) tag.
+   Cloudflare: "Cloudflare Access assigns a unique AUD tag to each application", and it "will never change unless you delete or recreate the Access application".
+6. The team domain is `https://<your team name>.cloudflareaccess.com` (Zero Trust, Settings, Custom Pages, or the address of the Access login page).
+7. Store the three values in pass and send them to the Worker as secrets (they are secrets only because the repository is public; the code reads them like variables):
+
+   ```sh
+   pass-env set comms-hub/ACCESS_TEAM_DOMAIN
+   pass-env set comms-hub/ACCESS_AUD
+   pass-env set comms-hub/OWNER_EMAIL
+   cd worker
+   pass-env pipe comms-hub/ACCESS_TEAM_DOMAIN -- npx wrangler secret put ACCESS_TEAM_DOMAIN
+   pass-env pipe comms-hub/ACCESS_AUD -- npx wrangler secret put ACCESS_AUD
+   pass-env pipe comms-hub/OWNER_EMAIL -- npx wrangler secret put OWNER_EMAIL
+   ```
+
+   They are optional (not in `secrets.required`), so deploys of the call flow keep working before Access is set up; until then the Hub shows its signed-out screen and the API answers 401.
+8. Optionally add a second Access application on the workers.dev address with a Bypass policy for `/telnyx/*`, `/health*`, `/calls/*`, `/audio/*` and `/blocklist`, and Allow for the rest, if the workers.dev address should also be closed to browsers; the API is protected either way.
+
+Sign-out in the Hub goes to `/cdn-cgi/access/logout`, which Cloudflare documents as ending the Access session ("Access will immediately clear the authorization cookie").
+When the session ends while the Hub is open, Access answers API calls with a redirect to its login page; the app treats that as signed out and shows a "Sign in" button that reloads the page through Access.
+
+### Browser calling and the Telnyx side
+
+The browser registers with Telnyx while the Hub is open, using the official SDK `@telnyx/webrtc` (version 2.28.2, MIT).
+It never holds a SIP password: it asks the Worker for a login token, and the Worker asks Telnyx.
+Telnyx documents the endpoint as `POST /v2/telephony_credentials/{id}/token` with the API key, answering 201 with the token as plain text (OpenAPI `CreateTelephonyCredentialToken`), and says "For API-minted tokens, the token is valid for 24 hours" and to pass it to the SDK "as `login_token`" ([JWT authentication](https://developers.telnyx.com/docs/voice/webrtc/auth/jwt)).
+The app renews the token 30 minutes before it expires, and when the SDK warns `TOKEN_EXPIRING_SOON` (34001).
+Telnyx's page describes `client.updateToken(newToken)`, but version 2.28.2 does not ship it, so the app reconnects with a fresh token while no call is in progress, and uses `updateToken` only if a later version has it.
+
+Which credential: the telephony credential that the human-first routing lane creates ("N8 Builds Phone App", on the credential connection "N8 Builds App", see `scripts/telnyx-setup-calling.mjs` on `feat/ring-human-first`).
+Its id is the secret `WEBRTC_CREDENTIAL_ID`:
+
+```sh
+pass-env set comms-hub/WEBRTC_CREDENTIAL_ID
+cd worker && pass-env pipe comms-hub/WEBRTC_CREDENTIAL_ID -- npx wrangler secret put WEBRTC_CREDENTIAL_ID
+```
+
+Without it, `POST /api/calling/token` answers 503 `calling_not_configured`, and the Hub shows calling as "not set up yet" while everything else works.
+
+How an inbound call reaches the browser: the human-first routing dials `APP_SIP_URI`, which is `sip:<that credential's sip_username>@sip.telnyx.com`, and bridges the caller when it is answered.
+A browser registered with a login token for the same credential receives that call as an inbound call; the Hub shows its incoming-call sheet with Answer and Decline.
+So the two lanes meet at one value: `APP_SIP_URI` names the credential whose id is `WEBRTC_CREDENTIAL_ID`.
+
+Outbound calls from the dial pad and "Call back" go out through the same credential connection and its outbound voice profile.
+Set the connection's caller id to the professional number (the credential connection's `outbound.ani_override`, with `ani_override_type` `always`; OpenAPI: "Set a phone number as the ani_override value to override caller id number on outbound calls"), so the person called sees the line.
+The app does not send a caller number of its own.
+
+The browser's rules, as the app explains them on screen: a page may only play sound after the person has clicked, tapped or pressed a key on it, so the ringtone is silent until the first interaction (the incoming sheet says so); the microphone is asked for on the first call, after a plain sentence about why.
+Hold uses the SDK's `hold()` and `unhold()`; the microphone and speaker pickers use `setAudioInDevice` and the audio element's `setSinkId` (not in Safari, where the system speaker is used).
+
+### The web app
+
+`web/` is Vite, React and TypeScript, with hand-written CSS on design tokens (light and dark, checked for 4.5:1 contrast by a test) and the Recursive font bundled.
+Recursive is Copyright 2019 The Recursive Project Authors and licensed under the SIL Open Font License 1.1; the license text ships next to it in `web/LICENSES/Recursive-OFL.txt`.
+Dependencies are pinned: `react` and `react-dom` 19.3.1 (MIT), `@telnyx/webrtc` 2.28.2 (MIT); for building and testing, Vite 8.4.0, Vitest 4.1.12, Testing Library, Playwright 1.65.1 and `vite-plugin-singlefile` 2.3.4 (all MIT or Apache-2.0).
+The Worker gains one dependency, `jose` 6.2.17 (MIT), for the Access token check.
+`wrangler.jsonc` builds the app before every `wrangler dev` and `wrangler deploy` (`build.command`), and serves `web/dist` through Workers Static Assets with `run_worker_first` set for every path except `/assets/*`, so the Worker's own routes keep working and the app's HTML gets its security headers.
+The app is installable (manifest, icons, a service worker that never caches `/api`), keeps the last call list on the device for offline display (cleared on sign-out), and refreshes from the server on focus, every minute while visible and after every call.
+
+Run its checks:
+
+```sh
+cd worker/web
+npm ci
+npm test            # unit and screen tests (Vitest, Testing Library)
+npm run typecheck
+npm run lint
+npm run e2e         # Playwright, headless, against the real Worker on 127.0.0.1:8862
+```
+
+`npm run e2e` builds the preview, then starts `e2e/server.mjs`: a fresh local D1 and R2 (in `web/.e2e`), the fictional dataset (`scripts/dataset.mjs`), a local stand-in for Access (its own key pair, served on 127.0.0.1:8871, so the real signature check runs), and `wrangler dev`.
+Nothing in it reaches Cloudflare or Telnyx.
+`npm run build:preview` makes the single-file preview (`dist-preview/index.html`): the same app with the recorded API answers in `src/preview/fixtures.json` (made by `node scripts/capture.mjs` against the local Worker) and simulated calling.
+It is a fragment for a host page that wraps it (no doctype, html, head or body, no charset or viewport tags), titled "Comms Hub Preview".
+Its address carries only plain hash names (`#calls`, `#calls-flagged`, `#call-<id>`, `#voicemail`, `#blocked`, `#keypad`), because its host passes nothing else; the settings dialog is not kept in the address there.
+Playwright runs on a phone, a phone held sideways (844 by 390) and a desktop; `e2e/preview.spec.ts` checks the preview itself.
+
+### Deploying the Hub
+
+1. Apply the migration (0007 only adds `device_tokens`): `npx wrangler d1 migrations apply comms-hub-calls --remote`.
+2. Install the app's packages once: `npm --prefix web ci`.
+3. Deploy as before: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (or `npx wrangler deploy`); the app is built first.
+4. Check that `curl <workers.dev url>/health` prints `ok` and `curl -i <workers.dev url>/api/calls` answers 401.
+5. Set up Access as above, then the four optional secrets.
+
+### Test with real accounts
+
+- Open the Hub's hostname on the phone: Access asks for the sign-in, then the calls appear, the same as in the emails.
+  Open it from another browser profile signed in as someone else: Access refuses; the workers.dev address shows the signed-out screen and its `/api/calls` answers 401.
+- Play a voicemail and drag the scrubber: it seeks (range requests).
+- Block a number from a call, call from that phone: the call is rejected; press Undo or Unblock and call again: it rings through.
+  The same number shows on the block list and in the email links' pages.
+- Create a device token, then `curl -H "Authorization: Bearer <token>" <workers.dev url>/api/session` answers with the device; revoke it and the same request answers 401.
+- With `WEBRTC_CREDENTIAL_ID` unset, the Keypad says calling is not set up yet.
+  Set it and reload: the line chip says Ready.
+- With the human-first routing on (`RING_MODE` `app` or `app_then_cell`), call the line with the Hub open: the incoming sheet appears; tap the page once first so the ringtone plays; Answer, talk, mute, use the keypad (an IVR on a test number shows the tones work), hang up; the call appears in the list from the server.
+- Dial a test number from the keypad: the person called sees the professional number.
+- Leave the Hub open over a day: calling stays Ready (the token is renewed).
+- Sign out from the account menu: Access asks to sign in again.
+
+### Not settled
+
+- Whether a browser and the Android app may register with the same telephony credential at once, and which one rings; Telnyx's docs do not say.
+  If not, give each its own credential and ring both.
+- Whether the Telnyx Android SDK accepts the same login token.
+- Whether calls placed from the browser through the credential connection send Call Control events to this Worker.
+  Today the Worker stores incoming calls only (`events.ts`), so a call placed from the Hub does not appear in the history yet; the events lane should store outgoing legs.
+  The Hub already refreshes the list after every call, so they appear as soon as the server has them.
+- The exact signaling hosts of the SDK beyond `rtc.telnyx.com`; the policy allows `wss://*.telnyx.com`.
 
 ## Call flow
 
@@ -289,6 +484,18 @@ A deploy fails while one of them is missing.
 | `HEALTH_TOKEN` | Bearer token for `GET /health/deep`. The failover Worker needs the same value. Create it with `pass-env generate comms-hub/HEALTH_TOKEN`. |
 
 The variables `ASSISTANT_CENTS_PER_MINUTE`, `DAILY_LIMIT_CENTS` and `MONTHLY_LIMIT_CENTS` are plain values in `wrangler.jsonc` (see the spending limit above).
+
+Four more secrets are optional, so they are not in `secrets.required` and a deploy works without them (see "Owner API and the Hub"):
+
+| Name | What it is |
+| --- | --- |
+| `ACCESS_TEAM_DOMAIN` | `https://<team>.cloudflareaccess.com`. Without all three Access values, the Hub and its API refuse everyone. |
+| `ACCESS_AUD` | The Access application's Application Audience (AUD) tag. |
+| `OWNER_EMAIL` | The one address that may use the Hub. Never in the repository. |
+| `WEBRTC_CREDENTIAL_ID` | The telephony credential the browser calls with. Without it, browser calling shows "not set up yet". |
+
+The migration `migrations/0007_device_tokens.sql` adds `device_tokens` (the Android app's revocable tokens, stored as hashes) and changes nothing else.
+The bindings `ASSETS` (the built web app) and `CF_VERSION_METADATA` (the running version, for the status screen) need no setup.
 
 Bindings: `DB` (D1), `EMAIL` (Cloudflare Email Sending) and `RECORDINGS` (R2 bucket `comms-hub-recordings`, see Retention).
 No new secret is needed: the links use `LINK_SECRET`, the cost line uses `ASSISTANT_CENTS_PER_MINUTE`, and the assistant's name is the plain variable `ASSISTANT_NAME`.

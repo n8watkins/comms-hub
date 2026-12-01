@@ -2,7 +2,8 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["node_modules", "worker-configuration.d.ts", ".wrangler"] },
+  // The Hub web app (web/) has its own lint setup: `npm --prefix web run lint`.
+  { ignores: ["node_modules", "worker-configuration.d.ts", ".wrangler", "web/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {

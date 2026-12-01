@@ -44,6 +44,8 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
   return {
     DB: env.DB,
     RECORDINGS: env.RECORDINGS,
+    ASSETS: env.ASSETS,
+    CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     EMAIL: EMAIL as unknown as SendEmail,
     TELNYX_PUBLIC_KEY: keys.publicKeyBase64,
     TELNYX_API_KEY: "test-api-key",

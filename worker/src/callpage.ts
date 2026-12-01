@@ -31,7 +31,8 @@ import { formatPhone } from "./phone";
 import { clean } from "./summary";
 import { flagLevel, isSilent, showMissing, typeWords, type CallMedia } from "./summaryemail";
 import { FLAG_LABELS, factRows, isBlockFirst, nextStepFor, normalizeSummary, type SummaryFields } from "./summaryfields";
-import { DARK, FONT_STACK, LIGHT, RADIUS, TAP, type Palette } from "./tokens";
+import { nonce, tokenVars } from "./pagekit";
+import { DARK, FONT_STACK, LIGHT, RADIUS, TAP } from "./tokens";
 import { VOICEMAIL_PENDING, voicemailWords, type VoicemailTranscript } from "./voicemail";
 
 export interface CallPageDeps extends RecordingDeps {
@@ -88,24 +89,14 @@ export async function callMedia(db: D1Database, sessionId: string): Promise<Call
 
 // -- The page -----------------------------------------------------------------------------------
 
-function nonce(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin);
-}
-
-function vars(p: Palette): string {
-  return `--page:${p.page};--card:${p.card};--line:${p.line};--ink:${p.ink};--ink2:${p.ink2};--soft:${p.soft};--action:${p.action};--on-action:${p.onAction};--danger:${p.danger};--on-danger:${p.onDanger};--danger-soft:${p.dangerSoft};--danger-ink:${p.dangerInk};--care:${p.care};--on-care:${p.onCare};--care-soft:${p.careSoft};--care-ink:${p.careInk};--warn-soft:${p.warnSoft};--warn-ink:${p.warnInk};--ok:${p.ok}`;
-}
 
 const LINE_CSS = Object.values(LINES)
   .map((l) => `.chip.l-${l.id}{background:${l.chipBg};color:${l.chipFg}}`)
   .join("");
 
 const CSS = `
-:root{${vars(LIGHT)};color-scheme:light dark}
-@media (prefers-color-scheme:dark){:root{${vars(DARK)}}.chip{box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}}
+:root{${tokenVars(LIGHT)};color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{${tokenVars(DARK)}}.chip{box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}}
 *{box-sizing:border-box}
 html{scroll-padding-top:12px}
 body{margin:0;background:var(--page);color:var(--ink);font:16px/1.5 ${FONT_STACK};-webkit-text-size-adjust:100%}

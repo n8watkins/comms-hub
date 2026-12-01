@@ -62,8 +62,13 @@ describe("GET /blocklist", () => {
     const res = await get(await link("block"));
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("Block <span class=\"number\">+15555550100</span>?");
+    // The number reads as the owner writes it; the form still carries the E.164 value.
+    expect(html).toContain('Block <span class="nw">(555) 555-0100</span>?');
     expect(html).toContain('<form method="post" action="/blocklist">');
+    expect(html).toContain('<input type="hidden" name="number" value="+15555550100">');
+    // Block is the one red button; the page uses the shared tokens, light and dark.
+    expect(html).toContain('<button class="btn danger" type="submit">Block</button>');
+    expect(html).toContain("@media (prefers-color-scheme:dark)");
     expect(html).toContain('<meta name="viewport"');
     expect(await isBlocked(env.DB, NUMBER)).toBe(false);
   });
@@ -126,7 +131,7 @@ describe("POST /blocklist", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const html = await res.text();
-    expect(html).toContain("+15555550100</span> is now blocked");
+    expect(html).toContain("(555) 555-0100</span> is now blocked");
     expect(html).toContain(">Unblock</button>");
     expect(await isBlocked(env.DB, NUMBER)).toBe(true);
     const stored = await env.DB.prepare("SELECT number, note, created_at FROM blocked_numbers").first<Record<string, string>>();

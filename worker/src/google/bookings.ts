@@ -15,7 +15,8 @@ import type { GoogleClient } from "./client";
 import { GoogleError } from "./client";
 import type { MeetingRules } from "./config";
 import { composeHoldExpiredEmail, kindLabel, type HoldEmail } from "./holdemail";
-import { page, postForm, simplePage } from "./pages";
+import type { Tone } from "../emailkit";
+import { detailsPanel, kicker, note, outcome, ownerPage, postButton, simplePage } from "./pages";
 
 export type BookingStatus = "pending" | "confirming" | "confirmed" | "declined" | "expired" | "interview";
 
@@ -168,28 +169,36 @@ export interface BookingDeps {
   log: (event: string, data?: Record<string, unknown>) => void;
 }
 
-function summaryBlock(b: Booking): string {
-  const lines = [
-    `<p class="strong">${escapeHtml(kindLabel(b.kind))} with ${escapeHtml(b.guest_name)}</p>`,
-    `<p>${escapeHtml(when(b))}</p>`,
-    `<p>${escapeHtml(`Reason: ${b.reason}`)}</p>`,
-    b.caller_number ? `<p>${escapeHtml(`Calling from ${formatPhone(b.caller_number)}`)}</p>` : "",
-    b.guest_email ? `<p>${escapeHtml(`Invitation goes to ${b.guest_email}`)}</p>` : "",
+const PAGE_LABEL = "Proposed time";
+
+/** What the owner needs to recognise the proposal, as plain lines for a details panel. */
+function bookingLines(b: Booking): string[] {
+  return [
+    `${kindLabel(b.kind)} with ${b.guest_name}`,
+    when(b),
+    `About: ${b.reason}`,
+    b.caller_number ? `Called from ${formatPhone(b.caller_number)}` : "",
+    b.guest_email ? `Invitation to ${b.guest_email}` : "",
   ];
-  return lines.join("");
+}
+
+/** A result page about one booking: what happened, the booking, and a sentence. */
+function bookingPage(status: number, title: string, tone: Tone, b: Booking, message: string): Response {
+  return ownerPage(status, { title, body: `${kicker(PAGE_LABEL)}${outcome(title, tone)}${detailsPanel(bookingLines(b))}${note(message)}` });
 }
 
 function alreadyPage(b: Booking, asked: "confirm" | "decline"): Response | null {
-  const what = `${kindLabel(b.kind)} with ${b.guest_name}, ${when(b)}`;
   switch (b.status) {
     case "confirmed":
-      return simplePage(200, asked === "confirm" ? "Already confirmed" : "Already confirmed, not removed", `${what} is confirmed and the invitation was sent. ${asked === "decline" ? "Nothing was changed. Delete the event in your calendar if you want it gone." : "Nothing more was done."}`);
+      return asked === "confirm"
+        ? bookingPage(200, "Already confirmed", "ok", b, "The invitation was sent. Nothing more was done.")
+        : bookingPage(200, "Already confirmed", "neutral", b, "The invitation was already sent. Nothing was changed. Delete the event in your calendar if you want it gone.");
     case "declined":
-      return simplePage(200, "Already declined", `${what} was declined and the hold was removed. Nothing was changed.`);
+      return bookingPage(200, "Already declined", "neutral", b, "The hold was removed. Nothing was changed.");
     case "expired":
-      return simplePage(200, "Hold expired", `${what} was not decided in time, so the hold was removed. Nothing was changed.`);
+      return bookingPage(200, "Hold expired", "warn", b, "It was not decided in time, so the hold was removed. Nothing was changed.");
     case "confirming":
-      return simplePage(200, "Being confirmed", `${what} is being confirmed right now. Check your calendar in a minute.`);
+      return bookingPage(200, "Being confirmed", "neutral", b, "This is being confirmed right now. Check your calendar in a minute.");
     default:
       return null;
   }
@@ -206,30 +215,33 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
     const verb = action === "confirm" ? "Confirm" : "Decline";
     const detail =
       action === "confirm"
-        ? `The hold becomes a real event, the guest is invited by Google${b.kind === "call" ? " and a Google Meet link is added" : ""}.`
+        ? `The hold becomes a real event and Google invites the guest${b.kind === "call" ? ", with a Google Meet link" : ""}.`
         : "The hold is deleted from your calendar. The caller is not told.";
-    return page(200, `${verb} meeting`, `<h1>${verb} this time?</h1>${summaryBlock(b)}<p>${escapeHtml(detail)}</p>${postForm(path, verb, action === "decline")}`);
+    return ownerPage(200, {
+      title: `${verb} this time?`,
+      body: `${kicker(PAGE_LABEL)}<h1>${escapeHtml(verb)} this time?</h1>${detailsPanel(bookingLines(b))}${note(detail)}${postButton(path, verb)}`,
+    });
   }
-  if (!deps.google) return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).");
+  if (!deps.google) return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, PAGE_LABEL);
 
   if (action === "decline") {
     const claim = await deps.db
       .prepare("UPDATE bookings SET status = 'declined', decided_at = ?2 WHERE id = ?1 AND status = 'pending'")
       .bind(id, new Date().toISOString())
       .run();
-    if (claim.meta.changes !== 1) return alreadyPage((await getBooking(deps.db, id)) ?? b, "decline") ?? simplePage(200, "Nothing to do", "Nothing was changed.");
+    if (claim.meta.changes !== 1) return alreadyPage((await getBooking(deps.db, id)) ?? b, "decline") ?? simplePage(200, "Nothing to do", "Nothing was changed.", undefined, PAGE_LABEL);
     try {
       if (b.event_id) await deleteEvent(deps.google, deps.rules, b.event_id);
     } catch (error) {
       deps.log("hold_delete_failed", { id, message: String(error) });
-      return simplePage(200, "Declined, but the hold is still on your calendar", `${b.guest_name} is declined, but Google did not let the hold be deleted. Delete the event called "HOLD: ${b.guest_name}" yourself.`);
+      return bookingPage(200, "Declined, but the hold is still on your calendar", "warn", b, `Google did not let the hold be deleted. Delete the event called "HOLD: ${b.guest_name}" yourself.`);
     }
-    return simplePage(200, "Declined", `${kindLabel(b.kind)} with ${b.guest_name}, ${when(b)} is declined. The hold was deleted from your calendar. The caller was not told.`);
+    return bookingPage(200, "Declined", "ok", b, "The hold was deleted from your calendar. The caller was not told.");
   }
 
   // Confirm.
   if (!b.guest_email || !b.event_id || !b.starts_at || !b.ends_at) {
-    return simplePage(409, "Cannot confirm", "This hold has no email address or calendar event, so no invitation can be sent. Nothing was changed.");
+    return simplePage(409, "Cannot confirm", "This hold has no email address or calendar event, so no invitation can be sent. Nothing was changed.", undefined, PAGE_LABEL);
   }
   const nowIso = new Date().toISOString();
   const stale = new Date(Date.now() - CONFIRM_CLAIM_TTL_MS).toISOString();
@@ -240,7 +252,7 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
     )
     .bind(id, nowIso, stale)
     .run();
-  if (claim.meta.changes !== 1) return alreadyPage((await getBooking(deps.db, id)) ?? b, "confirm") ?? simplePage(200, "Nothing to do", "Nothing was changed.");
+  if (claim.meta.changes !== 1) return alreadyPage((await getBooking(deps.db, id)) ?? b, "confirm") ?? simplePage(200, "Nothing to do", "Nothing was changed.", undefined, PAGE_LABEL);
   try {
     await confirmEvent(deps.google, deps.rules, {
       bookingId: b.id,
@@ -256,14 +268,10 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
   } catch (error) {
     await deps.db.prepare("UPDATE bookings SET status = 'pending', decided_at = NULL WHERE id = ?1 AND status = 'confirming'").bind(id).run();
     deps.log("confirm_failed", { id, message: error instanceof GoogleError ? error.message : String(error) });
-    return simplePage(502, "Not confirmed", "Google did not accept the confirmation, so the booking is still a hold and no invitation was sent. Try the link again in a minute.");
+    return bookingPage(502, "Not confirmed", "warn", b, "Google did not accept the confirmation, so it is still a hold and no invitation was sent. Try the link again in a minute.");
   }
   await deps.db.prepare("UPDATE bookings SET status = 'confirmed', decided_at = ?2 WHERE id = ?1").bind(id, new Date().toISOString()).run();
-  return simplePage(
-    200,
-    "Confirmed",
-    `${kindLabel(b.kind)} with ${b.guest_name}, ${when(b)} is confirmed. Google sent the invitation${b.kind === "call" ? " with a Meet link" : ""}.`,
-  );
+  return bookingPage(200, "Confirmed", "ok", b, `Google sent the invitation${b.kind === "call" ? " with a Meet link" : ""}.`);
 }
 
 // -- Expiry (run by the cron trigger) -----------------------------------------------------------------------

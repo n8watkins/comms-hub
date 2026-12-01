@@ -12,7 +12,9 @@
 import { escapeHtml } from "../emailkit";
 import { GOOGLE_PATH, verifyGoogleLink } from "../links";
 import { AUTH_URL, GoogleError, exchangeCode } from "./client";
-import { page, simplePage } from "./pages";
+import { kicker, outcome, ownerPage, simplePage } from "./pages";
+
+const PAGE_LABEL = "Google";
 
 /** Narrowest scopes that cover the features (see README for the Google documentation behind each). */
 export const SCOPES = [
@@ -49,11 +51,11 @@ export type OAuthEnv = Pick<Env, "DB" | "LINK_SECRET" | "GOOGLE_CLIENT_ID" | "GO
 export async function startConsent(env: OAuthEnv, origin: string, id: string, exp: number, sig: string): Promise<Response> {
   const check = await verifyGoogleLink(env.LINK_SECRET, "connect", id, exp, sig);
   if (check !== "ok") {
-    return simplePage(400, "Link not valid", check === "expired" ? "This link has expired. Make a new one. Nothing was changed." : "This link is not valid. Nothing was changed.");
+    return simplePage(400, "Link not valid", check === "expired" ? "This link has expired. Make a new one. Nothing was changed." : "This link is not valid. Nothing was changed.", undefined, PAGE_LABEL);
   }
   const clientId = env.GOOGLE_CLIENT_ID?.trim();
   if (!clientId || !env.GOOGLE_CLIENT_SECRET?.trim()) {
-    return simplePage(503, "Not set up yet", "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set on the Worker. Set them first (see the README), then open the link again.");
+    return simplePage(503, "Not set up yet", "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set on the Worker. Set them first (see the README), then open the link again.", undefined, PAGE_LABEL);
   }
   const state = randomToken(24);
   const verifier = randomToken(48);
@@ -101,20 +103,20 @@ b.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(t.v
 `;
 
 function tokenPage(token: string, missingScopes: string[]): Response {
-  const warning =
-    missingScopes.length > 0
-      ? `<p class="strong">Not everything was allowed. Missing: ${escapeHtml(missingScopes.join(", "))}. Open the connect link again and tick every box on Google's screen.</p>`
-      : "";
-  const body = `<h1>Google is connected</h1>
+  const partial = missingScopes.length > 0;
+  const warning = partial
+    ? `<div class="panel"><h2>Not everything was allowed</h2><p>Missing: ${escapeHtml(missingScopes.join(", "))}. Open the connect link again and tick every box on Google's screen.</p></div>`
+    : "";
+  const body = `${kicker(PAGE_LABEL)}${outcome(partial ? "Google is partly connected" : "Google is connected", partial ? "warn" : "ok")}
 ${warning}
-<p class="strong">This token is shown once. Copy it now.</p>
-<textarea id="token" readonly rows="5">${escapeHtml(token)}</textarea>
-<button id="copy" type="button">Copy token</button>
-<p>Then, on the computer, store it and give it to the Worker:</p>
+<p><strong>This token is shown once. Copy it now.</strong></p>
+<textarea id="token" readonly rows="5" aria-label="Refresh token">${escapeHtml(token)}</textarea>
+<p><button class="btn" id="copy" type="button">Copy token</button></p>
+<p class="note">Then, on the computer, store it and give it to the Worker:</p>
 <pre>pass-env set comms-hub/GOOGLE_REFRESH_TOKEN
-pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN</pre>
-<p>The first command asks for the token (paste it). If you lose it, open the connect link again for a new one.</p>`;
-  return page(200, "Google connected", body, { script: COPY_SCRIPT, headers: { "set-cookie": clearCookie } });
+cd worker &amp;&amp; pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN</pre>
+<p class="note">The first command asks for the token (paste it). If you lose it, open the connect link again for a new one.</p>`;
+  return ownerPage(200, { title: "Google connected", body, script: COPY_SCRIPT, headers: { "set-cookie": clearCookie } });
 }
 
 export async function finishConsent(
@@ -125,7 +127,7 @@ export async function finishConsent(
 ): Promise<Response> {
   const url = new URL(request.url);
   const failure = (message: string, status = 400): Response => {
-    const res = simplePage(status, "Google was not connected", `${message} Nothing was saved. Open the connect link again to retry.`);
+    const res = simplePage(status, "Google was not connected", `${message} Nothing was saved. Open the connect link again to retry.`, undefined, PAGE_LABEL);
     res.headers.append("set-cookie", clearCookie);
     return res;
   };

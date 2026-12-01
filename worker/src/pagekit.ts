@@ -1,0 +1,125 @@
+// The small pages the owner lands on from a link: block and unblock, confirm or decline a proposed time,
+// save a contact, the Google connect flow. They share the call page's tokens (tokens.ts), card, panels
+// and buttons, so every page reads as one product, light and dark, phone first.
+//
+// Same rules everywhere: one nonce'd style element (and a nonce'd script only where a page needs one),
+// a strict CSP, no-store, nothing indexed, no referrer, and every dynamic value escaped by the caller
+// through escapeHtml before it reaches these helpers.
+
+import { escapeHtml, type Tone } from "./emailkit";
+import { DARK, FONT_STACK, LIGHT, RADIUS, TAP, type Palette } from "./tokens";
+
+export function nonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+/** The palette as CSS custom properties, for `:root`. */
+export function tokenVars(p: Palette): string {
+  return `--page:${p.page};--card:${p.card};--line:${p.line};--ink:${p.ink};--ink2:${p.ink2};--soft:${p.soft};--action:${p.action};--on-action:${p.onAction};--danger:${p.danger};--on-danger:${p.onDanger};--danger-soft:${p.dangerSoft};--danger-ink:${p.dangerInk};--care:${p.care};--on-care:${p.onCare};--care-soft:${p.careSoft};--care-ink:${p.careInk};--warn-soft:${p.warnSoft};--warn-ink:${p.warnInk};--ok:${p.ok}`;
+}
+
+export const PAGE_HEADERS: Readonly<Record<string, string>> = {
+  "cache-control": "no-store",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "x-robots-tag": "noindex, nofollow",
+};
+
+const CSS = `
+:root{${tokenVars(LIGHT)};color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{${tokenVars(DARK)}}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.5 ${FONT_STACK};-webkit-text-size-adjust:100%}
+main{max-width:36rem;margin:0 auto;padding:12px 8px 32px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:${RADIUS.card}px;padding:20px;margin:0 0 12px}
+.kicker{margin:0 0 6px;font-size:13px;line-height:18px;font-weight:700;color:var(--ink2)}
+h1{font-size:22px;line-height:28px;margin:0;overflow-wrap:anywhere;text-wrap:balance}
+p{margin:12px 0 0;text-wrap:pretty}
+.outcome{padding:12px 14px;border-radius:${RADIUS.control}px;background:var(--soft)}
+.outcome h1{font-size:18px;line-height:24px}
+.outcome.ok h1{color:var(--ok)}
+.outcome.warn{background:var(--warn-soft)}.outcome.warn h1{color:var(--warn-ink)}
+.outcome.danger{background:var(--danger-soft)}.outcome.danger h1{color:var(--danger-ink)}
+.panel{margin:16px 0 0;padding:12px 14px 14px;border-radius:${RADIUS.control}px;background:var(--soft)}
+.panel h2{margin:0 0 4px;font-size:13px;line-height:18px;font-weight:700;color:var(--ink2)}
+.panel p{margin:0;font-size:15px;line-height:22px}
+.panel p.head{font-size:16px;line-height:24px;font-weight:700}
+.note{color:var(--ink2);font-size:15px;line-height:22px}
+.nw{white-space:nowrap}
+form{margin:16px 0 0}
+.btn{display:block;width:100%;margin:0;min-height:${TAP + 4}px;padding:12px 10px;border-radius:${RADIUS.control}px;font:700 15px/20px ${FONT_STACK};text-align:center;text-decoration:none;cursor:pointer;border:2px solid var(--action);background:var(--action);color:var(--on-action)}
+.btn.danger{border-color:var(--danger);background:var(--danger);color:var(--on-danger)}
+.btn.secondary{border-color:var(--line);background:var(--card);color:var(--action)}
+.btn:focus-visible{outline:3px solid var(--action);outline-offset:2px}
+.btn+.btn,form+form{margin-top:10px}
+textarea{display:block;width:100%;margin:12px 0 0;min-height:7rem;padding:10px 12px;border:1px solid var(--line);border-radius:${RADIUS.control}px;background:var(--soft);color:var(--ink);font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;resize:vertical}
+pre{margin:12px 0 0;padding:10px 12px;border-radius:${RADIUS.control}px;background:var(--soft);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+`;
+
+export interface OwnerPage {
+  /** The browser tab title. */
+  title: string;
+  /** Inner HTML of the card (already escaped). */
+  body: string;
+  /** Inline script, allowed by the same nonce; only the Google token page has one. */
+  script?: string;
+  headers?: Record<string, string>;
+}
+
+/** One card on the page background, in the call page's style. */
+export function ownerPage(status: number, page: OwnerPage): Response {
+  const n = nonce();
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>${escapeHtml(page.title)}</title>
+<style nonce="${n}">${CSS}</style></head>
+<body><main><article class="card">${page.body}</article></main>${page.script ? `<script nonce="${n}">${page.script}</script>` : ""}</body></html>`;
+  const scriptSrc = page.script ? `; script-src 'nonce-${n}'` : "";
+  return new Response(html, {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      ...PAGE_HEADERS,
+      "content-security-policy": `default-src 'none'; style-src 'nonce-${n}'${scriptSrc}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      ...page.headers,
+    },
+  });
+}
+
+/** A small label above the heading: what the page is about ("Proposed time", "Block list"). */
+export const kicker = (text: string): string => `<p class="kicker">${escapeHtml(text)}</p>`;
+
+/** The outcome block at the top of a result page, with the page's heading. */
+export function outcome(title: string, tone: Tone): string {
+  return `<div class="outcome${tone === "neutral" ? "" : ` ${tone}`}"><h1>${escapeHtml(title)}</h1></div>`;
+}
+
+/** A panel of plain lines; the first is the headline. Values are escaped here. */
+export function detailsPanel(lines: string[], title = ""): string {
+  const [head = "", ...rest] = lines.filter((l) => l !== "");
+  return `<div class="panel">${title ? `<h2>${escapeHtml(title)}</h2>` : ""}<p class="head">${escapeHtml(head)}</p>${rest.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}</div>`;
+}
+
+/** A plain paragraph in secondary ink. */
+export const note = (text: string): string => `<p class="note">${escapeHtml(text)}</p>`;
+
+export type PageButtonTone = "primary" | "danger" | "secondary";
+
+/** A form that POSTs to `action` with optional hidden fields: the only way these pages change anything. */
+export function postButton(action: string, label: string, tone: PageButtonTone = "primary", hidden: Record<string, string> = {}): string {
+  const fields = Object.entries(hidden)
+    .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`)
+    .join("");
+  return `<form method="post" action="${escapeHtml(action)}">${fields}<button class="btn${tone === "primary" ? "" : ` ${tone}`}" type="submit">${escapeHtml(label)}</button></form>`;
+}
+
+/** A result page: the outcome as the heading, then a sentence or two. */
+export function resultPage(status: number, title: string, message: string, tone: Tone = status >= 400 ? "warn" : "neutral", label = ""): Response {
+  return ownerPage(status, { title, body: `${label ? kicker(label) : ""}${outcome(title, tone)}${note(message)}` });
+}

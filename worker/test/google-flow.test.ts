@@ -554,7 +554,9 @@ describe("owner links", () => {
     const url = await link("confirm", id);
     const res = await postPage(url);
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain("is confirmed");
+    const html = await res.text();
+    expect(html).toContain('<div class="outcome ok"><h1>Confirmed</h1></div>');
+    expect(html).toContain("Google sent the invitation with a Meet link.");
     expect(google.patched).toHaveLength(1);
     const patch = google.patched[0]!;
     expect(patch.query.get("sendUpdates")).toBe("all");
@@ -586,7 +588,7 @@ describe("owner links", () => {
   it("declines once: the hold is deleted and a repeat or a late confirm changes nothing", async () => {
     const id = await pendingBooking();
     const res = await postPage(await link("decline", id));
-    expect(await res.text()).toContain("is declined");
+    expect(await res.text()).toContain('<div class="outcome ok"><h1>Declined</h1></div>');
     expect(google.deleted).toHaveLength(1);
     expect(google.events.size).toBe(0);
     expect(await (await postPage(await link("decline", id))).text()).toContain("Already declined");
@@ -702,7 +704,7 @@ describe("summary email additions", () => {
       organizations: [{ name: "New Co" }],
       memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/n8" } }],
     });
-    expect(await (await postPage(new URL(url!))).text()).toContain("already saved");
+    expect(await (await postPage(new URL(url!))).text()).toContain("Already saved");
     expect(google.createdContacts).toHaveLength(1);
     // The new contact is known on the next call without waiting for a refresh.
     await env.DB.prepare("INSERT OR REPLACE INTO google_state (key, value) VALUES ('contacts_refreshed_at', ?1)").bind(new Date(NOW).toISOString()).run();

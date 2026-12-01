@@ -219,10 +219,12 @@ function Shell() {
   if (twoPane) {
     content = (
       <>
-        <div className="main pane-list">
+        {/* One main landmark: the list, or the open call. The element stays the same, so the list keeps
+            its scroll when a call opens beside it. */}
+        <div className="main pane-list" role={view.name === "call" ? "region" : "main"} aria-label={view.name === "call" ? "Calls" : undefined}>
           <CallsPane filter={view.name === "calls" ? view.filter : "all"} selectedId={view.name === "call" ? view.id : null} />
         </div>
-        <div className="main pane-detail" ref={detailPane}>
+        <div className="main pane-detail" ref={detailPane} role={view.name === "call" ? "main" : "region"} aria-label={view.name === "call" ? undefined : "Call details"}>
           {view.name === "call" ? <CallDetailPane key={view.id} id={view.id} /> : <NoCallSelected />}
         </div>
       </>
@@ -248,7 +250,11 @@ function Shell() {
 
   return (
     <div className={`app${twoPane ? "" : " single"}${hasBar ? " has-callbar" : ""}`} data-view={view.name} data-section={view.name === "settings" ? (view.section ?? "") : undefined}>
-      {__PREVIEW__ ? <div className="preview-ribbon">Preview with made-up calls; nothing here is real</div> : null}
+      {__PREVIEW__ ? (
+        <aside className="preview-ribbon" aria-label="Preview">
+          Preview with made-up calls; nothing here is real
+        </aside>
+      ) : null}
       <nav className="rail" aria-label="Main">
         <Wordmark />
         {DESTS.map((d) => (

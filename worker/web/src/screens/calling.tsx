@@ -247,7 +247,9 @@ function CallBarFor({ call }: { call: ActiveCall }) {
                 }}
               >
                 <span className="digit num">{digit}</span>
-                <span className="letters">{letters}</span>
+                <span className="letters" aria-hidden="true">
+                  {letters}
+                </span>
               </button>
             ))}
           </div>

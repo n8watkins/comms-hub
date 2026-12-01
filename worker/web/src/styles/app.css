@@ -612,8 +612,8 @@ dd > .line-dot {
 .search-clear {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -907,9 +907,9 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 .notice button {
   flex: none;
-  min-height: 32px;
-  padding: 0 10px;
-  font-size: 13px;
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 14px;
 }
 
 /* -- Call detail ------------------------------------------------------------------------------- */
@@ -2136,6 +2136,40 @@ a.booking-title {
   border-radius: 12px;
 }
 
+/* -- A caller's other calls -------------------------------------------------------------------- */
+
+.others {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.others li + li {
+  border-top: 1px solid var(--line);
+}
+.others a {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.others-when {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-3);
+}
+.others-what {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .others a:hover .others-what {
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+  }
+}
+
 /* -- Save contact ------------------------------------------------------------------------------ */
 
 .save-contact {
@@ -2304,7 +2338,8 @@ a.booking-title {
   background: transparent;
   color: inherit;
   font-weight: 800;
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0 10px;
   border-radius: 8px;
   cursor: pointer;

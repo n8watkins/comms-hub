@@ -7,7 +7,9 @@
 
 import { useEffect, useState } from "react";
 import type { CallDetail as Detail, CallListItem } from "../api/types";
-import { callKey, useListedCall, useMarkSeen, useResource } from "../app/data";
+import { callKey, useListedCall, useMarkSeen, useOtherCalls, useResource } from "../app/data";
+import { hrefFor } from "../lib/router";
+import { openCall } from "./Calls";
 import { useCalling, useHub } from "../app/hub";
 import { durationWords, formatDuration, formatPhone, fullTime, pacificNote } from "../lib/format";
 import { COPY_BLOCKED, copyText, selectText } from "../lib/copy";
@@ -340,7 +342,32 @@ export function CallDetailPane({ id }: { id: string }) {
       ) : null}
 
       {detail ? <DetailBody call={detail} title={title} /> : <DetailSkeleton />}
+      <OtherCalls id={call.id} from={call.from} />
     </article>
+  );
+}
+
+/** The caller's other calls, so a repeat caller's story is one tap away. */
+function OtherCalls({ id, from }: { id: string; from: string | null }) {
+  const { assistant } = useHub();
+  const others = useOtherCalls(id, from);
+  if (others.length === 0) return null;
+  return (
+    <section className="card" aria-labelledby="others-h">
+      <h2 id="others-h">
+        {others.length === 1 ? "1 other call from this number" : `${others.length} other calls from this number`}
+      </h2>
+      <ul className="others">
+        {others.slice(0, 5).map((c) => (
+          <li key={c.id}>
+            <a href={hrefFor({ name: "call", id: c.id })} onClick={(e) => openCall(e, c.id)}>
+              <span className="others-when">{fullTime(c.startedAt)}</span>
+              <span className="others-what">{c.gist ?? kindWithType(c, assistant)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -76,7 +76,9 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
       onPointerEnter={(e) => e.pointerType === "mouse" && prefetch(call.id)}
       onFocus={() => prefetch(call.id)}
       aria-label={[
-        unseen ? `New: ${title}` : title,
+        // The name comes first, as it reads on screen, so a voice command with the name finds the row.
+        title,
+        unseen ? "new" : null,
         call.contact ? "in your contacts" : null,
         kind,
         listTime(call.startedAt),

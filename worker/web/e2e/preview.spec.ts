@@ -80,11 +80,11 @@ test.describe("preview build", () => {
   test("routes on plain hash names, Settings included, and never on a name the host keeps", async ({ page }) => {
     await open(page, "calls");
     const tabs = page.getByRole("navigation", { name: "Main" }).last();
-    await expect(page.getByRole("link", { name: /^New: Priya Sample, Hazel answered/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Priya Sample, new, Hazel answered/ })).toBeVisible();
     await tabs.getByRole("link", { name: /^Voicemail/ }).click();
     await expect(page).toHaveURL(/#voicemail$/);
     await tabs.getByRole("link", { name: "Calls" }).click();
-    await page.getByRole("link", { name: /^New: Priya Sample, Hazel answered/ }).click();
+    await page.getByRole("link", { name: /^Priya Sample, new, Hazel answered/ }).click();
     await expect(page).toHaveURL(/#call-demo-0001-recruiter$/);
     expect(new URL(page.url()).hash).toMatch(/^#[A-Za-z0-9-]+$/);
     await tabs.getByRole("link", { name: "Settings" }).click();
@@ -146,7 +146,7 @@ test.describe("preview build", () => {
 
   test("the incoming call's pulse ring keeps at least 8 px from its label", async ({ page }) => {
     await open(page, "calls");
-    await expect(page.getByRole("link", { name: /Priya Sample, Hazel answered/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Priya Sample(, new)?, Hazel answered/ })).toBeVisible();
     await page.evaluate(() => (window as unknown as { __hubDemo: { simulateIncoming: (n: string, m: string) => void } }).__hubDemo.simulateIncoming("+12135550142", "Priya Sample"));
     await expect(page.getByRole("alertdialog")).toBeVisible();
     await checkPulseClear(page);

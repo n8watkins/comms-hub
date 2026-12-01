@@ -264,6 +264,13 @@ export function useListedCall(id: string): CallListItem | null {
   return null;
 }
 
+/** Other calls from the same number in the kept full list, newest first (a caller's history). */
+export function useOtherCalls(id: string, from: string | null): CallListItem[] {
+  const { entry } = useEntry(listKey("all"));
+  if (!from) return [];
+  return ((entry?.value as CallPage | undefined)?.calls ?? []).filter((c) => c.from === from && c.id !== id);
+}
+
 // -- Any other resource -------------------------------------------------------------------------------
 
 export interface ResourceState<T> {

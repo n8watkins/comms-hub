@@ -21,7 +21,7 @@ function renderApp(api: Api = fakeApi) {
 
 const tabs = () => within(screen.getAllByRole("navigation", { name: "Main" })[1] as HTMLElement);
 /** The call list is on screen (the first render in a file also loads the modules, so it gets longer). */
-const listShown = () => screen.findAllByRole("link", { name: /Priya Sample, Hazel answered/ }, { timeout: 4000 });
+const listShown = () => screen.findAllByRole("link", { name: /^Priya Sample(, new)?, Hazel answered/ }, { timeout: 4000 });
 
 describe("Settings", () => {
   it("is a page reached from the tab bar, with no dialog anywhere", async () => {
@@ -93,10 +93,10 @@ describe("contacts", () => {
   it("names a caller from the contacts and marks them", async () => {
     renderApp();
     // The caller id said "S TESTWELL"; the contacts say Sam Testwell.
-    const rows = await screen.findAllByRole("link", { name: /^(New: )?Sam Testwell, in your contacts/ });
+    const rows = await screen.findAllByRole("link", { name: /^Sam Testwell(, new)?, in your contacts/ });
     expect(rows.length).toBe(2);
-    expect(screen.getAllByRole("link", { name: /^(New: )?Marco Example, in your contacts/ }).length).toBe(2);
-    expect(screen.getAllByRole("link", { name: /^(New: )?Priya Sample, Hazel answered/ }).length).toBe(1);
+    expect(screen.getAllByRole("link", { name: /^Marco Example(, new)?, in your contacts/ }).length).toBe(2);
+    expect(screen.getAllByRole("link", { name: /^Priya Sample(, new)?, Hazel answered/ }).length).toBe(1);
   });
 
   it("shows the contact on the call and what the caller said", async () => {
@@ -106,6 +106,15 @@ describe("contacts", () => {
     expect(within(article).getByRole("heading", { name: "Sam Testwell", level: 1 })).toBeInTheDocument();
     expect(within(article).getByText(/In your contacts/)).toHaveTextContent("In your contacts, said they were S Testwell");
     expect(within(article).queryByRole("button", { name: "Save contact" })).not.toBeInTheDocument();
+  });
+
+  it("lists a repeat caller's other calls on the call", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await listShown();
+    await user.click(screen.getAllByRole("link", { name: /Marco Example, in your contacts, You answered/ })[0] as HTMLElement);
+    const others = await screen.findByRole("region", { name: "1 other call from this number" });
+    expect(within(others).getByRole("link", { name: /Dental office wants their booking site rebuilt/ })).toBeInTheDocument();
   });
 
   it("saves an unknown caller to the contacts from the call", async () => {
@@ -169,12 +178,12 @@ describe("new calls", () => {
   it("counts new voicemail on the tab and clears a call once it is opened", async () => {
     const user = userEvent.setup();
     renderApp();
-    await screen.findAllByRole("link", { name: /^New: L Demowski/ }, { timeout: 4000 });
+    await screen.findAllByRole("link", { name: /^L Demowski, new/ }, { timeout: 4000 });
     expect(tabs().getByRole("link", { name: "Voicemail, 2 new" })).toBeInTheDocument();
-    await user.click(screen.getByRole("link", { name: /^New: L Demowski/ }));
+    await user.click(screen.getByRole("link", { name: /^L Demowski, new/ }));
     await screen.findByRole("article");
     expect(await tabs().findByRole("link", { name: "Voicemail, 1 new" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /^L Demowski/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^L Demowski, Voicemail/ })).toBeInTheDocument();
   });
 });
 

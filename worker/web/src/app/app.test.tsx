@@ -23,11 +23,12 @@ function renderApp(api: Api = fakeApi, engine = new DemoEngine()) {
 describe("the Hub", () => {
   it("lists calls newest first, grouped by day, with kinds and flags", async () => {
     renderApp();
-    await screen.findAllByRole("link", { name: /^(New: )?Priya Sample/ });
+    // The first render in a file also loads the modules, so it may take longer than the default wait.
+    await screen.findAllByRole("link", { name: /^Priya Sample/ }, { timeout: 4000 });
     const rows = screen.getAllByRole("link", { name: /, (Hazel answered|You answered|Voicemail|Missed|Blocked),/ });
     expect(rows).toHaveLength(18);
-    expect(rows[0]).toHaveAccessibleName(/^(New: )?Priya Sample, Hazel answered/);
-    expect(rows[2]).toHaveAccessibleName(/^(New: )?Dana Fictive, Voicemail/);
+    expect(rows[0]).toHaveAccessibleName(/^Priya Sample(, new)?, Hazel answered/);
+    expect(rows[2]).toHaveAccessibleName(/^Dana Fictive(, new)?, Voicemail/);
     expect(screen.getByRole("heading", { name: "Today", level: 2 })).toBeInTheDocument();
     expect(screen.getAllByText("Sales pitch").length).toBeGreaterThan(0);
   });

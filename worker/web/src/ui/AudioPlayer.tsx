@@ -90,7 +90,7 @@ export function AudioPlayer({ src, label, knownSecs, onPlay: played }: { src: st
           <button
             type="button"
             className="speed num"
-            aria-label={`Playback speed ${speed} times`}
+            aria-label={`${speed}x playback speed`}
             onClick={() => {
               const next = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length] ?? 1;
               setSpeed(next);

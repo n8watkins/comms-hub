@@ -108,7 +108,7 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0006, and 0008, is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0006, 0008 and 0009 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
 
@@ -422,7 +422,7 @@ The inbox preview line is the line, "Flagged: ..." when there are flags, the out
 - Summary email, once per assistant call (claimed in `insights`).
   The subject is `<Caller type>: <Name> (<Organization>) <very short gist>`, cut at a word boundary to about 70 characters, with a flag prefix for block-first, crisis and official calls.
   A call where nobody spoke gets "No message: silent call from <number>", says what happened, and shows only the number actions.
-- Voicemail email, once per saved voicemail of two seconds or more (claimed in `calls.voicemail_claimed_at`), with why it was voicemail when that says more than the outcome, "What they said" when a transcript is supplied, and "Listen to the message." as the next step with the number actions.
+- Voicemail email, once per saved voicemail of two seconds or more (claimed in `calls.voicemail_claimed_at`), with why it was voicemail when that says more than the outcome, "What they said" when `VOICEMAIL_TRANSCRIPTION` is on (see "Voicemail transcripts"), and "Listen to the message." as the next step with the number actions.
 - Spending-limit email, once per period (claimed in `limit_alerts`), with "All lines" in place of the brand.
 - Hold-expired email, once per cron run that expired holds (each hold is claimed by an atomic status change), with a panel per hold, a `tel:` Call back button and "Open in call history" for each call.
   It has no Block or Send to voicemail: these are people the owner chose to meet.
@@ -471,6 +471,60 @@ If every try fails, the event is still answered 200 and the failure is stored; t
 
 Audio is kept for 90 days by an R2 lifecycle rule on the prefix `recordings/` (created in the deploy order below); transcripts, summaries and call rows are kept.
 After 90 days the call page shows the transcript and says there is no recording.
+
+### Voicemail transcripts
+
+Off by default: `VOICEMAIL_TRANSCRIPTION` is `off` in `wrangler.jsonc`, and then nothing is transcribed, nothing is written and nothing is billed.
+With `on`, every saved voicemail of two seconds or more gets its words under "What they said" in the voicemail email and on the call page (`src/transcribe.ts`).
+
+How it runs:
+
+1. `call.recording.saved` for a voicemail is answered and the call hung up as always; then, in the background, the audio is copied into R2 and the transcription starts.
+2. The transcription claims the call (`calls.voicemail_transcript_status` becomes `pending`), so a redelivered or concurrent event never transcribes twice.
+3. It waits for the R2 copy, reads the audio from R2 and sends it to Workers AI, model `@cf/openai/whisper-large-v3-turbo`, with `vad_filter` on so silence is not turned into invented words.
+4. The text is tidied (one paragraph, at most 5,000 characters) and stored in `calls.voicemail_transcript` with status `ready`; no words gives `empty`, and any error gives `failed`.
+5. The voicemail email is claimed first, as before, and then waits for the transcript for at most 6 seconds (`TRANSCRIPT_WAIT_MS`).
+   In time, the email shows the words and a Read transcript button.
+   Late, it says "The transcript is not ready yet. Listen to the message instead." and goes out anyway; the call page shows the words once they are stored.
+   Failed or empty, the email and the page show no block, only Listen.
+
+A failure never reaches the call or the email: every step catches its own errors and logs `voicemail_transcript_failed`.
+A run that stops part way (the Worker is cut off) leaves `pending`; after 5 minutes that counts as no transcript, and a later event for the call may claim it again.
+The text is untrusted (it is what a caller said) and is escaped wherever it is shown.
+The model page on Cloudflare lists the model as zero data retention.
+
+The owner API's call detail should expose it as `voicemail_transcript`, the value of `voicemailTranscriptOf(row)` from `src/transcribe.ts`: `{ "status": "ready", "text": "..." }`, `{ "status": "pending" }` or `null`.
+The owner API lives on the Hub web app branch (`src/api/history.ts`); when the branches meet, add `c.voicemail_transcript, c.voicemail_transcript_status, c.voicemail_transcript_at` to its `SELECT` and that field to `CallDetail`.
+
+#### What it costs
+
+Prices from the providers' pricing pages and API reference on 2026-12-01.
+
+| Option | Price | A 2-minute voicemail | 100 voicemails of 2 minutes a month |
+| --- | --- | --- | --- |
+| Workers AI `whisper-large-v3-turbo` (chosen) | $0.0005 per audio minute (46.63 neurons per minute, at $0.011 per 1,000 neurons) | about 93 neurons, $0.001 | about 9,300 neurons, $0.10 |
+| Telnyx `record_start` with `transcription: true`, engine `B` (Telnyx STT) | $0.015 per minute (one Telnyx page and a support article say $0.025) | $0.03 | $3.00 |
+| Same, engine `A` (Google STT, the default) | $0.017 per minute | $0.034 | $3.40 |
+| Same, engine `deepgram/nova-3` | $0.005 per minute | $0.01 | $1.00 |
+
+Workers AI also includes 10,000 neurons a day at no charge.
+One day's voicemails would have to pass about 214 minutes before any of them is billed, so at 100 voicemails a month the expected bill is $0 as long as nothing else on the account uses Workers AI; the $0.10 above is the price with no allowance at all.
+Voicemails are capped at 120 seconds (`VOICEMAIL_MAX_SECONDS`), so one voicemail never costs more than the 2-minute figure.
+The Telnyx recording itself ($0.002 per minute) is paid either way.
+
+Why not Telnyx's own transcription: it costs 10 to 34 times more per minute, it arrives as a separate event (`call.recording.transcription.saved`) whose payload the API reference does not describe, and switching it on means changing `record_start` on the live call path, which is the one place a transcript failure must never touch.
+If Whisper's words turn out poor on phone audio, Workers AI also offers Deepgram Nova-3 (`@cf/deepgram/nova-3`, $0.0052 per audio minute); only `TRANSCRIBE_MODEL` and the input shape in `whisper()` would change.
+
+#### Switching it on
+
+1. Apply migration 0009 (step 7 of the deploy order).
+2. Set `VOICEMAIL_TRANSCRIPTION` to `on` in `wrangler.jsonc` and deploy (step 8).
+   The `AI` binding is already in `wrangler.jsonc`; no secret and no dashboard step is needed.
+3. Check `transcription_config: true` in `/health/deep`.
+4. Leave a voicemail (see "Test with real calls") and watch for `voicemail_transcribed` in `npx wrangler tail`.
+5. Watch the use in the Cloudflare dashboard under Workers AI.
+
+To switch it off, set it back to `off` and deploy; stored transcripts stay and still show.
 
 ## Routes
 
@@ -558,6 +612,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0005_contacts_calendar.sql` | `contacts_cache`, `google_state`, `bookings`, `contact_suggestions`, `oauth_states`, `call_tool_state`. |
 | `0006_call_flags.sql` | `insight_flags` (one row per flag); adds `insights.ended_by`. |
 | `0008_voicemail_list_caller_checks.sql` | `voicemail_numbers` (the voicemail list); adds `calls.caller_attestation` and `caller_attestation_validated` (the carrier's verdict), and `contact_suggestions.job_title` and `callback_phone`. (0007 is the Hub web app's, on its own branch.) |
+| `0009_voicemail_transcript.sql` | Adds `calls.voicemail_transcript`, `voicemail_transcript_status` (`pending`, `ready`, `empty` or `failed`) and `voicemail_transcript_at`, all NULL while voicemail transcripts are off. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -575,6 +630,7 @@ A missing or unusable value falls back to its default and is logged.
 | `ASSISTANT_CENTS_PER_MINUTE` | `5.7` | Estimated cost of one assistant minute, US cents. |
 | `DAILY_LIMIT_CENTS`, `MONTHLY_LIMIT_CENTS` | `300`, `2500` | Spending limits, US cents. |
 | `RING_MODE` | `off` | `off`, `app`, `app_then_cell` or `cell`. Anything else is `off`. |
+| `VOICEMAIL_TRANSCRIPTION` | `off` | `on` writes each voicemail's words into its email and call page with Workers AI; anything else is `off`. Costs money past the daily free allowance: see "Voicemail transcripts". |
 | `RING_APP_SECS`, `RING_CELL_SECS` | `15`, `20` | How long each phone rings, 5 to 45. Keep the cell shorter than its carrier's voicemail delay. |
 | `QUIET_START`, `QUIET_END` | `21:00`, `08:00` | No ringing in this window, America/Los_Angeles, 24-hour. Equal values mean never quiet. |
 | `DND` | `off` | `on` skips ringing always. |
@@ -633,6 +689,7 @@ To remove a secret, use `npx wrangler secret delete <NAME>`.
 | `DB` | D1 database `comms-hub-calls`. |
 | `RECORDINGS` | R2 bucket `comms-hub-recordings` (90-day lifecycle rule on `recordings/`). |
 | `EMAIL` | Cloudflare Email Sending. |
+| `AI` | Workers AI, for voicemail transcripts. Used only while `VOICEMAIL_TRANSCRIPTION` is `on`; marked `remote` because Workers AI always runs on Cloudflare. |
 
 The failover Worker has its own: `STATE` (KV namespace `comms-hub-failover-state`) and `EMAIL`.
 
@@ -646,7 +703,8 @@ npm run typecheck
 npm run lint
 ```
 
-Tests run inside the Workers runtime with local D1 databases and R2, a fake Telnyx API and a fake Google, so they need no network and no secrets.
+Tests run inside the Workers runtime with local D1 databases and R2, a fake Telnyx API, a fake Google and a fake Workers AI, so they need no network and no secrets.
+`vitest.config.ts` sets `remoteBindings: false`, so the `AI` binding never opens a connection to the Cloudflare account during tests.
 `test/seams.test.ts` drives whole calls across the three features (a call the owner answers, a call that falls through to the assistant, the tools on every route, the cron jobs).
 `npm run dev` starts the Worker locally on port 8790.
 
@@ -665,7 +723,7 @@ The Worker is already live with migrations 0001 and 0002; skip a step whose resu
 5. Create the failover Worker's KV namespace (skip if `../failover/wrangler.jsonc` already has a real id): `npx wrangler kv namespace create comms-hub-failover-state`.
 6. Fill the placeholders and commit them: the printed KV id into `kv_namespaces[0].id` in `../failover/wrangler.jsonc`, and this Worker's address into `vars.MAIN_URL` there.
    `database_id` in `wrangler.jsonc` is already the live database.
-7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (0003 to 0006, then 0008, in order).
+7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (0003 to 0006, then 0008 and 0009, in order).
    The running code keeps working against the new schema.
    Check with `npx wrangler d1 migrations list comms-hub-calls --remote`: nothing left to apply.
 8. Deploy this Worker with its secrets: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (from the repository root).
@@ -727,6 +785,10 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
   One voicemail email must arrive with the reason and Listen.
   Hang up without speaking after the beep: no email.
   Put the real id back.
+- Voicemail transcript (only with `VOICEMAIL_TRANSCRIPTION` `on`): leave a voicemail of about 20 seconds with a name and a callback number.
+  The email must arrive within a few seconds of hanging up, with "What they said" holding the words (or "not ready yet"), and the call page must show them.
+  `SELECT voicemail_transcript_status, voicemail_transcript_at FROM calls ORDER BY received_at DESC LIMIT 1` says `ready`; the log line `voicemail_transcribed` gives the time Whisper took (`ms`).
+  Leave a full 2-minute message once and check the email still came within a few seconds.
 - Call page: press Read transcript, then go back and press Listen: the page opens on each section, outlined, and the audio plays and seeks.
   Open the link with one character changed: a plain 403.
 - Recording copy: `SELECT call_session_id, size_bytes, stored_at, attempts, last_error FROM call_recordings ORDER BY created_at DESC LIMIT 5` shows the copies and any failure.

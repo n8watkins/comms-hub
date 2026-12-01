@@ -1,7 +1,7 @@
 {
   "name": "N8 Builds Receptionist",
   "model": "zai-org/GLM-5.3-Flash",
-  "greeting": "Hi, you've reached Nathan Watkins. I'm Juno, his AI assistant, on a recorded line. How can I help?",
+  "greeting": "Hi, you've reached Nathan Watkins. I'm Hazel, his AI assistant, on a recorded line. How can I help?",
   "enabled_features": ["telephony"],
   "voice_settings": {
     "voice": "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877",

@@ -1,0 +1,30 @@
+{
+  "name": "N8 Builds Receptionist",
+  "model": "zai-org/GLM-5.3-Flash",
+  "greeting": "Hi, you've reached Nathan Watkins at N8 Builds. I'm his AI assistant, and this call is recorded. He can't take your call right now, but I can take a message or help set up a time to talk. Who am I speaking with?",
+  "enabled_features": ["telephony"],
+  "voice_settings": {
+    "voice": "Telnyx.Ultra.1242fb95-7ddd-44ac-8a05-9e8a22a6137d"
+  },
+  "transcription": {
+    "model": "deepgram/flux",
+    "language": "en"
+  },
+  "telephony_settings": {
+    "time_limit_secs": 600,
+    "user_idle_timeout_secs": 45,
+    "recording_settings": {
+      "enabled": true,
+      "channels": "dual",
+      "format": "mp3"
+    }
+  },
+  "tools": [
+    {
+      "type": "hangup",
+      "hangup": {
+        "description": "End the call after the message is confirmed and you have said goodbye."
+      }
+    }
+  ]
+}

@@ -113,6 +113,8 @@ function Shell() {
   const hasBar = calling.call !== null && calling.call.phase !== "ringing_in";
 
   useEffect(() => {
+    // The preview keeps its one title ("Comms Hub Preview"), which its host shows.
+    if (__PREVIEW__) return;
     document.title = view.name === "calls" ? "Comms Hub" : `${TITLES[view.name]}, Comms Hub`;
   }, [view.name]);
 

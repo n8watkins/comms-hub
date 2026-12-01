@@ -125,9 +125,29 @@ describe("the Hub", () => {
     await user.type(await screen.findByLabelText("Device name"), "Test phone");
     await user.click(screen.getByRole("button", { name: "Create token" }));
     const box = await screen.findByText(/Token for Test phone/);
-    expect(box.closest(".token-box")?.querySelector("code")?.textContent).toMatch(/^chd_[A-Za-z0-9_-]{43}$/);
+    // The test data comes from the preview's fake API, whose tokens say they are fake.
+    expect(box.closest(".token-box")?.querySelector("code")?.textContent).toMatch(/^chd_PREVIEW_FAKE_[A-Za-z0-9_-]{27}$/);
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByText(/Token for Test phone/)).not.toBeInTheDocument();
+  });
+
+  it("falls back to selecting the number when the clipboard refuses", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("NotAllowedError")) }, configurable: true });
+    window.history.replaceState(null, "", "/call/demo-0001-recruiter");
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: "Copy number" }));
+    expect(await screen.findByText(/Copying is blocked here/)).toBeInTheDocument();
+    const input = screen.getByLabelText("Number");
+    expect(input).toHaveValue("(213) 555-0142");
+    expect(input).toHaveFocus();
+  });
+
+  it("does not add the catch-all caller type to a row", async () => {
+    renderApp();
+    const row = await screen.findByRole("link", { name: /^Records Office/ });
+    expect(within(row).getByText("Hazel answered")).toBeInTheDocument();
+    expect(within(row).queryByText(/answered, call/)).not.toBeInTheDocument();
   });
 
   it("shows a not-found screen for an unknown address", async () => {

@@ -1,14 +1,15 @@
 // Settings: one dialog with sections. The line's state is read-only here (it is configured on the
 // server); device tokens, sound and theme are managed here.
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import type { Device, LineStatus } from "../api/types";
 import { clearCache, useResource } from "../app/data";
 import { useCalling, useHub } from "../app/hub";
 import type { DemoEngine } from "../calling/demo";
 import type { CallingEngine } from "../calling/types";
 import { ago, dollars, fullTime } from "../lib/format";
-import { closeSettings, openSettings, type SettingsSection } from "../lib/router";
+import { COPY_BLOCKED, copyText, selectText } from "../lib/copy";
+import { closeSettings, go, openSettings, type SettingsSection } from "../lib/router";
 import { applyTheme, readTheme, type Theme } from "../lib/theme";
 import { capitalize } from "../lib/words";
 import { Notice } from "../ui/bits";
@@ -23,7 +24,17 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "account", label: "Account" },
 ];
 
-export const SIGN_OUT_URL = "/cdn-cgi/access/logout";
+/** Cloudflare Access ends the session at this path on the app's own hostname. The preview has no session. */
+export const SIGN_OUT_URL = __PREVIEW__ ? "#calls" : "/cdn-cgi/access/logout";
+
+/** Sign out: clears what this device keeps; in the preview it simply returns to Calls. */
+export function signOut(e: MouseEvent): void {
+  clearCache();
+  if (!__PREVIEW__) return;
+  e.preventDefault();
+  closeSettings();
+  go({ name: "calls", filter: "all" });
+}
 
 /** The preview's simulated engine can show an incoming call on request. */
 function isDemo(engine: CallingEngine): engine is DemoEngine {
@@ -180,7 +191,8 @@ function DevicesSection() {
   const [created, setCreated] = useState<{ device: Device; token: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"idle" | "copied" | "blocked">("idle");
+  const tokenRef = useRef<HTMLElement>(null);
   const signedInByDevice = session.status === "ready" && session.session.signedInAs.kind === "device";
 
   const create = (e: FormEvent) => {
@@ -228,29 +240,37 @@ function DevicesSection() {
       {created ? (
         <div className="token-box" role="status" style={{ marginBottom: 16 }}>
           <strong>Token for {created.device.name}</strong>
-          <span>Copy it now. It is shown only once; the server keeps only a fingerprint.</span>
-          <code>{created.token}</code>
+          {__PREVIEW__ ? (
+            <span className="fake-mark">Preview: a made-up token. It works nowhere.</span>
+          ) : (
+            <span>Copy it now. It is shown only once; the server keeps only a fingerprint.</span>
+          )}
+          <code ref={tokenRef}>{created.token}</code>
           <div style={{ display: "flex", gap: 8 }}>
             <button
               type="button"
               className="btn btn-primary"
               onClick={() => {
-                void navigator.clipboard?.writeText(created.token).then(() => setCopied(true));
+                void copyText(created.token).then((ok) => {
+                  setCopied(ok ? "copied" : "blocked");
+                  if (!ok) selectText(tokenRef.current);
+                });
               }}
             >
-              <Icon name={copied ? "check" : "copy"} size={18} /> {copied ? "Copied" : "Copy token"}
+              <Icon name={copied === "copied" ? "check" : "copy"} size={18} /> {copied === "copied" ? "Copied" : "Copy token"}
             </button>
             <button
               type="button"
               className="btn"
               onClick={() => {
                 setCreated(null);
-                setCopied(false);
+                setCopied("idle");
               }}
             >
               Done
             </button>
           </div>
+          {copied === "blocked" ? <p role="alert">{COPY_BLOCKED}</p> : null}
         </div>
       ) : signedInByDevice ? (
         <Notice>New device tokens are created from the Hub in a browser.</Notice>
@@ -360,7 +380,11 @@ function AccountSection() {
       <h3 id="sec-account" className="section-title">
         Account
       </h3>
-      <p className="section-lede">The Hub is protected by Cloudflare Access; only your address can open it.</p>
+      <p className="section-lede">
+        {__PREVIEW__
+          ? "This is a preview with made-up calls. The real app signs in with Google through Cloudflare Access, and only your address can open it."
+          : "The Hub is protected by Cloudflare Access; only your address can open it."}
+      </p>
       <dl className="kv" style={{ marginBottom: 18 }}>
         <dt>Signed in as</dt>
         <dd>{who ? (who.kind === "access" ? who.email : `Device: ${who.name}`) : "Unknown"}</dd>
@@ -371,9 +395,7 @@ function AccountSection() {
         <a
           className="btn btn-danger"
           href={SIGN_OUT_URL}
-          onClick={() => {
-            clearCache();
-          }}
+          onClick={signOut}
         >
           <Icon name="signOut" size={18} /> Sign out
         </a>

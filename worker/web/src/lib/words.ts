@@ -18,6 +18,16 @@ export function kindLabel(kind: CallKind, assistant: string): string {
   }
 }
 
+/**
+ * The kind with the caller type, "Hazel answered, recruiter". The catch-all type ("other", labeled
+ * "Call") says nothing, so it is left out: "Hazel answered".
+ */
+export function kindWithType(call: Pick<CallListItem, "kind" | "callerType" | "callerTypeLabel">, assistant: string): string {
+  const kind = kindLabel(call.kind, assistant);
+  if (call.kind !== "assistant" || !call.callerTypeLabel || call.callerType === "other") return kind;
+  return `${kind}, ${call.callerTypeLabel.toLowerCase()}`;
+}
+
 export function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

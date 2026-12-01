@@ -1,6 +1,10 @@
 // A small router: the URL is the state (view, filter, open call, open settings), so reload, share and
-// Back restore what the owner saw. Opening a view pushes; changing a filter replaces. The preview build
-// keeps the route in the hash, because a single file has no server to answer other paths.
+// Back restore what the owner saw. Opening a view pushes; changing a filter replaces.
+//
+// The preview build runs inside a host frame that passes only plain hash names to and from its address
+// bar (`#calls`, `#call-demo-0001`): letters, digits and hyphens, never a path or a query. There the
+// route is such a name, read from `location.hash` on load and on `hashchange`, and the settings dialog
+// is kept in memory instead of the address.
 
 import { useSyncExternalStore } from "react";
 import type { CallFilter } from "../api/types";
@@ -23,16 +27,9 @@ export interface Route {
 const FILTERS: CallFilter[] = ["all", "missed", "voicemail", "assistant", "human", "blocked", "flagged"];
 const SECTIONS: SettingsSection[] = ["line", "calling", "devices", "display", "account"];
 
-const useHash = __PREVIEW__;
+const preview = __PREVIEW__;
 
-function currentLocation(): { path: string; query: URLSearchParams } {
-  if (useHash) {
-    const raw = window.location.hash.replace(/^#/, "") || "/";
-    const [path = "/", query = ""] = raw.split("?");
-    return { path, query: new URLSearchParams(query) };
-  }
-  return { path: window.location.pathname, query: new URLSearchParams(window.location.search) };
-}
+// -- Paths (the real app) ----------------------------------------------------------------------------
 
 export function parseRoute(path: string, query: URLSearchParams): Route {
   const s = query.get("settings");
@@ -51,7 +48,7 @@ export function parseRoute(path: string, query: URLSearchParams): Route {
   return { view, settings };
 }
 
-export function hrefFor(view: View, settings: SettingsSection | null = null): string {
+export function pathFor(view: View, settings: SettingsSection | null = null): string {
   const query = new URLSearchParams();
   let path = "/";
   switch (view.name) {
@@ -77,19 +74,65 @@ export function hrefFor(view: View, settings: SettingsSection | null = null): st
   }
   if (settings) query.set("settings", settings);
   const q = query.toString();
-  const url = q ? `${path}?${q}` : path;
-  return useHash ? `#${url}` : url;
+  return q ? `${path}?${q}` : path;
 }
+
+// -- Hash names (the preview) ------------------------------------------------------------------------
+
+/** A view from a plain hash name; an empty hash is the call list. */
+export function parseHashName(hash: string): View {
+  const name = hash.replace(/^#/, "");
+  if (name === "" || name === "calls") return { name: "calls", filter: "all" };
+  const filter = /^calls-([a-z]+)$/.exec(name)?.[1];
+  if (filter && FILTERS.includes(filter as CallFilter)) return { name: "calls", filter: filter as CallFilter };
+  const call = /^call-([A-Za-z0-9][A-Za-z0-9-]{0,99})$/.exec(name)?.[1];
+  if (call) return { name: "call", id: call };
+  if (name === "voicemail" || name === "blocked") return { name };
+  if (name === "keypad") return { name: "keypad", number: "" };
+  return { name: "notFound" };
+}
+
+/** The plain hash name of a view: letters, digits and hyphens only. */
+export function hashNameFor(view: View): string {
+  switch (view.name) {
+    case "calls":
+      return view.filter === "all" ? "#calls" : `#calls-${view.filter}`;
+    case "call":
+      return `#call-${view.id.replace(/[^A-Za-z0-9-]/g, "-")}`;
+    case "voicemail":
+    case "blocked":
+    case "keypad":
+      return `#${view.name}`;
+    case "notFound":
+      return "#calls";
+  }
+}
+
+/** The link for a view: a path in the app, a hash name in the preview. */
+export function hrefFor(view: View, settings: SettingsSection | null = null): string {
+  return preview ? hashNameFor(view) : pathFor(view, settings);
+}
+
+// -- The store -----------------------------------------------------------------------------------
 
 const listeners = new Set<() => void>();
 let snapshot: Route | null = null;
 let snapshotKey = "";
+/** The preview keeps the open settings section here, never in the address. */
+let previewSettings: SettingsSection | null = null;
+
+/** Lets the preview's screenshot runner open settings on load (the address cannot carry it). */
+if (preview && typeof window !== "undefined") {
+  const start = (window as unknown as { __HUB_START?: { settings?: SettingsSection } }).__HUB_START;
+  if (start?.settings && SECTIONS.includes(start.settings)) previewSettings = start.settings;
+}
 
 function read(): Route {
-  const { path, query } = currentLocation();
-  const key = `${path}?${query.toString()}`;
+  const key = preview ? `${window.location.hash}|${previewSettings ?? ""}` : `${window.location.pathname}${window.location.search}`;
   if (!snapshot || key !== snapshotKey) {
-    snapshot = parseRoute(path, query);
+    snapshot = preview
+      ? { view: parseHashName(window.location.hash), settings: previewSettings }
+      : parseRoute(window.location.pathname, new URLSearchParams(window.location.search));
     snapshotKey = key;
   }
   return snapshot;
@@ -117,11 +160,13 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
     window.addEventListener("popstate", onPop);
+    if (preview) window.addEventListener("hashchange", emit);
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
       window.removeEventListener("popstate", onPop);
+      if (preview) window.removeEventListener("hashchange", emit);
     }
   };
 }
@@ -131,10 +176,9 @@ export function useRoute(): Route {
 }
 
 export function navigate(href: string, opts: { replace?: boolean } = {}): void {
-  const target = useHash ? href.replace(/^#?/, "#") : href;
-  if (opts.replace) window.history.replaceState(null, "", target);
+  if (opts.replace) window.history.replaceState(null, "", href);
   else {
-    window.history.pushState(null, "", target);
+    window.history.pushState(null, "", href);
     pushed += 1;
   }
   emit();
@@ -148,6 +192,11 @@ export function go(view: View, opts: { replace?: boolean; settings?: SettingsSec
 let settingsPushed = false;
 
 export function openSettings(section: SettingsSection = "line"): void {
+  if (preview) {
+    previewSettings = section;
+    emit();
+    return;
+  }
   const route = read();
   if (route.settings === null) settingsPushed = true;
   navigate(hrefFor(route.view, section), { replace: route.settings !== null });
@@ -155,6 +204,11 @@ export function openSettings(section: SettingsSection = "line"): void {
 
 /** Closes settings. When the app opened it, Back is used, so the history has no extra entry. */
 export function closeSettings(): void {
+  if (preview) {
+    previewSettings = null;
+    emit();
+    return;
+  }
   const route = read();
   if (route.settings === null) return;
   if (settingsPushed) {

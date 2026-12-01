@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -19,6 +19,24 @@ function previewHtml(): Plugin {
       return html
         .replace('<script src="/theme-init.js"></script>', `<script>${themeInit}</script>`)
         .replace(/\s*<link rel="(manifest|icon|apple-touch-icon)"[^>]*>/g, "");
+    },
+  };
+}
+
+/**
+ * After the single file is written, it becomes the fragment the preview's host wraps (scripts/fragment.mjs):
+ * no doctype, html, head, body, charset or viewport; the title "Comms Hub Preview" and the meta tags first.
+ */
+function previewFragment(): Plugin {
+  return {
+    name: "hub-preview-fragment",
+    apply: "build",
+    enforce: "post",
+    async closeBundle() {
+      const { toFragment } = await import("./scripts/fragment.mjs");
+      const file = fileURLToPath(new URL("./dist-preview/index.html", import.meta.url));
+      const html = readFileSync(file, "utf8");
+      writeFileSync(file, toFragment(html, { title: "Comms Hub Preview", metas: ['<meta name="claude:viewport-fit-sides" content="cover">'] }));
     },
   };
 }
@@ -49,7 +67,7 @@ function previewAudio(preview: boolean): Plugin {
 export default defineConfig(({ mode }) => {
   const preview = mode === "preview";
   return {
-    plugins: [react(), previewAudio(preview), ...(preview ? [previewHtml(), viteSingleFile({ removeViteModuleLoader: true })] : [])],
+    plugins: [react(), previewAudio(preview), ...(preview ? [previewHtml(), viteSingleFile({ removeViteModuleLoader: true }), previewFragment()] : [])],
     define: { __PREVIEW__: JSON.stringify(preview) },
     // The preview file has no public/ next to it; its icons are not needed.
     publicDir: preview ? false : "public",

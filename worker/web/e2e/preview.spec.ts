@@ -1,0 +1,142 @@
+// The single-file preview (dist-preview/index.html, built by `npm run e2e` first), wrapped in a page
+// the way its host wraps it. Checks what only the preview has (plain hash routes, the fragment shape,
+// preview wording) and layout that needs simulated calling (the in-call bar on a phone held sideways).
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+
+const dir = resolve(import.meta.dirname, "../dist-preview");
+const harness = resolve(dir, "harness-e2e.html");
+
+test.beforeAll(() => {
+  const fragment = readFileSync(resolve(dir, "index.html"), "utf8");
+  writeFileSync(
+    harness,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>${fragment}</body></html>`,
+  );
+});
+
+async function open(page: Page, hash = "calls", start: Record<string, string> = {}, setup?: () => void): Promise<void> {
+  await page.addInitScript((s) => {
+    (window as unknown as { __HUB_START: unknown }).__HUB_START = s;
+  }, start);
+  if (setup) await page.addInitScript(setup);
+  await page.goto(`${pathToFileURL(harness).href}#${hash}`);
+}
+
+async function dial(page: Page, digits: string): Promise<void> {
+  for (const d of digits) await page.getByRole("button", { name: d === "0" ? "0, hold for plus" : d, exact: true }).click();
+}
+
+/** True when the element's whole box is inside the viewport and it is the topmost thing at its center. */
+async function reachable(page: Page, locator: ReturnType<Page["locator"]>): Promise<boolean> {
+  const box = await locator.boundingBox();
+  const vp = page.viewportSize();
+  if (!box || !vp) return false;
+  const inside = box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + 0.5 && box.y + box.height <= vp.height + 0.5;
+  const onTop = await locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit !== null && (hit === el || el.contains(hit));
+  });
+  return inside && onTop;
+}
+
+test.describe("preview build", () => {
+  test.skip(({ viewport }) => (viewport?.width ?? 0) >= 1024, "phone layouts only");
+
+  test("is a fragment for its host: no document wrapper, title and meta first", () => {
+    const html = readFileSync(resolve(dir, "index.html"), "utf8");
+    expect(html.startsWith("<title>Comms Hub Preview</title>\n<meta")).toBe(true);
+    expect(html).toContain('<meta name="claude:viewport-fit-sides" content="cover">');
+    expect(html).not.toMatch(/<!doctype|<html[\s>]|<head[\s>]|<body[\s>]|<meta charset|name="viewport"/i);
+    expect(html).not.toMatch(/(src|href)="https?:/);
+  });
+
+  test("routes on plain hash names and keeps settings out of the address", async ({ page }) => {
+    await open(page, "calls");
+    await expect(page.getByRole("link", { name: /^Priya Sample, Hazel answered/ })).toBeVisible();
+    await page.getByRole("navigation", { name: "Main" }).last().getByRole("link", { name: "Voicemail" }).click();
+    await expect(page).toHaveURL(/#voicemail$/);
+    await page.getByRole("navigation", { name: "Main" }).last().getByRole("link", { name: "Calls" }).click();
+    await page.getByRole("link", { name: /^Priya Sample, Hazel answered/ }).click();
+    await expect(page).toHaveURL(/#call-demo-0001-recruiter$/);
+    expect(new URL(page.url()).hash).toMatch(/^#[A-Za-z0-9-]+$/);
+    await page.locator(".avatar-btn:visible").first().click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(page).toHaveURL(/#call-demo-0001-recruiter$/);
+    await page.getByRole("button", { name: "Close settings" }).click();
+    // The host may set the hash from its own address bar.
+    await page.evaluate(() => {
+      window.location.hash = "blocked";
+    });
+    await expect(page.getByRole("heading", { name: "3 numbers" })).toBeVisible();
+  });
+
+  test("opens straight onto a call from its hash name", async ({ page }) => {
+    await open(page, "call-demo-0002-voicemail");
+    await expect(page.getByRole("heading", { level: 1, name: "Dana Fictive" })).toBeVisible();
+  });
+
+  test("Sign out in the preview returns to Calls, and Account says it is a preview", async ({ page }) => {
+    await open(page, "voicemail", { settings: "account" });
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expect(dialog.getByText(/This is a preview with made-up calls\. The real app signs in with Google through Cloudflare Access/)).toBeVisible();
+    await dialog.getByRole("link", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/#calls$/);
+    await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
+  });
+
+  test("marks the made-up device token as fake", async ({ page }) => {
+    await open(page, "calls", { settings: "devices" });
+    await page.getByLabel("Device name").fill("Test phone");
+    await page.getByRole("button", { name: "Create token" }).click();
+    await expect(page.getByText("Preview: a made-up token. It works nowhere.")).toBeVisible();
+    await expect(page.locator(".token-box code")).toHaveText(/^chd_PREVIEW_FAKE_/);
+  });
+
+  test("when the clipboard refuses, Copy number selects the number and says why", async ({ page }) => {
+    await open(page, "call-demo-0001-recruiter", {}, () => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("blocked")) }, configurable: true });
+    });
+    await page.getByRole("button", { name: "Copy number" }).click();
+    await expect(page.getByText("Copying is blocked here.", { exact: false })).toBeVisible();
+    const input = page.getByLabel("Number", { exact: true });
+    await expect(input).toHaveValue("(213) 555-0142");
+    expect(await input.evaluate((el: HTMLInputElement) => el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0))).toBe("(213) 555-0142");
+  });
+
+  test("the keypad and its Call button fit above the tab bar", async ({ page }) => {
+    await open(page, "keypad");
+    await dial(page, "2135550199");
+    const call = page.getByRole("button", { name: /^Call \(/ });
+    const tabTop = (await page.locator(".tabbar").boundingBox())?.y ?? 0;
+    const box = await call.boundingBox();
+    expect(box && box.y + box.height <= tabTop).toBe(true);
+    expect(await reachable(page, call)).toBe(true);
+    expect(await reachable(page, page.getByRole("button", { name: "#", exact: true }))).toBe(true);
+    // The number shows once: the display, not a second copy under it.
+    await expect(page.getByText("(213) 555-0199")).toHaveCount(0);
+    await expect(page.locator("#dial")).toHaveValue("(213) 555-0199");
+  });
+
+  test("in a call with the keypad open, Hang up and the controls stay on screen", async ({ page }) => {
+    await open(page, "keypad");
+    await dial(page, "2135550199");
+    await page.getByRole("button", { name: /^Call \(/ }).click();
+    const bar = page.getByRole("region", { name: "Current call" });
+    await expect(bar).toContainText(/0:0\d/, { timeout: 6000 });
+    await bar.getByRole("button", { name: "Keypad", exact: true }).click();
+    const vp = page.viewportSize();
+    const barBox = await bar.boundingBox();
+    expect(barBox && vp && barBox.y >= 0 && barBox.y + barBox.height <= vp.height).toBe(true);
+    for (const name of ["Hang up", "Mute", "Keypad"]) {
+      expect(await reachable(page, bar.getByRole("button", { name, exact: true })), name).toBe(true);
+    }
+    await bar.getByRole("button", { name: "Hang up" }).click();
+    await expect(bar).toContainText("Call ended");
+  });
+});

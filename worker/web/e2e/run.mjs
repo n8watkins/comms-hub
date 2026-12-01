@@ -5,8 +5,12 @@
 // closed local port hangs instead of being refused, and Playwright's first "is it already up?" check
 // then waits minutes. Here every check has a short timeout.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { WORKER_PORT } from "./keys.mjs";
+
+// e2e/preview.spec.ts tests the single-file preview, so it is built first (it takes a second).
+const built = spawnSync("npx", ["--no-install", "vite", "build", "--mode", "preview", "--logLevel", "error"], { stdio: "inherit" });
+if (built.status !== 0) process.exit(built.status ?? 1);
 
 const server = spawn("node", ["e2e/server.mjs"], { stdio: ["ignore", "ignore", "inherit"], detached: true });
 const stop = () => {

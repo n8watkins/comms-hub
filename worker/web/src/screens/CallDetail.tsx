@@ -6,7 +6,8 @@ import type { CallDetail as Detail } from "../api/types";
 import { useResource } from "../app/data";
 import { useCalling, useHub } from "../app/hub";
 import { durationWords, formatDuration, formatPhone, fullTime, pacificNote } from "../lib/format";
-import { callerSubtitle, callerTitle, capitalize, kindLabel, tidyName, whyWords } from "../lib/words";
+import { COPY_BLOCKED, copyText, selectText } from "../lib/copy";
+import { callerSubtitle, callerTitle, capitalize, kindWithType, tidyName, whyWords } from "../lib/words";
 import { AudioPlayer } from "../ui/AudioPlayer";
 import { Empty, Flags, KindGlyph } from "../ui/bits";
 import { Icon } from "../ui/icons";
@@ -119,7 +120,7 @@ export function CallDetailPane({ id }: { id: string }) {
   const calling = useCalling();
   const startCall = useStartCall();
   const block = useBlockActions(res.reload);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"idle" | "copied" | "blocked">("idle");
 
   if (!call) {
     return (
@@ -175,8 +176,7 @@ export function CallDetailPane({ id }: { id: string }) {
       <header className="detail-head">
         <span className="eyebrow">
           <KindGlyph kind={call.kind} size={24} />
-          {kindLabel(call.kind, assistant)}
-          {call.callerTypeLabel ? `, ${call.callerTypeLabel.toLowerCase()}` : ""}
+          {kindWithType(call, assistant)}
         </span>
         <h1 id="call-title">{title}</h1>
         {sub ? <p className="who">{sub}</p> : null}
@@ -206,17 +206,26 @@ export function CallDetailPane({ id }: { id: string }) {
             type="button"
             className="btn"
             onClick={() => {
-              void navigator.clipboard?.writeText(formatPhone(call.from)).then(() => {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1600);
+              void copyText(formatPhone(call.from)).then((ok) => {
+                setCopied(ok ? "copied" : "blocked");
+                if (ok) window.setTimeout(() => setCopied("idle"), 1600);
               });
             }}
           >
-            <Icon name={copied ? "check" : "copy"} size={18} /> {copied ? "Copied" : "Copy number"}
+            <Icon name={copied === "copied" ? "check" : "copy"} size={18} /> {copied === "copied" ? "Copied" : "Copy number"}
           </button>
         ) : null}
         {call.summary?.blockFirst && !call.blocked ? null : blockButton}
       </div>
+      {copied === "blocked" && call.from ? (
+        <div className="copy-fallback" role="status">
+          <label htmlFor="copy-number" className="sr-only">
+            Number
+          </label>
+          <input id="copy-number" className="num" readOnly value={formatPhone(call.from)} ref={(el) => selectText(el)} onFocus={(e) => e.currentTarget.select()} />
+          <p>{COPY_BLOCKED}</p>
+        </div>
+      ) : null}
 
       <RouteTrace call={call} />
       {why ? <p className="why" style={{ marginTop: -6, marginBottom: 18 }}>{why}</p> : null}

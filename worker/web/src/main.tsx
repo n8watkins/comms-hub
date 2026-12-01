@@ -17,6 +17,8 @@ async function boot(): Promise<void> {
     api = fakeApi;
     engine = new DemoEngine();
     document.documentElement.style.setProperty("--ribbon", "22px");
+    // The host frame pads the page by the safe-area insets and wants side gutters (see app.css).
+    document.documentElement.classList.add("preview-host");
     (window as unknown as { __hubDemo?: CallingEngine }).__hubDemo = engine;
   } else {
     const { TelnyxEngine } = await import("./calling/telnyx");

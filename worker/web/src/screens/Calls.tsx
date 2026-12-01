@@ -7,7 +7,7 @@ import { useCallList } from "../app/data";
 import { useHub } from "../app/hub";
 import { ago, clockTime, dayHeading, dayKey, durationWords, formatDuration, listTime } from "../lib/format";
 import { go, hrefFor, navigate } from "../lib/router";
-import { callerSubtitle, callerTitle, kindLabel } from "../lib/words";
+import { callerSubtitle, callerTitle, kindLabel, kindWithType } from "../lib/words";
 import { Empty, Flags, KindGlyph, ListSkeleton, Notice } from "../ui/bits";
 import type { IconName } from "../ui/icons";
 
@@ -57,7 +57,7 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
           <strong>{title}</strong>
         </div>
         {sub ? <div className="row-sub">{sub}</div> : null}
-        <span className="row-kind">{call.callerTypeLabel && call.kind === "assistant" ? `${kind}, ${call.callerTypeLabel.toLowerCase()}` : kind}</span>
+        <span className="row-kind">{kindWithType(call, assistant)}</span>
         {call.gist ? <p className="row-gist">{call.gist}</p> : null}
         <Flags flags={call.flags} limit={2} />
       </div>

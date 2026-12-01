@@ -7,7 +7,9 @@
   font-style: normal;
   font-display: swap;
   font-weight: 300 1000;
-  /* Recursive (SIL Open Font License), latin subset with the weight and MONO axes, bundled with the app. */
+  /* Recursive, Copyright 2019 The Recursive Project Authors (github.com/arrowtype/recursive), SIL Open
+     Font License 1.1 (worker/web/LICENSES/Recursive-OFL.txt). Latin subset with the weight and MONO axes,
+     bundled with the app. */
   src: url("../../node_modules/@fontsource-variable/recursive/files/recursive-latin-mono-normal.woff2") format("woff2-variations");
 }
 

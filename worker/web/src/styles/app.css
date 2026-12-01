@@ -150,7 +150,40 @@ a {
 
 /* -- Shell ------------------------------------------------------------------------------------- */
 
-/* --ribbon is the height of the preview build's notice strip (0 in the real app). */
+/* Safe areas and fixed bars.
+   --ribbon      height of the preview build's notice strip (0 in the real app).
+   --host-top, --host-bottom  insets a host frame already pads the page by (the preview's host does;
+                 the real app runs edge to edge as a PWA, so they are 0 there).
+   --tabbar-h    the phone tab bar's height above the bottom inset. */
+:root {
+  --tabbar-h: 59px;
+  --inset-bottom: max(env(safe-area-inset-bottom, 0px), 8px);
+}
+html.preview-host {
+  --host-top: env(safe-area-inset-top, 0px);
+  --host-bottom: env(safe-area-inset-bottom, 0px);
+}
+/* The preview's host frame asks for side gutters on the outer wrapper (it declares viewport-fit-sides). */
+html.preview-host #root {
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+html.preview-host .topbar,
+html.preview-host .pane-head,
+html.preview-host .single-pane,
+html.preview-host .detail {
+  padding-left: 0;
+  padding-right: 0;
+}
+html.preview-host .chips {
+  margin: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+html.preview-host .call-list {
+  padding: 0;
+}
+
 .app {
   min-height: calc(100dvh - var(--ribbon, 0px));
   margin-top: var(--ribbon, 0px);
@@ -160,13 +193,13 @@ a {
 
 .topbar {
   position: sticky;
-  top: var(--ribbon, 0px);
+  top: calc(var(--host-top, 0px) + var(--ribbon, 0px));
   z-index: 20;
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 56px;
-  padding: max(env(safe-area-inset-top), 6px) max(env(safe-area-inset-right), 12px) 6px max(env(safe-area-inset-left), 16px);
+  padding: max(calc(env(safe-area-inset-top, 0px) - var(--host-top, 0px)), 6px) max(env(safe-area-inset-right), 12px) 6px max(env(safe-area-inset-left), 16px);
   background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid transparent;
@@ -258,10 +291,11 @@ a {
 .main {
   flex: 1;
   min-width: 0;
-  padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  /* Clears the fixed tab bar once: a host that already pads the bottom inset is not added again. */
+  padding-bottom: calc(var(--tabbar-h) + var(--inset-bottom) - var(--host-bottom, 0px) + 8px);
 }
 .app.has-callbar .main {
-  padding-bottom: calc(72px + 128px + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--tabbar-h) + var(--inset-bottom) - var(--host-bottom, 0px) + 136px);
 }
 
 .tabbar {
@@ -270,7 +304,7 @@ a {
   z-index: 30;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  padding: 6px max(env(safe-area-inset-right), 6px) max(env(safe-area-inset-bottom), 8px) max(env(safe-area-inset-left), 6px);
+  padding: 6px max(env(safe-area-inset-right), 6px) var(--inset-bottom) max(env(safe-area-inset-left), 6px);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
@@ -1036,6 +1070,11 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   margin: 0 auto;
   padding: 4px 16px 40px;
 }
+/* A notice in a single-column page lines up with the page's title and content. */
+.single-pane > .notice {
+  margin-left: 0;
+  margin-right: 0;
+}
 @media (min-width: 1024px) {
   .single-pane {
     padding: 28px 40px 56px;
@@ -1262,6 +1301,97 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   }
 }
 
+/* Phones held sideways (844 by 390 and similar): a lower tab bar with labels beside the icons, the
+   keypad in two columns (number and Call on the left, keys on the right), and the in-call keypad in
+   two rows of six, so everything fits without scrolling. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  :root {
+    --tabbar-h: 47px;
+  }
+  .tabbar {
+    padding-top: 3px;
+  }
+  .tab {
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0;
+  }
+  .tab-icon {
+    width: 40px;
+    height: 28px;
+  }
+  .topbar {
+    min-height: 48px;
+    padding-bottom: 2px;
+  }
+  .single-pane > .notice {
+    margin-bottom: 4px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .keypad-wrap {
+    max-width: 620px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "display keys"
+      "hint keys"
+      "row keys";
+    grid-template-rows: auto auto 1fr;
+    column-gap: 28px;
+    row-gap: 4px;
+    padding: 0 8px 8px;
+  }
+  .keypad-wrap .dial-display {
+    grid-area: display;
+    align-self: end;
+  }
+  .keypad-wrap .dial-hint {
+    grid-area: hint;
+    display: block;
+    min-height: 19px;
+  }
+  .keypad-wrap .keys {
+    grid-area: keys;
+    gap: 4px 14px;
+  }
+  .keypad-wrap .dial-row {
+    grid-area: row;
+    align-self: start;
+  }
+  .keypad-wrap .key {
+    width: 46px;
+    height: 46px;
+  }
+  .keypad-wrap .key .digit {
+    font-size: 20px;
+  }
+  .keypad-wrap .key .letters {
+    font-size: 8px;
+    min-height: 9px;
+  }
+  .keypad-wrap .call-btn {
+    width: 56px;
+    height: 56px;
+  }
+  .callbar-panel .keys {
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px 8px;
+  }
+  .callbar-panel .key {
+    width: 44px;
+    height: 44px;
+  }
+  .callbar-panel .key .digit {
+    font-size: 20px;
+  }
+  .callbar-panel .dial-hint {
+    display: none;
+  }
+}
+
 /* -- Calling: in-call bar and incoming sheet -------------------------------------------------- */
 
 .callbar {
@@ -1269,9 +1399,13 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   z-index: 35;
   left: 8px;
   right: 8px;
-  bottom: calc(72px + env(safe-area-inset-bottom));
+  bottom: calc(var(--tabbar-h) + var(--inset-bottom) + 6px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  /* The bar never grows past the space above the tab bar: who, Hang up and the controls stay in view,
+     and an open panel (keypad, devices) scrolls inside it. */
+  grid-template-rows: auto auto minmax(0, 1fr);
+  max-height: calc(100dvh - var(--tabbar-h) - var(--inset-bottom) - env(safe-area-inset-top, 0px) - var(--ribbon, 0px) - 18px);
   gap: 8px;
   align-items: center;
   padding: 10px 10px 6px 16px;
@@ -1286,6 +1420,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     right: 24px;
     bottom: 24px;
     width: min(560px, calc(100vw - 300px));
+    max-height: calc(100dvh - 48px);
   }
 }
 .callbar .who {
@@ -1329,8 +1464,13 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 }
 .callbar-panel {
   grid-column: 1 / -1;
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px 4px 4px 0;
   display: grid;
+  align-content: start;
   gap: 10px;
 }
 .callbar-panel .keys {
@@ -1389,12 +1529,14 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  /* Room for the pulse ring (8 px) plus a clear gap before the first letter. */
+  gap: 16px;
   font-size: 14px;
   font-weight: 700;
   color: var(--human);
 }
 .incoming .ring-label .pulse {
+  flex: none;
   width: 10px;
   height: 10px;
   border-radius: 50%;
@@ -1406,7 +1548,7 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--human) 55%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 14px transparent;
+    box-shadow: 0 0 0 8px transparent;
   }
 }
 .incoming h2 {
@@ -1754,10 +1896,32 @@ dialog.dlg::backdrop {
   color: var(--ink-2);
 }
 
+.copy-fallback {
+  display: grid;
+  gap: 6px;
+  margin: -10px 0 20px;
+  max-width: 420px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.copy-fallback input {
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  font-size: 16px;
+}
+.fake-mark {
+  font-weight: 750;
+  color: var(--blocked);
+}
+
 .preview-ribbon {
   position: fixed;
   z-index: 90;
-  top: 0;
+  /* Below the status bar or notch; the page under it is padded by the same inset. */
+  top: env(safe-area-inset-top, 0px);
   left: 0;
   right: 0;
   height: var(--ribbon, 22px);

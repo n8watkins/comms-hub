@@ -23,6 +23,7 @@ export default defineConfig({
   },
   projects: [
     { name: "phone", use: { ...devices["Pixel 7"], browserName: "chromium" } },
+    { name: "phone-landscape", use: { ...devices["Pixel 7 landscape"], viewport: { width: 844, height: 390 }, browserName: "chromium" } },
     { name: "desktop", use: { viewport: { width: 1440, height: 900 }, browserName: "chromium" } },
   ],
   // The local Worker is started by e2e/run.mjs (`npm run e2e`), not by Playwright; see that file for why.

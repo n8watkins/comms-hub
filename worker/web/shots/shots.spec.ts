@@ -1,15 +1,36 @@
 // Every screen and state of the Hub, from the preview build, for review. Each test saves one picture
 // per size and theme into HUB_SHOTS_DIR; the file name says the state, the size and the theme.
+//
+// The preview file is a fragment its host wraps in a page; harness.html does the same here. Its address
+// carries only a view name (`#calls`), so start states (loading, empty, open settings) are handed in
+// before the page loads through `window.__HUB_START`.
 
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test, type Page } from "@playwright/test";
 
-const file = pathToFileURL(resolve(import.meta.dirname, "../dist-preview/index.html")).href;
+const harness = resolve(import.meta.dirname, "../dist-preview/harness.html");
 const out = process.env.HUB_SHOTS_DIR ?? resolve(import.meta.dirname, "../test-results/shots");
 
-async function open(page: Page, route: string): Promise<void> {
-  await page.goto(`${file}#${route}`);
+test.beforeAll(() => {
+  const fragment = readFileSync(resolve(import.meta.dirname, "../dist-preview/index.html"), "utf8");
+  writeFileSync(
+    harness,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>${fragment}</body></html>`,
+  );
+});
+
+interface Start {
+  demo?: string;
+  settings?: string;
+}
+
+async function open(page: Page, hash: string, start: Start = {}): Promise<void> {
+  await page.addInitScript((s) => {
+    (window as unknown as { __HUB_START: unknown }).__HUB_START = s;
+  }, start);
+  await page.goto(`${pathToFileURL(harness).href}#${hash}`);
   await page.waitForTimeout(700);
 }
 
@@ -19,123 +40,128 @@ async function shot(page: Page, name: string, project: string): Promise<void> {
 
 interface State {
   name: string;
-  route: string;
+  hash: string;
+  start?: Start;
   act?: (page: Page) => Promise<void>;
 }
 
+const incoming = (p: Page) =>
+  p.evaluate(() => (window as unknown as { __hubDemo: { simulateIncoming: (n: string, m: string) => void } }).__hubDemo.simulateIncoming("+12135550142", "Priya Sample"));
+
+async function dial(p: Page, digits: string): Promise<void> {
+  for (const d of digits) await p.getByRole("button", { name: d === "0" ? "0, hold for plus" : d, exact: true }).click();
+}
+
 const STATES: State[] = [
-  { name: "01-calls", route: "/" },
-  { name: "02-calls-loading", route: "/?demo=loading" },
-  { name: "03-calls-filter-flagged", route: "/?filter=flagged" },
-  { name: "04-calls-empty", route: "/?demo=empty" },
-  { name: "05-calls-error", route: "/?demo=error" },
-  { name: "06-call-assistant", route: "/call/demo-0001-recruiter" },
-  { name: "07-call-flagged-block-first", route: "/call/demo-0003-sales" },
-  { name: "08-call-voicemail", route: "/call/demo-0002-voicemail" },
+  { name: "01-calls", hash: "calls" },
+  { name: "02-calls-loading", hash: "calls", start: { demo: "loading" } },
+  { name: "03-calls-filter-flagged", hash: "calls-flagged" },
+  { name: "04-calls-empty", hash: "calls", start: { demo: "empty" } },
+  { name: "05-calls-error", hash: "calls", start: { demo: "error" } },
+  { name: "06-call-assistant", hash: "call-demo-0001-recruiter" },
+  { name: "07-call-flagged-block-first", hash: "call-demo-0003-sales" },
+  { name: "08-call-voicemail", hash: "call-demo-0002-voicemail" },
   {
     name: "09-call-voicemail-playing",
-    route: "/call/demo-0002-voicemail",
+    hash: "call-demo-0002-voicemail",
     act: async (p) => {
       await p.getByRole("button", { name: /^Play voicemail/ }).click();
       await p.waitForTimeout(1600);
     },
   },
-  { name: "10-call-missed", route: "/call/demo-0004-missed" },
-  { name: "11-call-blocked", route: "/call/demo-0005-blocked" },
-  { name: "12-call-answered-by-you", route: "/call/demo-h001-answered" },
+  { name: "10-call-missed", hash: "call-demo-0004-missed" },
+  { name: "11-call-blocked", hash: "call-demo-0005-blocked" },
+  { name: "12-call-answered-by-you", hash: "call-demo-h001-answered" },
   {
     name: "13-call-blocked-toast",
-    route: "/call/demo-0003-sales",
+    hash: "call-demo-0003-sales",
     act: async (p) => {
       await p.getByRole("button", { name: "Block this number" }).click();
       await p.waitForTimeout(600);
     },
   },
-  { name: "14-voicemail", route: "/voicemail" },
-  { name: "15-blocked", route: "/blocked" },
+  { name: "14-voicemail", hash: "voicemail" },
+  { name: "15-blocked", hash: "blocked" },
   {
     name: "16-blocked-invalid",
-    route: "/blocked",
+    hash: "blocked",
     act: async (p) => {
       await p.getByLabel("Number", { exact: true }).fill("555-01");
       await p.getByRole("button", { name: "Block number" }).click();
     },
   },
-  { name: "17-keypad", route: "/keypad" },
-  {
-    name: "18-keypad-number",
-    route: "/keypad",
-    act: async (p) => {
-      for (const d of "2135550142") await p.getByRole("button", { name: d === "0" ? "0, hold for plus" : d, exact: true }).click();
-    },
-  },
-  { name: "19-keypad-calling-not-set-up", route: "/keypad?demo=nocalling" },
+  { name: "17-keypad", hash: "keypad" },
+  { name: "18-keypad-number", hash: "keypad", act: (p) => dial(p, "2135550142") },
+  { name: "19-keypad-calling-not-set-up", hash: "keypad", start: { demo: "nocalling" } },
   {
     name: "20-incoming-call",
-    route: "/",
+    hash: "calls",
     act: async (p) => {
-      await p.evaluate(() => (window as unknown as { __hubDemo: { simulateIncoming: (n: string, m: string) => void } }).__hubDemo.simulateIncoming("+12135550142", "Priya Sample"));
+      await incoming(p);
       await p.waitForTimeout(300);
     },
   },
   {
     name: "21-in-call",
-    route: "/call/demo-0001-recruiter",
+    hash: "call-demo-0001-recruiter",
     act: async (p) => {
-      await p.evaluate(() => (window as unknown as { __hubDemo: { simulateIncoming: (n: string, m: string) => void } }).__hubDemo.simulateIncoming("+12135550142", "Priya Sample"));
+      await incoming(p);
       await p.getByRole("button", { name: "Answer" }).click();
       await p.waitForTimeout(2200);
     },
   },
   {
     name: "22-in-call-keypad",
-    route: "/",
+    hash: "keypad",
     act: async (p) => {
-      await p.evaluate(() => (window as unknown as { __hubDemo: { simulateIncoming: (n: string, m: string) => void } }).__hubDemo.simulateIncoming("+12135550142", "Priya Sample"));
-      await p.getByRole("button", { name: "Answer" }).click();
-      await p.getByRole("button", { name: "Keypad", exact: true }).click();
-      await p.getByRole("button", { name: "1", exact: true }).click();
+      // The reviewer's repro: dial, call, then open the keypad in the call bar.
+      await dial(p, "2135550199");
+      await p.getByRole("button", { name: /^Call \(/ }).click();
+      await p.waitForTimeout(3600);
+      await p.getByRole("region", { name: "Current call" }).getByRole("button", { name: "Keypad", exact: true }).click();
+      await p.getByRole("region", { name: "Current call" }).getByRole("button", { name: "1", exact: true }).click();
       await p.waitForTimeout(300);
     },
   },
   {
     name: "23-outgoing-ringing",
-    route: "/keypad?number=2135550199",
+    hash: "keypad",
     act: async (p) => {
+      await dial(p, "2135550199");
       await p.getByRole("button", { name: /^Call \(/ }).click();
       await p.waitForTimeout(1500);
     },
   },
-  { name: "24-settings-line", route: "/?settings=line" },
-  { name: "25-settings-calling", route: "/?settings=calling" },
-  { name: "26-settings-devices", route: "/?settings=devices" },
+  { name: "24-settings-line", hash: "calls", start: { settings: "line" } },
+  { name: "25-settings-calling", hash: "calls", start: { settings: "calling" } },
+  { name: "26-settings-devices", hash: "calls", start: { settings: "devices" } },
   {
     name: "27-settings-device-token",
-    route: "/?settings=devices",
+    hash: "calls",
+    start: { settings: "devices" },
     act: async (p) => {
       await p.getByLabel("Device name").fill("Pixel 9 Pro");
       await p.getByRole("button", { name: "Create token" }).click();
       await p.waitForTimeout(500);
     },
   },
-  { name: "28-settings-display", route: "/?settings=display" },
-  { name: "29-settings-account", route: "/?settings=account" },
+  { name: "28-settings-display", hash: "calls", start: { settings: "display" } },
+  { name: "29-settings-account", hash: "calls", start: { settings: "account" } },
   {
     name: "30-account-menu",
-    route: "/",
+    hash: "calls",
     act: async (p) => {
       await p.locator(".avatar-btn:visible").first().click();
       await p.waitForTimeout(200);
     },
   },
-  { name: "31-signed-out", route: "/?demo=signedout" },
-  { name: "32-not-found", route: "/no/such/page" },
+  { name: "31-signed-out", hash: "calls", start: { demo: "signedout" } },
+  { name: "32-not-found", hash: "no-such-page" },
   {
     name: "33-offline",
-    route: "/",
+    hash: "calls",
     act: async (p) => {
       await p.context().setOffline(true);
-      await p.evaluate(() => window.dispatchEvent(new Event("offline")));
       await p.waitForTimeout(300);
     },
   },
@@ -143,7 +169,7 @@ const STATES: State[] = [
 
 for (const s of STATES) {
   test(s.name, async ({ page }, info) => {
-    await open(page, s.route);
+    await open(page, s.hash, s.start);
     if (s.act) await s.act(page);
     await shot(page, s.name, info.project.name);
   });

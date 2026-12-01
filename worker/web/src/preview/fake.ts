@@ -40,10 +40,14 @@ const state = {
 const wait = <T>(value: T, ms = 260): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
 
 /**
- * States the screenshot runner asks for with `?demo=` in the address: `loading` holds the list in its
- * loading state, `empty` shows empty lists, `signedout` an ended session, `error` a failing server.
+ * States the screenshot runner asks for before the page loads (`window.__HUB_START.demo`; the preview's
+ * address carries only a view name): `loading` holds the list in its loading state, `empty` shows empty
+ * lists, `signedout` an ended session, `error` a failing server, `nocalling` calling not set up.
  */
-const demo = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("demo");
+const demo = (window as unknown as { __HUB_START?: { demo?: string } }).__HUB_START?.demo ?? null;
+
+/** The preview's device tokens are made up and say so in the token itself. */
+export const FAKE_TOKEN_PREFIX = "chd_PREVIEW_FAKE_";
 
 export const fakeApi: Api = {
   session: () => (demo === "signedout" ? Promise.reject(new ApiError(401, "signed_out", "Your sign-in has ended.")) : wait(data.session, 120)),
@@ -75,8 +79,8 @@ export const fakeApi: Api = {
   },
   devices: () => wait(state.devices),
   createDevice: (name) => {
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    const token = `chd_${btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+    const bytes = crypto.getRandomValues(new Uint8Array(20));
+    const token = `${FAKE_TOKEN_PREFIX}${btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
     const device: Device = { id: `preview${state.devices.length}`, name, prefix: token.slice(0, 10), createdAt: new Date().toISOString(), lastUsedAt: null, current: false };
     state.devices = [device, ...state.devices];
     return wait({ device, token });

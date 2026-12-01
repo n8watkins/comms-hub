@@ -3,9 +3,8 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { openSettings } from "../lib/router";
-import { clearCache } from "./data";
 import { useHub } from "./hub";
-import { SIGN_OUT_URL } from "../screens/Settings";
+import { SIGN_OUT_URL, signOut } from "../screens/Settings";
 import { Icon } from "../ui/icons";
 
 export function AccountMenu({ placement = "below" }: { placement?: "below" | "above" }) {
@@ -84,7 +83,12 @@ export function AccountMenu({ placement = "below" }: { placement?: "below" | "ab
           <button type="button" role="menuitem" onClick={pick(() => openSettings("devices"))}>
             <Icon name="device" size={18} /> Devices
           </button>
-          <a role="menuitem" className="danger" href={SIGN_OUT_URL} onClick={() => clearCache()}>
+          <a role="menuitem" className="danger" href={SIGN_OUT_URL}
+            onClick={(e) => {
+              setOpen(false);
+              signOut(e);
+            }}
+          >
             <Icon name="signOut" size={18} /> Sign out
           </a>
         </div>

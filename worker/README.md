@@ -350,7 +350,8 @@ Hold uses the SDK's `hold()` and `unhold()`; the microphone and speaker pickers 
 
 ### The web app
 
-`web/` is Vite, React and TypeScript, with hand-written CSS on design tokens (light and dark, checked for 4.5:1 contrast by a test) and the Recursive font bundled (SIL Open Font License).
+`web/` is Vite, React and TypeScript, with hand-written CSS on design tokens (light and dark, checked for 4.5:1 contrast by a test) and the Recursive font bundled.
+Recursive is Copyright 2019 The Recursive Project Authors and licensed under the SIL Open Font License 1.1; the license text ships next to it in `web/LICENSES/Recursive-OFL.txt`.
 Dependencies are pinned: `react` and `react-dom` 19.3.1 (MIT), `@telnyx/webrtc` 2.28.2 (MIT); for building and testing, Vite 8.4.0, Vitest 4.1.12, Testing Library, Playwright 1.65.1 and `vite-plugin-singlefile` 2.3.4 (all MIT or Apache-2.0).
 The Worker gains one dependency, `jose` 6.2.17 (MIT), for the Access token check.
 `wrangler.jsonc` builds the app before every `wrangler dev` and `wrangler deploy` (`build.command`), and serves `web/dist` through Workers Static Assets with `run_worker_first` set for every path except `/assets/*`, so the Worker's own routes keep working and the app's HTML gets its security headers.
@@ -367,9 +368,12 @@ npm run lint
 npm run e2e         # Playwright, headless, against the real Worker on 127.0.0.1:8862
 ```
 
-`npm run e2e` starts `e2e/server.mjs`: a fresh local D1 and R2 (in `web/.e2e`), the fictional dataset (`scripts/dataset.mjs`), a local stand-in for Access (its own key pair, served on 127.0.0.1:8871, so the real signature check runs), and `wrangler dev`.
+`npm run e2e` builds the preview, then starts `e2e/server.mjs`: a fresh local D1 and R2 (in `web/.e2e`), the fictional dataset (`scripts/dataset.mjs`), a local stand-in for Access (its own key pair, served on 127.0.0.1:8871, so the real signature check runs), and `wrangler dev`.
 Nothing in it reaches Cloudflare or Telnyx.
 `npm run build:preview` makes the single-file preview (`dist-preview/index.html`): the same app with the recorded API answers in `src/preview/fixtures.json` (made by `node scripts/capture.mjs` against the local Worker) and simulated calling.
+It is a fragment for a host page that wraps it (no doctype, html, head or body, no charset or viewport tags), titled "Comms Hub Preview".
+Its address carries only plain hash names (`#calls`, `#calls-flagged`, `#call-<id>`, `#voicemail`, `#blocked`, `#keypad`), because its host passes nothing else; the settings dialog is not kept in the address there.
+Playwright runs on a phone, a phone held sideways (844 by 390) and a desktop; `e2e/preview.spec.ts` checks the preview itself.
 
 ### Deploying the Hub
 

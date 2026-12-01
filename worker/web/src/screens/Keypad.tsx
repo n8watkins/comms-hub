@@ -77,7 +77,7 @@ export function KeypadScreen({ initial }: { initial: string }) {
           />
         </div>
         <p className="dial-hint" aria-live="polite">
-          {value && !number ? "Enter a full number with its area code." : number && number !== value ? formatPhone(number) : busy ? "Finish the current call first." : ""}
+          {value && !number ? "Enter a full number with its area code." : busy ? "Finish the current call first." : ""}
         </p>
         <div className="keys">
           {KEYS.map(([digit, letters]) => (

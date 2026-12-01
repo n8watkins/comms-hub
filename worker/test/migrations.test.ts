@@ -23,6 +23,7 @@ const NAMES = [
   "0006_call_flags.sql",
   // 0007 is the Hub web app's (device tokens), on its own branch.
   "0008_voicemail_list_caller_checks.sql",
+  "0009_voicemail_transcript.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -55,6 +56,7 @@ async function fullRow(id: string, route: string): Promise<Record<string, unknow
     else if (name === "screening") row[name] = "flagged";
     else if (name === "status") row[name] = "completed";
     else if (name === "answered_by") row[name] = "app";
+    else if (name === "voicemail_transcript_status") row[name] = "ready";
     else if (name.endsWith("_secs")) row[name] = name.length + 100;
     else row[name] = `${id}:${name}`;
   }
@@ -77,7 +79,7 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0006 and 0008, in order", () => {
+  it("are exactly 0001 to 0006, 0008 and 0009, in order", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -108,6 +110,7 @@ describe("migrations", () => {
     expect(await columns("insights")).toContain("ended_by");
     expect(await columns("calls")).toEqual(expect.arrayContaining(["caller_attestation", "caller_attestation_validated"]));
     expect(await columns("contact_suggestions")).toEqual(expect.arrayContaining(["job_title", "callback_phone"]));
+    expect(await columns("calls")).toEqual(expect.arrayContaining(["voicemail_transcript", "voicemail_transcript_status", "voicemail_transcript_at"]));
     expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
   });
 
@@ -145,8 +148,19 @@ describe("migrations", () => {
     await apply("0005_contacts_calendar.sql");
     await apply("0006_call_flags.sql");
     await apply("0008_voicemail_list_caller_checks.sql");
+    await apply("0009_voicemail_transcript.sql");
 
-    const later = ["answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id", "caller_attestation", "caller_attestation_validated"];
+    const later = [
+      "answered_by",
+      "app_ring_secs",
+      "cell_ring_secs",
+      "human_leg_control_id",
+      "caller_attestation",
+      "caller_attestation_validated",
+      "voicemail_transcript",
+      "voicemail_transcript_status",
+      "voicemail_transcript_at",
+    ];
     for (const before of [assistant, voicemail, blocked, withName]) {
       const after = await readRow(String(before.call_session_id));
       expect(after).not.toBeNull();
@@ -173,5 +187,10 @@ describe("migrations", () => {
     await db.prepare("UPDATE calls SET answered_by = 'cell' WHERE call_session_id = 's-human'").run();
     await expect(db.prepare("UPDATE calls SET route = 'other' WHERE call_session_id = 's-human'").run()).rejects.toThrow(/CHECK/);
     await expect(db.prepare("UPDATE calls SET answered_by = 'desk' WHERE call_session_id = 's-human'").run()).rejects.toThrow(/CHECK/);
+    // 0009: the transcript status takes only its four values.
+    for (const status of ["pending", "ready", "empty", "failed"]) {
+      await db.prepare("UPDATE calls SET voicemail_transcript_status = ?1 WHERE call_session_id = 's-human'").bind(status).run();
+    }
+    await expect(db.prepare("UPDATE calls SET voicemail_transcript_status = 'done' WHERE call_session_id = 's-human'").run()).rejects.toThrow(/CHECK/);
   });
 });

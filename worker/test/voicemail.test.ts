@@ -171,7 +171,8 @@ describe("voicemail email", () => {
     expect(mail.text).toContain("Alex Example\nCallback: (555) 555-0100 (Number verified by carrier)\n");
     // A call flagged as spam gets the number actions as buttons.
     expect(mail.html).toMatch(/border:2px solid #e8b4ae;[^"]*"[^>]*>Block<\/a>/);
-    // No transcript is wired in yet: no What they said block and no Read transcript button.
+    // VOICEMAIL_TRANSCRIPTION is off by default: no What they said block and no Read transcript button
+    // (test/transcribe.test.ts covers it switched on).
     expect(mail.html).not.toContain("What they said");
     expect(mail.html).not.toContain(">Read transcript</a>");
     const row = await env.DB.prepare("SELECT voicemail_emailed_at FROM calls WHERE call_session_id = 'sess-1'").first<{ voicemail_emailed_at: string | null }>();

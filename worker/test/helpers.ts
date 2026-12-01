@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { createWorker } from "../src/index";
+import { createWorker, type Deps } from "../src/index";
 import { createTelnyxClient } from "../src/telnyx";
 
 export interface SentEmail {
@@ -171,10 +171,29 @@ export class FakeTelnyx {
   }
 }
 
-export function makeWorker(telnyx: FakeTelnyx) {
+export function makeWorker(telnyx: FakeTelnyx, extra: Omit<Deps, "makeClient"> = {}) {
   return createWorker({
     makeClient: (e) => createTelnyxClient({ apiKey: e.TELNYX_API_KEY, fetch: telnyx.fetch }),
+    ...extra,
   });
+}
+
+/**
+ * Workers AI for tests: records every run and answers with `answer` (text, an error, or a promise the
+ * test settles). The real binding is never reached (vitest.config.ts sets remoteBindings: false).
+ */
+export class FakeAi {
+  readonly runs: Array<{ model: string; input: Record<string, unknown> }> = [];
+  answer: (input: Record<string, unknown>) => Promise<{ text: string }> = () => Promise.resolve({ text: "Hi, it is Alex. Please call me back." });
+
+  run(model: string, input: Record<string, unknown>): Promise<{ text: string }> {
+    this.runs.push({ model, input });
+    return this.answer(input);
+  }
+
+  asBinding(): Ai {
+    return this as unknown as Ai;
+  }
 }
 
 export async function signedRequest(keys: TestKeys, path: string, body: unknown, opts: { ts?: string; sign?: boolean } = {}): Promise<Request> {

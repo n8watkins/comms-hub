@@ -256,7 +256,7 @@ export function renderCallEmail(p: CallEmailParts, assetOrigin: string | null | 
   const given = p.facts.filter(([, v]) => v !== "");
   const text = [
     [p.line.name, p.time].filter((x) => x !== "").join(", "),
-    p.flags.length > 0 ? `\nFLAGGED: ${p.flags.map((x) => x.label).join(", ")}\n` : "",
+    ...(p.flags.length > 0 ? ["", `FLAGGED: ${p.flags.map((x) => x.label).join(", ")}`, ""] : []),
     p.outcome.text,
     p.metaText,
     "",

@@ -216,10 +216,13 @@ export function sortFlags<T extends { level: FlagLevel }>(items: T[]): T[] {
   return [...items].sort((a, b) => FLAG_ORDER.indexOf(a.level) - FLAG_ORDER.indexOf(b.level));
 }
 
-/** The tone of the Flagged block: red when any flag is block-worthy, violet for care, amber otherwise. */
+/**
+ * The tone of the Flagged block: violet when any flag needs care (a crisis or official call is never
+ * treated as one to block), red when any flag is block-worthy, amber for notes only.
+ */
 export function flagTone(items: FlagItem[]): "danger" | "care" | "warn" {
-  if (items.some((f) => f.level === "block")) return "danger";
   if (items.some((f) => f.level === "care")) return "care";
+  if (items.some((f) => f.level === "block")) return "danger";
   return "warn";
 }
 

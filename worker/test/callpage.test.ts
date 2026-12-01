@@ -93,7 +93,7 @@ describe("call links", () => {
 });
 
 describe("GET /calls/...", () => {
-  it("shows who, when, route, summary, transcript, audio player and the block button", async () => {
+  it("shows who, when, route, summary, transcript, the Listen player and the two number actions", async () => {
     await seedAll();
     await seedAudio();
     const res = await get(await view());
@@ -101,11 +101,16 @@ describe("GET /calls/...", () => {
     const html = await res.text();
     expect(html).toContain("<h1>Alex &lt;i&gt;Example&lt;/i&gt;</h1>");
     expect(html).toContain('<p class="sub"><span class="nw">Recruiter</span> &middot; <span class="nw">Example Recruiting</span></p>');
-    expect(html).toContain('<p class="sub"><span class="nw">(555) 555-0100</span></p>');
+    // The number once, labeled, as a tap-to-call link.
+    expect(html).toContain('<dl class="contact"><dt>Callback</dt><dd><a href="tel:+15555550100">(555) 555-0100</a></dd></dl>');
+    expect(html.split("(555) 555-0100").length - 1).toBe(1);
     expect(html).toContain('<span class="time">Tue, Dec 1, 2:00 AM PST</span>');
-    expect(html).toContain('<span class="nw">2 min 5 s call</span> &middot; <span class="nw">about 17 cents</span>');
+    expect(html).toContain('<span class="nw">2 min 5 s call</span> &middot; <span class="nw">about $0.17</span>');
     expect(html).toContain("<b>Hazel answered</b>");
-    expect(html).toMatch(/<span class="chip l-n8builds icon"><img src="\/brand\/n8builds-20\.png" srcset="\/brand\/n8builds-20\.png 1x, \/brand\/n8builds-40\.png 2x" width="20" height="20" alt="">N8 Builds<\/span>/);
+    // The brand: the transparent mark in light, the tile in dark.
+    expect(html).toContain(
+      '<span class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/brand/n8-tile-24.png 1x, /brand/n8-tile-48.png 2x, /brand/n8-tile-72.png 3x"><img src="/brand/n8-mark-24.png" srcset="/brand/n8-mark-24.png 1x, /brand/n8-mark-48.png 2x, /brand/n8-mark-72.png 3x" width="24" height="24" alt=""></picture><span>n8builds.dev</span></span>',
+    );
     // The recording sits right under the summary card; the details and transcript follow.
     expect(html.indexOf('id="recording"')).toBeLessThan(html.indexOf("<h2>Details</h2>"));
     expect(html.indexOf("<h2>Details</h2>")).toBeLessThan(html.indexOf('id="transcript"'));
@@ -117,18 +122,58 @@ describe("GET /calls/...", () => {
     // Transcript: Hazel and Caller, relative times from the start of the call.
     expect(html).toContain('<span class="who">Hazel · 0:02</span>Hello, this is Hazel.');
     expect(html).toContain('<span class="who">Caller · 1:05</span>Hi &lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(html).not.toContain("<script>");
-    expect(html).toMatch(/<audio controls preload="metadata" src="https:\/\/hub\.example\.test\/audio\/sess-1\/\d+\/[\w-]+">/);
-    expect(html).toMatch(/href="https:\/\/hub\.example\.test\/blocklist\?action=block&amp;number=%2B15555550100/);
-    expect(html).toContain("Block this number");
+    expect(html).not.toContain("<script>alert");
+    // The recording is offered as in the emails: a Listen button with the play icon. The browser's own
+    // player is the fallback until the page's script takes over.
+    expect(html).toMatch(/<audio id="rec" controls preload="metadata" src="https:\/\/hub\.example\.test\/audio\/sess-1\/\d+\/[\w-]+" data-len="125"><\/audio>/);
+    expect(html).toMatch(/<button id="play" class="listen" type="button" aria-pressed="false"><span class="icons"><svg[^]*?<\/span><span class="lbl">Listen<\/span><span class="len">2:05<\/span><\/button>/);
+    expect(html).toContain("<h2>Recording</h2>");
+    expect(html).toMatch(/<h2 class="ih"><svg[^]*?<\/svg>Transcript<\/h2>/);
+    // Block and Send to voicemail inside the next step, with a line for each and the lists link.
+    const next = html.indexOf("<h2>Next step</h2>");
+    expect(next).toBeGreaterThan(-1);
+    expect(html.indexOf('<a class="pill block" href="https://hub.example.test/blocklist?action=block&amp;number=%2B15555550100')).toBeGreaterThan(next);
+    expect(html).toMatch(/<a class="pill" href="https:\/\/hub\.example\.test\/blocklist\?action=voicemail&amp;number=%2B15555550100[^"]*">Send to voicemail<\/a>/);
+    expect(html).toContain("<p><b>Block</b> rejects calls before anyone answers: no voicemail, no cost.</p>");
+    expect(html).toContain("<p><b>Send to voicemail</b> skips Hazel from now on, about $0.01 a call.</p>");
+    expect(html).toMatch(/<a class="textlink" href="https:\/\/hub\.example\.test\/lists\/\d+\/[\w-]+">See your block and voicemail lists<\/a>/);
+    // Without a Hub, the page is the call history: no link to itself.
+    expect(html).not.toContain("Open in call history");
   });
 
-  it("offers Unblock for a blocked number", async () => {
+  it("links Open in call history and the lists to the Hub when HUB_URL is set", async () => {
+    await seedAll();
+    testEnv = { ...testEnv, HUB_URL: "https://calls.example.test/" };
+    const html = await (await get(await view())).text();
+    expect(html).toContain('<a class="textlink" href="https://calls.example.test/call/sess-1">Open in call history</a>');
+    expect(html).toContain('<a class="textlink" href="https://calls.example.test/blocked">See your block and voicemail lists</a>');
+  });
+
+  it("offers Unblock for a blocked number, and the undo of the voicemail list for a listed one", async () => {
     await seedAll();
     await env.DB.prepare("INSERT INTO blocked_numbers (number, created_at) VALUES ('+15555550100', 'x')").run();
-    const html = await (await get(await view())).text();
-    expect(html).toContain("Unblock this number");
-    expect(html).toContain("action=unblock");
+    let html = await (await get(await view())).text();
+    expect(html).toMatch(/action=unblock[^"]*">Unblock<\/a>/);
+    expect(html).toContain("This number is blocked.");
+    await env.DB.prepare("DELETE FROM blocked_numbers").run();
+    await env.DB.prepare("INSERT INTO voicemail_numbers (number, created_at) VALUES ('+15555550100', 'x')").run();
+    html = await (await get(await view())).text();
+    expect(html).toMatch(/action=block[^"]*">Block<\/a>/);
+    expect(html).toMatch(/action=unvoicemail[^"]*">Let Hazel answer<\/a>/);
+    expect(html).toContain("This number goes straight to voicemail.");
+  });
+
+  it("runs the player script under the same nonce, and only when there is a recording to play", async () => {
+    await seedAll();
+    await seedAudio();
+    const res = await get(await view());
+    const csp = res.headers.get("content-security-policy") ?? "";
+    const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
+    expect(nonce).toBeTruthy();
+    const html = await res.text();
+    expect(html).toContain(`<script nonce="${nonce}">`);
+    expect(html.match(/<script/g)).toHaveLength(1);
+    expect(html).not.toMatch(/ style="| on\w+="/);
   });
 
   it("sends the private-page headers and a nonce-based CSP that allows only its own media", async () => {
@@ -147,6 +192,7 @@ describe("GET /calls/...", () => {
     const html = await res.text();
     expect(html).toContain(`<style nonce="${nonce}">`);
     expect(html).toContain('name="robots" content="noindex');
+    // No recording here, so no player script.
     expect(html).not.toMatch(/<script|<link/);
     // The only image is the line icon, from this Worker.
     for (const m of html.matchAll(/<img [^>]*src="([^"]+)"/g)) expect(m[1]).toMatch(/^\/brand\//);
@@ -281,23 +327,37 @@ describe("flagged calls on the page", () => {
       .run();
   }
 
-  it("shows Flagged as its own heading over the pills, and puts Block inside Next step", async () => {
+  it("shows Flagged first, as its own heading over the pills, and puts Block inside Next step", async () => {
     await seedFlagged(["sales_pitch", "asked_for_private_details"]);
     const html = await (await get(await view())).text();
-    expect(html).toContain('<div class="flags"><h2>Flagged</h2><ul><li class="flag block">Sales pitch</li><li class="flag info">Asked for private details</li></ul></div>');
-    expect(html).toMatch(/<div class="panel danger"><h2>Next step<\/h2><p>Block this number if you do not want more calls from it\.<\/p><a class="btn" href="[^"]+">Block this number<\/a><\/div>/);
+    expect(html).toContain('<section class="flagged"><h2>Flagged</h2><ul><li class="flag block">Sales pitch</li><li class="flag info">Asked for private details</li></ul></section>');
+    expect(html.indexOf('class="flagged"')).toBeLessThan(html.indexOf('<div class="outcome'));
+    expect(html).toMatch(/<div class="panel"><h2>Next step<\/h2><p>Block this number if you do not want more calls from it\.<\/p><div class="numacts"><div class="pills"><a class="pill block" href="[^"]+">Block<\/a>/);
     expect(html).toContain("<b>Hazel ended the call early</b>");
-    expect(html.match(/>Block this number<\/a>/g)).toHaveLength(1);
-    expect(html.indexOf("Block this number</a>")).toBeLessThan(html.indexOf("<h2>Transcript</h2>"));
+    expect(html.match(/>Block<\/a>/g)).toHaveLength(1);
+    expect(html.indexOf(">Block</a>")).toBeLessThan(html.indexOf("Transcript</h2>"));
   });
 
-  it("keeps Block a quiet link at the end for crisis and official calls", async () => {
+  it("keeps Block in the same place, never advised, and violet Flagged for crisis and official calls", async () => {
     await seedFlagged(["crisis", "sales_pitch"]);
     const html = await (await get(await view())).text();
-    expect(html).toContain('<li class="flag block">Sales pitch</li><li class="flag care">Crisis</li>');
+    expect(html).toContain('<section class="flagged care"><h2>Flagged</h2><ul><li class="flag block">Sales pitch</li><li class="flag care">Crisis</li>');
     expect(html).not.toContain("Block this number if you do not");
-    expect(html).toMatch(/<p class="quiet"><a href="[^"]+">Block this number<\/a><\/p>/);
-    expect(html.indexOf("Block this number</a>")).toBeGreaterThan(html.indexOf("<h2>Transcript</h2>"));
+    // No next step was given, so the actions sit under "This number", in the same panel as always.
+    expect(html).toMatch(/<div class="panel"><h2>This number<\/h2><div class="numacts bare"><div class="pills"><a class="pill block" href="[^"]+">Block<\/a>/);
+  });
+
+  it("says plainly what happened on a silent call", async () => {
+    await seedCall();
+    await env.DB.prepare("INSERT INTO insights (conversation_id, call_session_id, matched_by, summary_json, received_at) VALUES ('c1', 'sess-1', 'id', ?1, 'x')")
+      .bind(JSON.stringify({ caller_type: "other", flags: ["silent"], ended_by: "timed_out" }))
+      .run();
+    const html = await (await get(await view())).text();
+    expect(html).toContain("<b>No one spoke</b>");
+    expect(html).toContain('<p class="about">Hazel answered and greeted the caller, heard nothing back, and ended the call.</p>');
+    expect(html).toContain("<h1>(555) 555-0100</h1>");
+    expect(html).not.toContain('<dl class="contact">');
+    expect(html).toContain(">Block</a>");
   });
 });
 
@@ -323,15 +383,16 @@ describe("renderCallPage for a voicemail", () => {
     human_leg_control_id: null,
   };
   const recording = { call_session_id: "sess-v", recording_id: "r", r2_key: "k", size_bytes: 1, content_type: "audio/mpeg", stored_at: "x", attempts: 1, last_attempt_at: null };
-  const base = { call, summary: null, messages: [], recording, audioUrl: "https://hub.example.test/audio/sess-v/1/x", blockUrl: "https://hub.example.test/blocklist?x=1", blocked: false, assistantName: "Hazel", centsPerMinute: 5.7, nonce: "n" };
+  const base = { call, summary: null, messages: [], recording, audioUrl: "https://hub.example.test/audio/sess-v/1/x", actions: [], assistantName: "Hazel", centsPerMinute: 5.7, nonce: "n" };
 
   it("shows the player at #recording and what they said at #transcript", () => {
     const html = renderCallPage({ ...base, voicemailTranscript: { status: "ready", text: "Call me <back> at www.evil.test" } });
     expect(html).toContain("<b>Voicemail: flagged as likely spam</b>");
     expect(html).toContain('<span class="nw">30 s message</span>');
-    expect(html).not.toContain("cents");
-    expect(html).toContain('<section class="card" id="recording"><h2>Recording</h2><audio controls');
-    expect(html).toContain('<section class="card" id="transcript"><h2>What they said</h2><p class="said">&ldquo;Call me &lt;back&gt; at [link removed]&rdquo;</p></section>');
+    expect(html).not.toContain("$0.");
+    expect(html).toContain('<section class="card" id="recording"><h2>Recording</h2><audio id="rec" controls');
+    expect(html).toContain("<h2>Next step</h2><p>Listen to the message.</p>");
+    expect(html).toMatch(/<section class="card" id="transcript"><h2 class="ih"><svg[^]*?<\/svg>What they said<\/h2><p class="said">&ldquo;Call me &lt;back&gt; at \[link removed\]&rdquo;<\/p><\/section>/);
     expect(html.indexOf('id="recording"')).toBeLessThan(html.indexOf('id="transcript"'));
     expect(html).not.toContain("<h2>Transcript</h2>");
   });
@@ -344,7 +405,12 @@ describe("renderCallPage for a voicemail", () => {
   });
 
   it("names the line from the called number", () => {
-    expect(renderCallPage(base)).toContain('<span class="chip l-n8builds icon">');
+    expect(renderCallPage(base)).toContain("<span>n8builds.dev</span>");
+  });
+
+  it("says a number on the voicemail list went there on purpose", () => {
+    const html = renderCallPage({ ...base, call: { ...call, screening: "clear", fallback_reason: "voicemail_list" } });
+    expect(html).toContain("<b>Voicemail: on your voicemail list</b>");
   });
 });
 
@@ -361,8 +427,22 @@ describe("callMedia", () => {
 });
 
 describe("GET /brand/...", () => {
-  it("serves the line icons as public, cacheable PNGs and nothing else", async () => {
-    for (const [file, size] of [["n8builds-20.png", 20], ["n8builds-40.png", 40]] as const) {
+  it("serves the brand and button icons as public, cacheable PNGs and nothing else", async () => {
+    const files = [
+      ["n8builds-20.png", 20],
+      ["n8builds-40.png", 40],
+      ["n8-tile-24.png", 24],
+      ["n8-tile-48.png", 48],
+      ["n8-tile-72.png", 72],
+      ["n8-mark-24.png", 24],
+      ["n8-mark-48.png", 48],
+      ["n8-mark-72.png", 72],
+      ["icon-listen-blue.png", 54],
+      ["icon-listen-white.png", 54],
+      ["icon-transcript-blue.png", 54],
+      ["icon-transcript-white.png", 54],
+    ] as const;
+    for (const [file, size] of files) {
       const res = await get(`${ORIGIN}${BRAND_PATH}/${file}`);
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("image/png");

@@ -78,23 +78,40 @@ describe("POST /telnyx/insight", () => {
     expect(mail.subject).toContain("Alex Example");
     expect(mail.text).toContain("(555) 555-0100");
     expect(mail.text).toContain("Example Recruiting");
-    expect(mail.text).toContain("Reach them: alex@example.test or +15555550142");
+    // The caller gave a different callback number: it comes first, then the number they called from.
+    expect(mail.text).toContain("Callback: (555) 555-0142\nCalled from: (555) 555-0100\nEmail: alex@example.test");
+    expect(mail.text).not.toContain("Reach them");
     expect(mail.text).toContain("Reply by email this week");
     // Links from the caller's words are stripped; the only links left are our own signed ones.
     const links = (mail.text + mail.html).match(/https?:\/\/[^\s"<]+/g) ?? [];
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) {
       expect(link).toMatch(
-        /^https:\/\/hub\.example\.test\/(blocklist\?action=block&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+#(recording|transcript)$|brand\/n8builds-40\.png$|google\/save-contact\/[\w-]+\/\d+\/[\w-]+$)/,
+        /^https:\/\/hub\.example\.test\/(blocklist\?action=(block|voicemail)&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+(#(recording|transcript))?$|brand\/n8-tile-72\.png$|google\/save-contact\/[\w-]+\/\d+\/[\w-]+$)/,
       );
     }
     expect(mail.text + mail.html).toContain("[link removed]");
-    expect(mail.text).toContain("Block this number: https://hub.example.test/blocklist?");
-    expect(mail.html).toContain(">Block this number</a>");
+    expect(mail.text).toContain("Block: https://hub.example.test/blocklist?action=block");
+    expect(mail.text).toContain("Send to voicemail: https://hub.example.test/blocklist?action=voicemail");
+    expect(mail.html).toContain(">Block</a>");
+    expect(mail.html).toContain(">Send to voicemail</a>");
+    // Without HUB_URL, Open in call history opens the signed call page.
+    expect(mail.text).toMatch(/Open in call history: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+\n/);
     // This call has neither a recording nor a transcript yet, so neither is offered.
     expect(mail.html).not.toContain(">Listen</a>");
     expect(mail.html).not.toContain(">Read transcript</a>");
-    expect(mail.html).toContain('src="https://hub.example.test/brand/n8builds-40.png"');
+    expect(mail.html).toContain('src="https://hub.example.test/brand/n8-tile-72.png"');
+  });
+
+  it("links the Hub, and offers the undo for a number already on the voicemail list", async () => {
+    await addCall("sess-1", "+15555550100", new Date(Date.now() - 60_000).toISOString(), "assistant", "cc-1", "conv-1");
+    await env.DB.prepare("INSERT INTO voicemail_numbers (number, created_at) VALUES ('+15555550100', 'x')").run();
+    testEnv = { ...testEnv, HUB_URL: "https://calls.example.test" };
+    await post(body());
+    const mail = sent[0]!;
+    expect(mail.text).toContain("Open in call history: https://calls.example.test/call/sess-1\n");
+    expect(mail.html).toMatch(/href="https:\/\/calls\.example\.test\/call\/sess-1"[^>]*>Open in call history<\/a>/);
+    expect(mail.html).toMatch(/action=unvoicemail[^"]*"[^>]*>Let Hazel answer<\/a>/);
   });
 
   it("offers Listen and Read transcript when the call has a recording and a transcript", async () => {
@@ -105,8 +122,8 @@ describe("POST /telnyx/insight", () => {
     ]);
     await post(body());
     const mail = sent[0]!;
-    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording"[^>]*>Listen<\/a>/);
-    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#transcript"[^>]*>Read transcript<\/a>/);
+    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording"[^>]*><img src="https:\/\/hub\.example\.test\/brand\/icon-listen-blue\.png"[^>]*>Listen<\/a>/);
+    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#transcript"[^>]*><img src="https:\/\/hub\.example\.test\/brand\/icon-transcript-white\.png"[^>]*>Read transcript<\/a>/);
     expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording/);
     const stored = await env.DB.prepare("SELECT * FROM insights WHERE conversation_id = 'conv-1'").first<Record<string, unknown>>();
     expect(stored).toMatchObject({ call_session_id: "sess-1", matched_by: "id", insight_group_id: "g1" });

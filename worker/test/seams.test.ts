@@ -148,7 +148,11 @@ describe("a call the owner answers himself", () => {
     expect(html).toContain('<span class="nw">3 min 34 s call</span> &middot; <span class="nw">App rang 15 s</span> &middot; <span class="nw">Cell rang 8 s</span>');
     expect(html).toContain("You took this call yourself, so there is no summary or transcript from Hazel.");
     expect(html).not.toContain("<h2>Transcript</h2>");
-    expect(html).not.toContain("about ");
+    // No cost for a call the owner took himself.
+    expect(html).not.toContain('<span class="nw">about ');
+    // Block and Send to voicemail still sit where they always do.
+    expect(html).toContain("<h2>This number</h2>");
+    expect(html).toContain(">Send to voicemail</a>");
   });
 });
 

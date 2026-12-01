@@ -219,7 +219,9 @@ export function contactDetails(f: SummaryFields | null, callerNumber: string | n
   } else if (callerId) {
     out.push(row("Callback", callerId));
   }
-  if (f?.emailGiven) out.push({ label: "Email", value: f.emailGiven, tel: null });
+  // An address said as part of the callback ("alex@example.test or this number") counts as given.
+  const email = f?.emailGiven || (f ? (/[^\s@,;()<>]+@[^\s@,;()<>]+\.[A-Za-z]{2,}/.exec(f.callback)?.[0] ?? "") : "");
+  if (email) out.push({ label: "Email", value: email, tel: null });
   return out;
 }
 

@@ -74,11 +74,13 @@ describe("summary email extras", () => {
     expect(mail.html).toContain("Proposed time: Call with Alex Example, Tue, Dec 8, 9:00 AM PST");
   });
 
-  it("shows Save contact as a quiet blue link before the red Block link", () => {
+  it("shows Save contact as a quiet blue link after Listen, Read transcript and the call history link", () => {
     const mail = composeSummaryEmail(summary, ctx({ extras: { panels: [], quiet: extras.quiet } }));
     expect(filled(mail.html)).toEqual(["Read transcript"]);
     expect(mail.html).toMatch(/color:#0b5cc9;text-decoration:underline">Save contact \(N8 Builds\)<\/a>/);
-    expect(mail.html.indexOf("Save contact")).toBeLessThan(mail.html.indexOf("Block this number"));
+    expect(mail.html.indexOf("Save contact")).toBeGreaterThan(mail.html.indexOf(">Open in call history</a>"));
+    // Block stays where it always is, inside the next step.
+    expect(mail.html.indexOf(">Block</a>")).toBeLessThan(mail.html.indexOf(">Listen</a>"));
     expect(mail.text).toContain("Save contact (N8 Builds): https://hub.example.test/google/save-contact/y/1/s");
   });
 
@@ -90,7 +92,7 @@ describe("summary email extras", () => {
 
   it("adds the ring time to the meta line and uses a readable caller ID name", () => {
     const mail = composeSummaryEmail({ caller_type: "other", gist: "Hi." }, ctx());
-    expect(mail.text.split("\n")[2]).toBe("2 min 5 s call. Estimated cost: 17 cents (3 billed minutes). App rang 15 s");
+    expect(mail.text.split("\n")[2]).toBe("2 min 5 s call. Estimated cost: $0.17 (3 billed minutes). App rang 15 s");
     expect(mail.text).toContain("\nAlex Example\n");
   });
 });
@@ -126,13 +128,25 @@ describe("the hold-expired email", () => {
   it("uses the strip, a panel per hold and one Call back button", () => {
     const mail = composeHoldExpiredEmail([hold], new Date("2026-12-07T18:00:00.000Z"));
     expect(mail.subject).toBe("Hold expired: Alex Example");
-    expect(mail.html).toContain("N8 Builds");
+    expect(mail.html).toContain(">n8builds.dev</td>");
+    // Without WORKER_URL the brand is text only.
+    expect(mail.html).not.toContain("<img");
     expect(mail.html).toContain("Proposed time expired");
-    expect(mail.html).toContain("(555) 555-0142");
+    expect(mail.html).toMatch(/>Callback<\/td><td[^>]*><a href="tel:\+15555550142"[^>]*>\(555\) 555-0142<\/a>/);
     expect(filled(mail.html)).toEqual(["Call Alex back"]);
-    expect(mail.html).toContain('href="tel:+15555550142"');
+    expect(mail.html).not.toContain("Open in call history");
     expect(mail.text).toContain("Nobody was told.");
     expect(mail.text).toContain("Call Alex back: tel:+15555550142");
+    expect(mail.text.startsWith("n8builds.dev, Mon, Dec 7, 10:00 AM PST\nProposed time expired\n")).toBe(true);
+  });
+
+  it("shows the icon with WORKER_URL and links each call to its history", () => {
+    const mail = composeHoldExpiredEmail([{ ...hold, historyUrl: "https://calls.example.test/call/sess-1" }], new Date("2026-12-07T18:00:00.000Z"), "https://hub.example.test");
+    expect(mail.html).toContain('src="https://hub.example.test/brand/n8-tile-72.png"');
+    expect(mail.html).toMatch(/href="https:\/\/calls\.example\.test\/call\/sess-1"[^>]*>Open in call history<\/a>/);
+    expect(mail.text).toContain("Open in call history: https://calls.example.test/call/sess-1");
+    // No Block or Send to voicemail: these are people the owner chose to meet.
+    expect(mail.html).not.toContain(">Block</a>");
   });
 
   it("covers several holds in one email, each with its own quiet Call back", () => {

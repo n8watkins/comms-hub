@@ -64,12 +64,29 @@ It costs about $0.01 a call (a short answered call, the greeting and the recordi
 The list is enforced by the Worker on `call.initiated`, never by the assistant, and only after the block list: a number on both lists is rejected.
 A D1 failure, or a database without migration 0008, fails open: the call goes on as if the number were on neither list.
 
-Every call email and the call page offer the two actions side by side, Block and Send to voicemail, with a plain line on what each does; for a number already on a list, its undo (Unblock, Let Hazel answer) takes its place.
+Every call email and the call page offer the two actions in the next step, Block and Send to voicemail, with words on what each does: buttons when the call is flagged, silent or possible spam or the number is already on a list, quiet links on an ordinary call; for a number already on a list, its undo (Unblock, Let Hazel answer) takes its place.
 They use the same signed links as the block list (actions `voicemail` and `unvoicemail`): GET shows a confirmation page, only the POST changes the list.
 Putting a number on one list takes it off the other.
 
 `GET /lists/<expiry>/<signature>` shows both lists, each number with its undo button, and changes nothing.
 The link is signed over `lists`, `owner` and the expiry, so no other signature is valid for it; the result pages and the call page link it (or the Hub's `/blocked` page when `HUB_URL` is set).
+
+### Carrier verification
+
+Caller ID can be faked, so the carrier's STIR/SHAKEN verdict is the owner's only outside signal that a number is real.
+Telnyx's Call Control webhook schema documents two fields on `call.initiated`: `shaken_stir_attestation` ("SHAKEN/STIR attestation level", for example `A`) and `shaken_stir_validated` ("Whether attestation was successfully validated or not").
+Telnyx sends them only when the Call Control application has inbound `shaken_stir_enabled` ("When enabled Telnyx will include Shaken/Stir data in the Webhook for new inbound calls", default `false`).
+Turn it on for "N8 Builds Calls" (in the portal, or `inbound.shaken_stir_enabled: true` through the API); `scripts/telnyx-setup-routing.mjs` does not set it yet.
+
+The Worker stores the first values it sees in `calls.caller_attestation` (`A`, `B` or `C`, upper-cased; anything else is dropped) and `caller_attestation_validated` (1, 0 or empty), on every route including blocked calls.
+Emails, the call page and the plain text show it beside the number the call came from, in plain words:
+
+| Stored | Shown |
+| --- | --- |
+| `A` (validated, or not said) | Number verified by carrier (green) |
+| `B` | Partly verified |
+| `C`, or any failed validation | Not verified (amber) |
+| nothing | No verification sent |
 
 ### Spending limit
 
@@ -227,6 +244,9 @@ Until the owner connects Google, every part degrades: callers are "unknown", and
    A hold nobody decided on is deleted after `HOLD_EXPIRY_HOURS` by the cron job, and the owner gets one "Hold expired" email with a Call back button.
 4. Contact links.
    The summary email offers "Save contact" for a caller who is not in the contacts and gave a name, and "Add this email to <name>" for a known contact who gave a different address, as quiet links.
+   Save contact keeps everything known: the name, the company and the caller's job title (one `organizations` entry with `name` and `title`), the number they called from, a different callback number (typed "Callback"), the email (given, or said with the callback) and the label.
+   Its confirm page lists exactly those fields.
+   The job title comes from a `caller_title` (or `job_title`) field of the summary; the insight schema in `scripts/telnyx-setup-routing.mjs` does not ask for one yet, so until it does the title is empty (the recruiter `role` is the job discussed, not the caller's title, and is not used).
    Both are signed links: GET shows a page, only POST acts, and nothing is ever saved automatically.
 
 ### What the assistant is given, and what it is not
@@ -380,25 +400,29 @@ Top to bottom:
 2. "Flagged", when there are flags: a block of its own with the heading first and the flags as pills under it, most serious first (filled for block and care flags, outlined for notes).
    It is red when a flag is block-worthy, violet for crisis and official calls, amber for notes only.
 3. What happened ("Message taken", "Hazel ended the call early", "Caller hung up", "Hit the time limit", "Ended after silence", "No one spoke", "Voicemail: on your voicemail list", "Voicemail: daily spending limit reached", "You answered on your cell", ...), with the length, the estimated cost and how long the owner's phones rang.
-4. Who called: the name, the caller type and organization, then the contact details once, labeled: Callback (the number the caller asked to be called back on, or else the number they called from), Called from (only when different) and Email.
-   When there is no name, the number is the heading and is not repeated.
-5. The gist (for a silent call: "Hazel answered and greeted the caller, heard nothing back, and ended the call."), then "Next step" ("This number" when there is no step to suggest).
-   Inside it, always in the same place and with the same look, the two number actions as outlined buttons, Block and Send to voicemail (or their undo), with a plain line for each.
+4. Who called: the name (what the caller said, else the owner's contact name, else the caller ID name), the caller type and organization.
+   - When the number is in the owner's Google contacts: "Number matches your contact: <name>", and "Caller said: <name>" when the caller gave one; when the two disagree, a mild outlined note "Name differs from your contact" (never a flag). This is for the owner only; Hazel is not told.
+   - Then the contact details once, labeled: Callback (the number the caller asked to be called back on, or else the number they called from), Called from (only when different) and Email.
+   - Beside the number the call came from, the carrier's verdict (see "Carrier verification"). When there is no name, the number is the heading, the verdict sits under it, and the number is not repeated.
+5. The gist (for a silent call: "Hazel answered and greeted the caller, heard nothing back, and ended the call."), then "Next step" ("This number" when there is no step to suggest, as on a silent call).
+   Inside it, always in the same place, the two number actions, Block and Send to voicemail (or their undo):
+   - as outlined buttons with a plain line each on a flagged or silent call, possible spam, a voicemail flagged as spam, or a number already on a list;
+   - as two quiet text links with one short sentence ("Block: never answered, no cost. Voicemail: skips Hazel, about $0.01 a call.") on an ordinary call.
 6. Panels added by Google: "Proposed time" with Confirm and Decline inside it, or "Interview request".
 7. The facts that were given (never "not given" rows), then "Still missing" when following up makes sense.
-8. Listen and Read transcript, each with its icon (a play symbol, a page), as an equal-width pair, only for what exists, landing on `#recording` and `#transcript` of the call page.
+8. Listen and Read transcript, each with its icon (a play symbol, a page), always the same outlined equal-width pair, only for what exists, landing on `#recording` and `#transcript` of the call page.
 9. "Open in call history": the call in the Hub when `HUB_URL` is set, otherwise the signed call page.
 10. Quiet links: Save contact or Add this email.
 
-Each email has at most one filled button: Confirm when there is a proposed time, Read transcript on an ordinary call, Listen on a voicemail, and none on a call to block (Block in the next step is the action).
+The only filled button on an email is a decision: Confirm on a proposed time (and Call back on the hold-expired email). Listen and Read transcript are never filled.
 The inbox preview line is the line, "Flagged: ..." when there are flags, the outcome and the most useful next words (the proposed time when there is one).
 
 ### The emails
 
 - Summary email, once per assistant call (claimed in `insights`).
   The subject is `<Caller type>: <Name> (<Organization>) <very short gist>`, cut at a word boundary to about 70 characters, with a flag prefix for block-first, crisis and official calls.
-  A call where nobody spoke gets "No message: silent call from <number>" and "Nothing to do".
-- Voicemail email, once per saved voicemail of two seconds or more (claimed in `calls.voicemail_claimed_at`), with why it was voicemail when that says more than the outcome, "What they said" when a transcript is supplied, "Listen to the message." as the next step with the number actions, and Listen as the main action.
+  A call where nobody spoke gets "No message: silent call from <number>", says what happened, and shows only the number actions.
+- Voicemail email, once per saved voicemail of two seconds or more (claimed in `calls.voicemail_claimed_at`), with why it was voicemail when that says more than the outcome, "What they said" when a transcript is supplied, and "Listen to the message." as the next step with the number actions.
 - Spending-limit email, once per period (claimed in `limit_alerts`), with "All lines" in place of the brand.
 - Hold-expired email, once per cron run that expired holds (each hold is claimed by an atomic status change), with a panel per hold, a `tel:` Call back button and "Open in call history" for each call.
   It has no Block or Send to voicemail: these are people the owner chose to meet.
@@ -420,7 +444,7 @@ A second line (TechForPros) is an entry in `LINES` plus its number in `LINE_BY_N
 ### The call page
 
 `GET /calls/<session id>/<expiry>/<signature>` shows one call in the same order and words as the email: the brand, Flagged, what happened, who called with the contact details, the gist and the next step with Block and Send to voicemail (and a link to both lists); then the recording (`#recording`), the details, and the transcript as a conversation (`#transcript`), or "What they said" for a voicemail; then "Open in call history" when `HUB_URL` is set.
-The recording is offered as in the emails: a Listen button with the play icon and the length, which plays and pauses the audio and shows a seek bar once playing.
+The recording is offered as in the emails: an outlined Listen button with the play icon and the length, which plays and pauses the audio and shows a seek bar once playing.
 A small script does that, allowed by the page's nonce; without it the browser's own player shows instead.
 A call the owner answered shows "You answered on the app" or "on your cell" with the ring times, says there is no summary or transcript, and has no empty sections.
 The section an email button points to is outlined when the page opens on it.
@@ -533,7 +557,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0004_ring_human_first.sql` | Rebuilds `calls` again (same columns and rows) so `route` may be `human`, and adds `answered_by`, `app_ring_secs`, `cell_ring_secs`, `human_leg_control_id`. |
 | `0005_contacts_calendar.sql` | `contacts_cache`, `google_state`, `bookings`, `contact_suggestions`, `oauth_states`, `call_tool_state`. |
 | `0006_call_flags.sql` | `insight_flags` (one row per flag); adds `insights.ended_by`. |
-| `0008_voicemail_list.sql` | `voicemail_numbers`, the voicemail list. (0007 is the Hub web app's, on its own branch.) |
+| `0008_voicemail_list_caller_checks.sql` | `voicemail_numbers` (the voicemail list); adds `calls.caller_attestation` and `caller_attestation_validated` (the carrier's verdict), and `contact_suggestions.job_title` and `callback_phone`. (0007 is the Hub web app's, on its own branch.) |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -747,6 +771,7 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
 
 Telnyx:
 
+- Whether `shaken_stir_attestation` arrives on every inbound `call.initiated` once `shaken_stir_enabled` is on, and in which case (the schema's example is `A`; conversation metadata uses `a`); the Worker accepts either and shows "No verification sent" when it is missing. The stored payload field names in `events.payload_keys` show whether it arrives.
 - How long Telnyx keeps an unanswered inbound leg waiting, for the assistant's `answer` and while the owner's phones ring; the wait is bounded as above.
 - What the caller hears while their leg waits unanswered; the caller's own carrier normally plays ringback.
 - Whether `bridge` may be sent to a caller's leg that was never answered; Telnyx's own tutorial does it, and if a real call shows it refused, the leg is hung up and the caller gets the assistant.

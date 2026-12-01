@@ -92,6 +92,8 @@ const NOT_GIVEN =new Set(["", "not given", "n/a", "na", "none", "unknown", "not 
 /** Every field as short, link-free text; "" means the caller did not give it. */
 export interface SummaryFields {
   callerName: string;
+  /** The caller's own job title ("Talent partner"), when the summary has one (`caller_title` or `job_title`). */
+  callerTitle: string;
   callerType: CallerType;
   organization: string;
   hiringCompany: string;
@@ -163,6 +165,7 @@ export function normalizeSummary(summary: Record<string, unknown>): SummaryField
     .slice(0, 8);
   return {
     callerName: given(summary.caller_name, 100),
+    callerTitle: given(summary.caller_title ?? summary.job_title, 100),
     callerType: callerTypeOf(summary.caller_type),
     organization: given(summary.organization ?? summary.company, 120),
     hiringCompany: given(summary.hiring_company, 120),
@@ -183,14 +186,132 @@ export function normalizeSummary(summary: Record<string, unknown>): SummaryField
   };
 }
 
-function reachThem(f: SummaryFields): string {
-  const parts = [formatPhone(f.callback)];
-  if (f.emailGiven && !f.callback.toLowerCase().includes(f.emailGiven.toLowerCase())) parts.push(f.emailGiven);
-  return parts.filter((p) => p !== "").join(" or ");
+const E164 = /^\+[1-9]\d{6,14}$/;
+
+/** Phone numbers written in free text ("(555) 555-0199, or my cell"), as E.164; US numbers get +1. */
+export function phonesIn(text: string): string[] {
+  const out: string[] = [];
+  const us = /(?<![\d+])(?:\+?1[\s.-]?)?\(?(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})(?!\d)/g;
+  for (const m of text.matchAll(us)) out.push(`+1${m[1]}${m[2]}${m[3]}`);
+  for (const m of text.matchAll(/(?<!\d)\+([2-9]\d{6,14})(?!\d)/g)) out.push(`+${m[1]}`);
+  return [...new Set(out)];
 }
 
-/** The rows of the facts table, which depend on who called. "" means not given. */
+/** One labeled contact detail; `tel` is set when the value is a number that can be dialed. */
+export interface ContactDetail {
+  label: string;
+  value: string;
+  tel: string | null;
+  /** A short note under the value: the carrier's verdict, beside the number the call came from. */
+  note?: string | null;
+}
+
+/**
+ * The carrier's STIR/SHAKEN verdict on the caller's number, in plain words. Caller ID can be faked, so
+ * this is the only outside signal of whether the number is real; nothing is claimed when Telnyx sent
+ * nothing.
+ *   A, validated (or not said)   "Number verified by carrier": the carrier knows the caller and the number
+ *   B                            "Partly verified": the carrier knows the caller, not that they own the number
+ *   C, or a failed validation    "Not verified"
+ *   nothing                      "No verification sent"
+ */
+export function carrierWords(attestation: string | null | undefined, validated: number | boolean | null | undefined): string {
+  const a = typeof attestation === "string" ? attestation.trim().toUpperCase() : "";
+  if (a !== "A" && a !== "B" && a !== "C") return "No verification sent";
+  if (validated === false || validated === 0 || a === "C") return "Not verified";
+  return a === "A" ? "Number verified by carrier" : "Partly verified";
+}
+
+const nameKey = (name: string): string[] =>
+  name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s'-]/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w !== "");
+
+/**
+ * Whether the name the caller gave and the owner's contact name for that number agree: the same first
+ * name, or every word of one inside the other ("Sam" and "Sam Example"). Only for the owner's eyes.
+ */
+export function namesAgree(said: string, contact: string): boolean {
+  const a = nameKey(said);
+  const b = nameKey(contact);
+  if (a.length === 0 || b.length === 0) return true;
+  if (a[0] === b[0]) return true;
+  return a.every((w) => b.includes(w)) || b.every((w) => a.includes(w));
+}
+
+/** What the owner sees about a known number: whose contact it is, what the caller said, and whether they differ. */
+export interface ContactMatch {
+  /** "Number matches your contact: Jordan Sample", or "" when the number is not in the contacts. */
+  matches: string;
+  /** "Caller said: Jordan", only when the number matches a contact and the caller gave a name. */
+  said: string;
+  /** True when both names exist and disagree: "Name differs from your contact". */
+  differs: boolean;
+}
+
+export const NAME_DIFFERS = "Name differs from your contact";
+
+export function contactMatch(contactName: string | null | undefined, saidName: string | null | undefined): ContactMatch {
+  const contact = (contactName ?? "").trim();
+  const said = (saidName ?? "").trim();
+  if (!contact) return { matches: "", said: "", differs: false };
+  return {
+    matches: `Number matches your contact: ${contact}`,
+    said: said ? `Caller said: ${said}` : "",
+    differs: said !== "" && !namesAgree(said, contact),
+  };
+}
+
+/**
+ * The caller's contact details, each once and labeled, for the top of an email or page:
+ * - Callback: the number the caller asked to be called back on, or else the number they called from.
+ * - Called from: the caller ID number, only when the caller gave a different callback number.
+ * - Email: the address the caller gave.
+ * A callback that is words without a number ("this number") adds nothing.
+ */
+export function contactDetails(f: SummaryFields | null, callerNumber: string | null | undefined, verification: string | null = null): ContactDetail[] {
+  const callerId = callerNumber && E164.test(callerNumber) ? callerNumber : null;
+  const given = givenCallback(f, callerId);
+  const row = (label: string, number: string, note: string | null = null): ContactDetail => ({ label, value: formatPhone(number), tel: number, note });
+  const out: ContactDetail[] = [];
+  if (given) {
+    out.push(row("Callback", given));
+    if (callerId) out.push(row("Called from", callerId, verification));
+  } else if (callerId) {
+    out.push(row("Callback", callerId, verification));
+  }
+  const email = givenEmail(f);
+  if (email) out.push({ label: "Email", value: email, tel: null });
+  return out;
+}
+
+/** A callback number the caller gave that differs from the number they called from, or null. */
+export function givenCallback(f: SummaryFields | null, callerId: string | null): string | null {
+  return f ? (phonesIn(f.callback).find((n) => n !== callerId) ?? null) : null;
+}
+
+/** The email the caller gave, or one said as part of the callback ("alex@example.test or this number"). */
+export function givenEmail(f: SummaryFields | null): string {
+  return f?.emailGiven || (f ? (/[^\s@,;()<>]+@[^\s@,;()<>]+\.[A-Za-z]{2,}/.exec(f.callback)?.[0] ?? "") : "");
+}
+
+/** The rows of the facts table, which depend on who called. "" means not given. Contact details are separate (contactDetails). */
 export function factRows(f: SummaryFields): Array<[string, string]> {
+  return rawFactRows(f).map(([label, value]) => [label, sentenceCase(value)]);
+}
+
+/** The first letter in capitals, the rest as given: "hybrid" reads "Hybrid"; "iOS developer" is left alone. */
+export function sentenceCase(value: string): string {
+  const first = value.charAt(0);
+  const second = value.charAt(1);
+  // A word that already mixes case after its first letter (iOS, eBay) is a name: left alone.
+  if (first === "" || first !== first.toLowerCase() || (second !== "" && second === second.toUpperCase() && second !== second.toLowerCase())) return value;
+  return first.toUpperCase() + value.slice(1);
+}
+
+function rawFactRows(f: SummaryFields): Array<[string, string]> {
   if (f.callerType === "recruiter") {
     return [
       ["Role", f.role],
@@ -199,12 +320,10 @@ export function factRows(f: SummaryFields): Array<[string, string]> {
       ["Type", f.employmentType],
       ["Pay", f.payMentioned],
       ["Good times", f.goodTimes],
-      ["Reach them", reachThem(f)],
     ];
   }
   return [
     ["Wants", f.wants],
     ["Good times", f.goodTimes],
-    ["Reach them", reachThem(f)],
   ];
 }

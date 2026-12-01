@@ -244,19 +244,35 @@ function nameParts(full: string): { givenName: string; familyName?: string } {
   return rest ? { givenName, familyName: rest } : { givenName };
 }
 
-/** Creates a contact with the number, the name, the organization, the email and the label. */
+/**
+ * Creates a contact with everything known: the name, the number they called from, a different callback
+ * number (typed "Callback"), the company and job title (one `organizations` entry, which the People API
+ * gives a `name` and a `title`), the email and the label.
+ */
 export async function createContact(
   google: GoogleClient,
-  contact: { phone: string; name: string; organization?: string | null; email?: string | null; label: string },
+  contact: {
+    phone: string;
+    name: string;
+    organization?: string | null;
+    jobTitle?: string | null;
+    email?: string | null;
+    callbackPhone?: string | null;
+    label: string;
+  },
 ): Promise<string> {
   const group = await groupResource(google, contact.label);
+  const phones: Array<Record<string, string>> = [{ value: contact.phone }];
+  if (contact.callbackPhone && contact.callbackPhone !== contact.phone) phones.push({ value: contact.callbackPhone, type: "Callback" });
   const body: Record<string, unknown> = {
     names: [nameParts(contact.name)],
-    phoneNumbers: [{ value: contact.phone }],
+    phoneNumbers: phones,
     memberships: [{ contactGroupMembership: { contactGroupResourceName: group } }],
   };
   if (contact.email) body.emailAddresses = [{ value: contact.email }];
-  if (contact.organization) body.organizations = [{ name: contact.organization }];
+  if (contact.organization || contact.jobTitle) {
+    body.organizations = [{ ...(contact.organization ? { name: contact.organization } : {}), ...(contact.jobTitle ? { title: contact.jobTitle } : {}) }];
+  }
   const created = await google.json<Person>("POST", `${PEOPLE}/people:createContact?personFields=names`, body);
   if (!created?.resourceName) throw new GoogleError("the contact could not be created", null);
   return created.resourceName;

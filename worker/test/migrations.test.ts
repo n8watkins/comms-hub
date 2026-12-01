@@ -21,6 +21,8 @@ const NAMES = [
   "0004_ring_human_first.sql",
   "0005_contacts_calendar.sql",
   "0006_call_flags.sql",
+  // 0007 is the Hub web app's (device tokens), on its own branch.
+  "0008_voicemail_list_caller_checks.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -75,7 +77,7 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0006, in order", () => {
+  it("are exactly 0001 to 0006 and 0008, in order", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -97,12 +99,15 @@ describe("migrations", () => {
         "limit_alerts",
         "oauth_states",
         "transcript_messages",
+        "voicemail_numbers",
       ].sort(),
     );
     expect(await columns("calls")).toEqual(
       expect.arrayContaining(["caller_name", "voicemail_claimed_at", "voicemail_emailed_at", "answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id"]),
     );
     expect(await columns("insights")).toContain("ended_by");
+    expect(await columns("calls")).toEqual(expect.arrayContaining(["caller_attestation", "caller_attestation_validated"]));
+    expect(await columns("contact_suggestions")).toEqual(expect.arrayContaining(["job_title", "callback_phone"]));
     expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
   });
 
@@ -139,8 +144,9 @@ describe("migrations", () => {
     await apply("0004_ring_human_first.sql");
     await apply("0005_contacts_calendar.sql");
     await apply("0006_call_flags.sql");
+    await apply("0008_voicemail_list_caller_checks.sql");
 
-    const later = ["answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id"];
+    const later = ["answered_by", "app_ring_secs", "cell_ring_secs", "human_leg_control_id", "caller_attestation", "caller_attestation_validated"];
     for (const before of [assistant, voicemail, blocked, withName]) {
       const after = await readRow(String(before.call_session_id));
       expect(after).not.toBeNull();
@@ -155,6 +161,10 @@ describe("migrations", () => {
     expect(await db.prepare("SELECT event_type FROM events WHERE event_id = 'e1'").first<string>("event_type")).toBe("call.initiated");
     expect(await db.prepare("SELECT emailed_at, ended_by FROM insights WHERE conversation_id = 'c1'").first()).toEqual({ emailed_at: "em", ended_by: null });
     expect(await db.prepare("SELECT note FROM blocked_numbers").first<string>("note")).toBe("n");
+    // 0008: the voicemail list starts empty and keeps one row per number.
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM voicemail_numbers").first<number>("n")).toBe(0);
+    await db.prepare("INSERT INTO voicemail_numbers (number, note, created_at) VALUES ('+15555550101', 'n', 'c')").run();
+    await expect(db.prepare("INSERT INTO voicemail_numbers (number, note, created_at) VALUES ('+15555550101', 'n', 'c')").run()).rejects.toThrow(/UNIQUE|PRIMARY/);
     expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
 
     // The new route and its columns work, and the CHECK constraints still hold.

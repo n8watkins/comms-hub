@@ -5,6 +5,7 @@ import { buildGoogleLink, GOOGLE_PATH } from "../src/links";
 import { createTelnyxClient } from "../src/telnyx";
 import { zonedTimeToUtc } from "../src/google/time";
 import { FakeGoogle, fakePerson } from "./googlefake";
+import { svgIcon } from "../src/icons";
 import { FakeTelnyx, makeEnv, makeKeys, resetDb, signedRequest, tamperSignature, TEST_LINK_SECRET, type SentEmail, type TestKeys } from "./helpers";
 
 const ORIGIN = "https://hub.example.test";
@@ -694,8 +695,11 @@ describe("summary email additions", () => {
     const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
     expect(url).toBeDefined();
     expect(url).not.toContain("robin");
+    // A person with a plus on the link and on the page's button.
+    expect(mail.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-contactadd-blue\.png"[^>]*><a [^>]*>Save contact \(/);
     const page = await getPage(new URL(url!));
     expect(page.status).toBe(200);
+    expect(await page.clone().text()).toContain(`${svgIcon("contactadd")}Save contact</button>`);
     expect(google.createdContacts).toHaveLength(0);
     expect((await postPage(new URL(url!))).status).toBe(200);
     expect(google.createdContacts).toHaveLength(1);
@@ -711,6 +715,51 @@ describe("summary email additions", () => {
     // The new contact is known on the next call without waiting for a refresh.
     await env.DB.prepare("INSERT OR REPLACE INTO google_state (key, value) VALUES ('contacts_refreshed_at', ?1)").bind(new Date(NOW).toISOString()).run();
     expect((await variables("+15555550177")).first_name).toBe("Robin");
+  });
+
+  it("saves everything known: name, company, job title, the number, a different callback number and the email", async () => {
+    const mail = await insight(
+      { caller_name: "Robin New", organization: "New Co", caller_title: "Owner", gist: "Wants help.", callback: "(555) 555-0188 or robin@example.test" },
+      "+15555550177",
+    );
+    const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
+    expect(url).toBeDefined();
+    // The confirm page lists exactly what will be saved.
+    const page = await (await getPage(new URL(url!))).text();
+    for (const [label, value] of [
+      ["Name", "Robin New"],
+      ["Company", "New Co"],
+      ["Job title", "Owner"],
+      ["Phone", "(555) 555-0177"],
+      ["Callback", "(555) 555-0188"],
+      ["Email", "robin@example.test"],
+      ["Label", "N8 Builds"],
+    ]) {
+      // The icons are left out here; the next test checks them.
+      // An email may break only at the @ (<wbr>).
+      expect(page.replace(/<svg\b[^]*?<\/svg>/g, "").replace(/<dt class="noi">/g, "<dt>").replace(/<wbr>/g, "")).toContain(`<dt>${label}</dt><dd>${value}</dd>`);
+    }
+    expect(google.createdContacts).toHaveLength(0);
+    await postPage(new URL(url!));
+    expect(google.createdContacts[0]).toMatchObject({
+      names: [{ givenName: "Robin", familyName: "New" }],
+      phoneNumbers: [{ value: "+15555550177" }, { value: "+15555550188", type: "Callback" }],
+      emailAddresses: [{ value: "robin@example.test" }],
+      organizations: [{ name: "New Co", title: "Owner" }],
+    });
+  });
+
+  it("lists only what is known on the confirm page", async () => {
+    const mail = await insight({ caller_name: "Pat Only", gist: "Hi." }, "+15555550166");
+    const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
+    const page = await (await getPage(new URL(url!))).text();
+    // Each field with its muted icon where one reads at a glance; "Label" has none and is indented.
+    expect(page).toContain(
+      `<dt>${svgIcon("contact", 16, "dico")}Name</dt><dd>Pat Only</dd><dt>${svgIcon("phone", 16, "dico")}Phone</dt><dd>(555) 555-0166</dd><dt class="noi">Label</dt><dd>N8 Builds</dd>`,
+    );
+    await postPage(new URL(url!));
+    expect(google.createdContacts[0]).not.toHaveProperty("organizations");
+    expect(google.createdContacts[0]?.phoneNumbers).toEqual([{ value: "+15555550166" }]);
   });
 
   it("offers Add this email to a known contact who gave a new address", async () => {

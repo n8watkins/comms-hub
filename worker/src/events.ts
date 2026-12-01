@@ -11,21 +11,26 @@
 //
 // Guardrails, checked in this order on `call.initiated`:
 //   1. blocked number   -> `reject` the unanswered call (never answered, so it costs nothing).
+//   1b. voicemail list  -> voicemail with fallback_reason voicemail_list: no assistant, no ringing.
+//                          Checked only after the block list, so the block list wins.
 //   2. spam flag        -> voicemail.
 //   3. spending limit   -> voicemail with fallback_reason daily_limit / monthly_limit, and one email per period.
 //   4. human-first      -> ring the owner's phone app and/or cell (RING_MODE, see ring.ts); the caller's leg
 //                          stays unanswered until a human accepts, and falls through to 5 otherwise.
 //   5. otherwise        -> the assistant.
-// D1 trouble in 1 or 3 fails open: the call is handled as if no guardrail applied. D1 trouble skips 4.
+// D1 trouble in 1, 1b or 3 fails open: the call is handled as if no guardrail applied. D1 trouble skips 4.
 
-import { isBlocked } from "./blocklist";
+import { isBlocked, isVoicemailListed } from "./blocklist";
+import { VOICEMAIL_LIST_REASON } from "./emailkit";
 import { announceLimits, checkLimits, type AlertEmail, type LimitConfig, type LimitStatus } from "./limits";
 import {
   hasSeenEvent,
   markEventSeen,
   markVoicemailFallback,
   getCall,
+  parseAttestation,
   parseTranscript,
+  parseValidated,
   saveTranscript,
   upsertCall,
   type CallPatch,
@@ -103,6 +108,8 @@ export interface EventDeps {
   linkSecret: string;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
+  /** The HUB_URL var as set, for "Open in call history" in the voicemail email. */
+  hubUrl?: string;
   /** Human-first routing settings (RING_MODE and friends). */
   ring: RingConfig;
   /** The clock, for quiet hours. Defaults to the real time. */
@@ -113,6 +120,16 @@ export interface EventDeps {
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+/**
+ * The carrier's verdict on the caller's number. call.initiated carries `shaken_stir_attestation` ("A",
+ * "B" or "C") and `shaken_stir_validated` (true or false), per Telnyx's Call Control webhook schema,
+ * only when the application has inbound `shaken_stir_enabled`; otherwise both are missing and nothing is
+ * stored.
+ */
+function callerVerification(p: Record<string, unknown>): Pick<CallPatch, "attestation" | "attestationValidated"> {
+  return { attestation: parseAttestation(p.shaken_stir_attestation), attestationValidated: parseValidated(p.shaken_stir_validated) };
+}
 
 /** A D1 failure must never stop a call from being answered: log it and carry on. */
 async function bestEffort(deps: EventDeps, op: string, fn: () => Promise<unknown>): Promise<void> {
@@ -195,6 +212,17 @@ async function blockedNumber(deps: EventDeps, from: string | null): Promise<bool
   }
 }
 
+/** True for a number on the voicemail list. A D1 failure fails open (not listed: the call goes on) and is logged. */
+async function voicemailListed(deps: EventDeps, from: string | null): Promise<boolean> {
+  if (!from) return false;
+  try {
+    return await isVoicemailListed(deps.db, from);
+  } catch (error) {
+    deps.log("db_error", { op: "voicemail_list_check", message: String(error) });
+    return false;
+  }
+}
+
 /** The spending status, or null when it cannot be read (fail open: the call goes to the assistant). */
 async function spendingStatus(deps: EventDeps): Promise<LimitStatus | null> {
   try {
@@ -225,6 +253,7 @@ async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: strin
         screening: screening.flagged ? "flagged" : "clear",
         screeningSignal: screening.signal,
         callerName: str(p.caller_id_name),
+        ...callerVerification(p),
         route: "blocked",
         status: "initiated",
       }),
@@ -303,8 +332,13 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
   }
   const screening = detectSpamFlag(p);
   let route: Route = screening.flagged ? "voicemail" : "assistant";
-  // Never send a caller to nowhere: without an assistant id, take a message instead.
   let fallbackReason: string | null = null;
+  // The owner's voicemail list: straight to voicemail, whatever else applies (but never past the block list).
+  if (await voicemailListed(deps, str(p.from))) {
+    route = "voicemail";
+    fallbackReason = VOICEMAIL_LIST_REASON;
+  }
+  // Never send a caller to nowhere: without an assistant id, take a message instead.
   if (route === "assistant" && !deps.assistantId) {
     deps.log("config_error", { missing: "ASSISTANT_ID" });
     route = "voicemail";
@@ -339,6 +373,7 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     screening: screening.flagged ? "flagged" : "clear",
     screeningSignal: screening.signal,
     callerName: str(p.caller_id_name),
+    ...callerVerification(p),
     // While a human is rung the route stays open; it becomes `human` or `assistant` when that is decided.
     route: steps.length > 0 ? null : route,
     status: "initiated",
@@ -438,7 +473,7 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
     if (isVoicemail) {
       deps.background(
         emailVoicemail(
-          { db: deps.db, send: deps.sendMail, origin: deps.origin, linkSecret: deps.linkSecret, assistantName: deps.assistantName, log: deps.log },
+          { db: deps.db, send: deps.sendMail, origin: deps.origin, linkSecret: deps.linkSecret, assistantName: deps.assistantName, hubUrl: deps.hubUrl, log: deps.log },
           sessionId,
           secondsBetween(startedAt, endedAt),
         ),

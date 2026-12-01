@@ -79,7 +79,15 @@
     "HOLD_MAX_PENDING": "5",
     // A hold the owner does not confirm or decline is deleted after this many hours.
     "HOLD_EXPIRY_HOURS": "24",
-    "GOOGLE_CALENDAR_ID": "primary"
+    "GOOGLE_CALENDAR_ID": "primary",
+    // The Hub web app's address (https://..., no trailing slash needed). When set, every email and the
+    // call page link "Open in call history" to the call there; empty means the emails link the signed
+    // call page instead.
+    "HUB_URL": "",
+    // This Worker's own address (https://...). Only the cron job needs it, because it has no request to
+    // learn it from: the "Hold expired" email then shows the brand icon and links the call page. Empty
+    // means that email has a text-only brand and links the call only through HUB_URL.
+    "WORKER_URL": ""
   },
   // Every 15 minutes, one run of every scheduled job (src/scheduled.ts): expire unanswered holds, and
   // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS.

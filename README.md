@@ -25,7 +25,7 @@ This repository is a design and implementation outline only. It does not contain
 
 ### Non-goals for the initial release
 
-No new phone numbers, no provider migration, no paid CRM, no Google Workspace purchase, no custom native dialer, no dedicated 24/7 CRM hosting, no full personal CRM, no TechForPros rollout, no autonomous cold outreach, and no unofficial LinkedIn scraping or account automation. Do not turn the first release into a general-purpose contact center.
+No new phone numbers, no provider migration, no paid CRM, no Google Workspace purchase, no calling engine written from scratch (the phone app builds on Telnyx's SDK), no dedicated 24/7 CRM hosting, no full personal CRM, no TechForPros rollout, no autonomous cold outreach, and no unofficial LinkedIn scraping or account automation. Do not turn the first release into a general-purpose contact center.
 
 ## 3. Identity and ownership model
 

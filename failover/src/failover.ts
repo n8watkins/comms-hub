@@ -122,6 +122,20 @@ export async function handleFailoverEvent(deps: FailoverDeps, event: CallEvent):
     return "hung_up";
   }
 
+  // The leg stays connected after the assistant stops (for example on its silence timeout), so end it,
+  // unless the assistant handed the call to someone else.
+  if (event.type === "call.conversation.ended") {
+    const reason = str(p.reason) ?? "";
+    if (reason === "handoff" || reason === "transfer") return "ignored";
+    try {
+      await deps.client.command(callControlId, "hangup", {}, `failover-hangup-${key}`);
+    } catch (error) {
+      if (error instanceof TelnyxCommandError && !error.retryable) return "hung_up";
+      throw error;
+    }
+    return "hung_up";
+  }
+
   if (event.type !== "call.initiated" || p.direction !== "incoming") return "ignored";
   deps.log("failover_call", { key });
   if (deps.assistantId) {

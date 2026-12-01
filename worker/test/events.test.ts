@@ -87,6 +87,22 @@ describe("clear call", () => {
       ended_at: "2026-12-01T10:02:05.000Z",
     });
   });
+
+  it("hangs up when the assistant stops, so a silent caller is not left on an open line", async () => {
+    await send(callEvent("call.initiated", INITIATED));
+    await send(callEvent("call.conversation.created", { conversation_id: "conv-1" }));
+    await send(callEvent("call.conversation.ended", { conversation_id: "conv-1", reason: "timeout" }));
+    expect(telnyx.actions()).toEqual(["answer", "hangup"]);
+    expect(telnyx.last("hangup")?.body.command_id).toBe("hangup-sess-1");
+    expect(await row()).toMatchObject({ end_reason: "timeout" });
+  });
+
+  it("does not hang up when the assistant handed the call to someone else", async () => {
+    await send(callEvent("call.initiated", INITIATED));
+    await send(callEvent("call.conversation.ended", { conversation_id: "conv-1", reason: "transfer" }, "t1"));
+    await send(callEvent("call.conversation.ended", { conversation_id: "conv-1", reason: "handoff" }, "t2"));
+    expect(telnyx.actions()).toEqual(["answer"]);
+  });
 });
 
 describe("flagged call", () => {

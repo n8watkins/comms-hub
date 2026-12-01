@@ -97,7 +97,7 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-export function composeSummaryEmail(summary: Record<string, unknown>, match: CallMatch): Email {
+export function composeSummaryEmail(summary: Record<string, unknown>, match: CallMatch, blockUrl: string | null = null): Email {
   const spam = summary.is_spam === true || String(summary.is_spam).toLowerCase() === "true";
   const name = field(summary, "caller_name");
   const number = match?.call.from_number ?? "";
@@ -123,9 +123,11 @@ export function composeSummaryEmail(summary: Record<string, unknown>, match: Cal
   if (spam) rows.unshift(["Spam", "The assistant thinks this call was spam."]);
 
   const subject = clean(`${spam ? "Possible spam - " : ""}Call from ${who}${reason ? `: ${reason}` : ""}`, 150);
-  const text = `${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}\n`;
+  const blockText = blockUrl ? `\nBlock this number: ${blockUrl}\n` : "";
+  const text = `${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}\n${blockText}`;
+  const blockHtml = blockUrl ? `<p style="font-family:sans-serif;font-size:15px"><a href="${escapeHtml(blockUrl)}">Block this number</a></p>` : "";
   const html = `<table cellpadding="6" style="font-family:sans-serif;font-size:15px">${rows
     .map(([k, v]) => `<tr><td valign="top"><b>${escapeHtml(k)}</b></td><td>${escapeHtml(v)}</td></tr>`)
-    .join("")}</table>`;
+    .join("")}</table>${blockHtml}`;
   return { subject, text, html };
 }

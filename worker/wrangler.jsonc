@@ -13,6 +13,14 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Call recordings are copied here (audio kept 90 days by a lifecycle rule, see README).
+  "r2_buckets": [
+    {
+      "binding": "RECORDINGS",
+      // Create it first: `wrangler r2 bucket create comms-hub-recordings` (see README).
+      "bucket_name": "comms-hub-recordings"
+    }
+  ],
   "send_email": [{ "name": "EMAIL" }],
   // Spending guardrail (plain values, not secrets). The Worker estimates what assistant calls cost
   // from its own call history; Telnyx's invoice is the truth. Amounts are US cents, per call day or

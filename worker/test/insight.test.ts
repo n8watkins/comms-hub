@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { clean, composeSummaryEmail, parseInsightEvent } from "../src/summary";
+import { clean, parseInsightEvent } from "../src/summary";
+import { composeSummaryEmail } from "../src/summaryemail";
 import { FakeTelnyx, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type SentEmail, type TestKeys } from "./helpers";
 
 let keys: TestKeys;
@@ -75,17 +76,21 @@ describe("POST /telnyx/insight", () => {
     expect(mail.to).toBe("owner@example.test");
     expect(mail.from.email).toBe("calls@example.test");
     expect(mail.subject).toContain("Alex Example");
-    expect(mail.text).toContain("From number: +15555550100");
-    expect(mail.text).toContain("Company: Example Recruiting");
-    expect(mail.text).toContain("How to reach them: alex@example.test or +15555550142");
-    expect(mail.text).toContain("Suggested next step: Reply by email this week");
-    // Links from the caller's words are stripped; the only link left is our own signed block link.
+    expect(mail.text).toContain("+15555550100");
+    expect(mail.text).toContain("Example Recruiting");
+    expect(mail.text).toContain("Reach them: alex@example.test or +15555550142");
+    expect(mail.text).toContain("Reply by email this week");
+    // Links from the caller's words are stripped; the only links left are our own signed ones.
     const links = (mail.text + mail.html).match(/https?:\/\/[^\s"<]+/g) ?? [];
     expect(links.length).toBeGreaterThan(0);
-    for (const link of links) expect(link).toMatch(/^https:\/\/hub\.example\.test\/blocklist\?action=block&(amp;)?number=%2B15555550100&/);
-    expect(mail.text).toContain("[link removed]");
+    for (const link of links) {
+      expect(link).toMatch(/^https:\/\/hub\.example\.test\/(blocklist\?action=block&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+$)/);
+    }
+    expect(mail.text + mail.html).toContain("[link removed]");
     expect(mail.text).toContain("Block this number: https://hub.example.test/blocklist?");
+    expect(mail.text).toContain("Full transcript: https://hub.example.test/calls/sess-1/");
     expect(mail.html).toContain(">Block this number</a>");
+    expect(mail.html).toContain(">Full transcript</a>");
     const stored = await env.DB.prepare("SELECT * FROM insights WHERE conversation_id = 'conv-1'").first<Record<string, unknown>>();
     expect(stored).toMatchObject({ call_session_id: "sess-1", matched_by: "id", insight_group_id: "g1" });
     expect(stored?.emailed_at).toBeTruthy();
@@ -119,12 +124,13 @@ describe("POST /telnyx/insight", () => {
     await addCall("vm", "+15555550122", new Date(Date.now() - 30_000).toISOString(), "voicemail");
     await addCall("sess-2", "+15555550133", new Date(Date.now() - 90_000).toISOString());
     await post(body());
-    expect(sent[0]?.text).toContain("+15555550133 (matched by time, check it is the right call)");
+    expect(sent[0]?.text).toContain("+15555550133");
+    expect(sent[0]?.text).toContain("Matched to this call by time. Check it is the right one.");
   });
 
   it("still emails when no call can be matched", async () => {
     await post(body());
-    expect(sent[0]?.text).toContain("not known (the call could not be matched to a record)");
+    expect(sent[0]?.text).toContain("could not be matched to a call record");
   });
 
   it("does not email when the insight has no results", async () => {
@@ -134,7 +140,7 @@ describe("POST /telnyx/insight", () => {
 
   it("marks spam in the subject", async () => {
     await post(body({}, [{ insight_id: "i1", result: JSON.stringify({ ...summary, is_spam: true }) }]));
-    expect(sent[0]?.subject.startsWith("Possible spam - ")).toBe(true);
+    expect(sent[0]?.subject.startsWith("Possible spam: ")).toBe(true);
   });
 });
 
@@ -163,8 +169,9 @@ describe("summary text", () => {
   });
 
   it("escapes HTML and tolerates missing fields", () => {
-    const mail = composeSummaryEmail({ caller_name: "<b>x</b>" }, null);
+    const mail = composeSummaryEmail({ caller_name: "<b>x</b>" }, { match: null, blockUrl: null, viewUrl: null, centsPerMinute: 5.7 });
     expect(mail.html).toContain("&lt;b&gt;x&lt;/b&gt;");
-    expect(mail.text).toContain("Company: not given");
+    expect(mail.html).not.toContain("<b>x</b>");
+    expect(mail.text).toContain("Wants: not given");
   });
 });

@@ -157,6 +157,8 @@ export async function checkLimits(db: D1Database, config: LimitConfig, now: Date
 export interface AlertEmail {
   subject: string;
   text: string;
+  /** Present for the richer emails; the limit notices are plain text. */
+  html?: string;
 }
 
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`;

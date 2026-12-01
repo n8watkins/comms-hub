@@ -43,6 +43,7 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
   };
   return {
     DB: env.DB,
+    RECORDINGS: env.RECORDINGS,
     EMAIL: EMAIL as unknown as SendEmail,
     TELNYX_PUBLIC_KEY: keys.publicKeyBase64,
     TELNYX_API_KEY: "test-api-key",
@@ -73,8 +74,34 @@ export class FakeTelnyx {
   readonly commands: RecordedCommand[] = [];
   fail: (command: RecordedCommand) => number | "network" | null = () => null;
 
+  /** Recording downloads and lookups seen, as "GET <url>" with an "(auth)" suffix when a key was sent. */
+  readonly downloads: string[] = [];
+  /** What downloads answer, by URL; an unknown rec.example.test URL answers 404. */
+  files = new Map<string, { status?: number; bytes?: Uint8Array; type?: string }>();
+  /** What `GET /v2/recordings/<id>` answers: the download URL, or null for 404. */
+  recordingLookup: (id: string) => string | null = () => null;
+
   readonly fetch: typeof fetch = (input, init) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const auth = new Headers(init?.headers).get("authorization");
+    const lookup = /^\/v2\/recordings\/(.+)$/.exec(url.pathname);
+    if (lookup && url.origin === "https://api.telnyx.com") {
+      this.downloads.push(`GET ${url.href}${auth ? " (auth)" : ""}`);
+      const found = this.recordingLookup(decodeURIComponent(lookup[1] ?? ""));
+      return Promise.resolve(
+        found ? new Response(JSON.stringify({ data: { download_urls: { mp3: found } } }), { status: 200 }) : new Response("{}", { status: 404 }),
+      );
+    }
+    if (url.hostname.endsWith(".example.test") || url.hostname.endsWith(".telnyx.com")) {
+      if (!url.pathname.startsWith("/v2/")) {
+        this.downloads.push(`GET ${url.href}${auth ? " (auth)" : ""}`);
+        const file = this.files.get(url.href);
+        if (!file) return Promise.resolve(new Response("missing", { status: 404 }));
+        return Promise.resolve(
+          new Response(file.bytes ?? new Uint8Array([1, 2, 3, 4]), { status: file.status ?? 200, headers: { "content-type": file.type ?? "audio/mpeg" } }),
+        );
+      }
+    }
     const match = /^\/v2\/calls\/(.+)\/actions\/([a-z_]+)$/.exec(url.pathname);
     if (!match || url.origin !== "https://api.telnyx.com") return Promise.resolve(new Response("unexpected url", { status: 599 }));
     const command: RecordedCommand = {
@@ -122,6 +149,8 @@ export async function signedRequest(keys: TestKeys, path: string, body: unknown,
 
 export async function resetDb(): Promise<void> {
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM transcript_messages"),
+    env.DB.prepare("DELETE FROM call_recordings"),
     env.DB.prepare("DELETE FROM insights"),
     env.DB.prepare("DELETE FROM events"),
     env.DB.prepare("DELETE FROM blocked_numbers"),

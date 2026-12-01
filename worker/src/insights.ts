@@ -1,8 +1,10 @@
 // Insight storage and the at-most-once summary email.
 
 import { findCallForInsight, getCall, type CallMatch } from "./calls";
-import { EMAIL_LINK_TTL_SECONDS, buildLink } from "./links";
-import { composeSummaryEmail, type InsightEvent } from "./summary";
+import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
+import { readLimitConfig } from "./limits";
+import type { InsightEvent } from "./summary";
+import { composeSummaryEmail } from "./summaryemail";
 
 /** A claim older than this is assumed abandoned (the Worker died mid-send) and may be retaken. */
 export const CLAIM_TTL_MS = 2 * 60 * 1000;
@@ -10,7 +12,7 @@ export const CLAIM_TTL_MS = 2 * 60 * 1000;
 export type InsightOutcome = "emailed" | "duplicate" | "no-results";
 
 export async function handleInsight(
-  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET">,
+  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_LIMIT_CENTS" | "MONTHLY_LIMIT_CENTS">,
   event: InsightEvent,
   /** This Worker's own origin, used for the "Block this number" link in the email. */
   origin: string,
@@ -58,7 +60,13 @@ export async function handleInsight(
 
   const number = storedMatch?.call.from_number ?? null;
   const blockUrl = number ? await buildLink(origin, env.LINK_SECRET, "block", number, EMAIL_LINK_TTL_SECONDS) : null;
-  const email = composeSummaryEmail(summary, storedMatch, blockUrl);
+  const viewUrl = storedMatch ? await buildCallLink(origin, env.LINK_SECRET, "view", storedMatch.call.call_session_id, EMAIL_LINK_TTL_SECONDS) : null;
+  const email = composeSummaryEmail(summary, {
+    match: storedMatch,
+    blockUrl,
+    viewUrl,
+    centsPerMinute: readLimitConfig(env).centsPerMinute,
+  });
   try {
     await env.EMAIL.send({
       to: env.EMAIL_TO,

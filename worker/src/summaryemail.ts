@@ -80,12 +80,58 @@ export function costLine(durationSecs: number | null, centsPerMinute: number): s
   return `Estimated cost: ${dollars(minutes * centsPerMinute)} (${minutes} billed ${minutes === 1 ? "minute" : "minutes"})`;
 }
 
+/** True when the summary holds nothing the caller said: a silent call still produces a summary. */
+export function isSilent(f: SummaryFields): boolean {
+  return !f.isSpam && !f.gist && !f.wants && !f.callerName && !f.organization && !f.role && !f.callback && !f.emailGiven && !f.goodTimes;
+}
+
+function composeSilentEmail(ctx: SummaryEmailContext, displayName: string): Email {
+  const call = ctx.match?.call ?? null;
+  const number = call?.from_number ?? "";
+  const subject = `No message: silent call from ${number || displayName}`;
+  const meta = [formatLocalTime(call?.started_at ?? call?.received_at ?? null), formatLength(call?.duration_secs ?? null), "answered by Juno"]
+    .filter((p) => p !== "")
+    .join(" · ");
+  const small = [costLine(call?.duration_secs ?? null, ctx.centsPerMinute), "N8 Builds line"].filter((l) => l !== "");
+  const rows = [
+    topRow(pill("No message", TYPE_COLORS.other), meta),
+    heading(number || displayName, ""),
+    paragraph("The caller did not say anything."),
+    box("Next step", "Nothing to do.", "next"),
+    buttons([
+      ...(ctx.viewUrl ? [{ label: "Full transcript", href: ctx.viewUrl, tone: "primary" as const }] : []),
+      ...(ctx.blockUrl ? [{ label: "Block this number", href: ctx.blockUrl, tone: "danger" as const }] : []),
+    ]),
+    smallPrint(small),
+  ].join("\n");
+  const text = [
+    "NO MESSAGE",
+    meta,
+    "",
+    number || displayName,
+    "",
+    "The caller did not say anything.",
+    "",
+    "NEXT STEP\nNothing to do.",
+    "",
+    ctx.viewUrl ? `Full transcript: ${ctx.viewUrl}` : "",
+    ctx.blockUrl ? `Block this number: ${ctx.blockUrl}` : "",
+    "",
+    ...small,
+    "",
+  ]
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
+  return { subject, text, html: shell(subject, "The caller did not say anything.", rows) };
+}
+
 /** The summary email for one assistant call. */
 export function composeSummaryEmail(summary: Record<string, unknown>, ctx: SummaryEmailContext): Email {
   const f = normalizeSummary(summary);
   const call = ctx.match?.call ?? null;
   const number = call?.from_number ?? "";
   const displayName = f.callerName || clean(call?.caller_name, 100) || number || "Unknown caller";
+  if (isSilent(f)) return composeSilentEmail(ctx, displayName);
   const subject = subjectFor(f, displayName);
   const label = TYPE_LABELS[f.callerType];
 

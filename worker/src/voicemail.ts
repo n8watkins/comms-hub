@@ -2,7 +2,7 @@
 // listen (the call page) and the block link. Sent once per call, claimed in D1 like the other emails.
 
 import { claimVoicemailEmail, getCall, markVoicemailEmailed, releaseVoicemailEmail, type CallRow } from "./calls";
-import { box, buttons, escapeHtml, formatLength, formatLocalTime, heading, paragraph, pill, shell, smallPrint, topRow } from "./emailkit";
+import { buttons, formatLength, formatLocalTime, heading, paragraph, pill, shell, smallPrint, topRow } from "./emailkit";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
 import { clean } from "./summary";
 import type { Email } from "./summaryemail";
@@ -44,7 +44,6 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
     topRow(pill("Voicemail", { bg: "#fef3c7", fg: "#78350f" }), meta),
     heading(who, sub),
     paragraph(reason),
-    box("Next step", escapeHtml(ctx.viewUrl ? "Listen to the message, then call back if it matters." : "Call back if it matters."), "next"),
     buttons([
       ...(ctx.viewUrl ? [{ label: "Listen", href: ctx.viewUrl, tone: "primary" as const }] : []),
       ...(ctx.blockUrl ? [{ label: "Block this number", href: ctx.blockUrl, tone: "danger" as const }] : []),

@@ -34,7 +34,8 @@ export function formatLocalTime(iso: string | null): string {
   if (!iso) return "";
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return "";
-  return when.format(new Date(ms)).replace(" at ", ", ");
+  // Newer ICU puts a narrow no-break space before AM and PM; email clients show it badly.
+  return when.format(new Date(ms)).replace(/\u202f/g, " ").replace(" at ", ", ");
 }
 
 /** "45 s", "3 min", "2 min 14 s". */

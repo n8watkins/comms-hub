@@ -84,7 +84,7 @@ describe("POST /telnyx/insight", () => {
     const links = (mail.text + mail.html).match(/https?:\/\/[^\s"<]+/g) ?? [];
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) {
-      expect(link).toMatch(/^https:\/\/hub\.example\.test\/(blocklist\?action=block&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+$)/);
+      expect(link).toMatch(/^https:\/\/hub\.example\.test\/(blocklist\?action=block&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+$|google\/save-contact\/[\w-]+\/\d+\/[\w-]+$)/);
     }
     expect(mail.text + mail.html).toContain("[link removed]");
     expect(mail.text).toContain("Block this number: https://hub.example.test/blocklist?");

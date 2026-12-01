@@ -42,6 +42,8 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     },
   };
   return {
+    // The plain vars from wrangler.jsonc (labels, meeting rules and so on); explicit values below win.
+    ...(env as unknown as Env),
     DB: env.DB,
     RECORDINGS: env.RECORDINGS,
     EMAIL: EMAIL as unknown as SendEmail,
@@ -150,6 +152,12 @@ export async function signedRequest(keys: TestKeys, path: string, body: unknown,
 
 export async function resetDb(): Promise<void> {
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM contacts_cache"),
+    env.DB.prepare("DELETE FROM call_tool_state"),
+    env.DB.prepare("DELETE FROM google_state"),
+    env.DB.prepare("DELETE FROM bookings"),
+    env.DB.prepare("DELETE FROM contact_suggestions"),
+    env.DB.prepare("DELETE FROM oauth_states"),
     env.DB.prepare("DELETE FROM transcript_messages"),
     env.DB.prepare("DELETE FROM call_recordings"),
     env.DB.prepare("DELETE FROM insights"),

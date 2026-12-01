@@ -30,8 +30,43 @@
     "ASSISTANT_NAME": "Hazel",
     "ASSISTANT_CENTS_PER_MINUTE": "5.7",
     "DAILY_LIMIT_CENTS": "300",
-    "MONTHLY_LIMIT_CENTS": "2500"
+    "MONTHLY_LIMIT_CENTS": "2500",
+    // Google Contacts: the labels that mean something. Personal contacts are treated simply by the assistant.
+    // "N8 Builds" is also the label "Save contact" puts on new contacts. TechForPros is a business label.
+    "LABEL_PERSONAL": "Personal",
+    "LABEL_N8BUILDS": "N8 Builds",
+    "LABEL_TECHFORPROS": "TechForPros",
+    // The cache is refreshed by the cron job when it is older than CONTACTS_REFRESH_HOURS. A call only
+    // asks Google when the cache is older than CONTACTS_STALE_HOURS, and then waits at most the budget.
+    "CONTACTS_REFRESH_HOURS": "6",
+    "CONTACTS_STALE_HOURS": "24",
+    "CONTACTS_LOOKUP_BUDGET_MS": "800",
+    // Meeting rules for find_times. Clock times are 24 hour, days are 1 (Monday) to 7 (Sunday).
+    "OWNER_FIRST_NAME": "Nathan",
+    "MEETING_TIME_ZONE": "America/Los_Angeles",
+    "CALL_WINDOW_START": "08:00",
+    "CALL_WINDOW_END": "12:00",
+    "IN_PERSON_WINDOW_START": "17:00",
+    "IN_PERSON_WINDOW_END": "20:00",
+    "MEETING_DAYS": "1,2,3,4,5",
+    "MEETING_MINUTES": "30",
+    "MEETING_BUFFER_MINUTES": "15",
+    // The first day offered is this many days after today (1 = tomorrow).
+    "MEETING_EARLIEST_DAYS_AHEAD": "1",
+    // Only times up to this many days from today are offered or held.
+    "MEETING_HORIZON_DAYS": "14",
+    // Limits the Worker enforces however the assistant is talked to: lookups per call, holds per call,
+    // pending holds per caller number, and pending holds in total.
+    "FIND_TIMES_MAX_PER_CALL": "2",
+    "HOLD_MAX_PER_CALL": "1",
+    "HOLD_MAX_PER_NUMBER": "2",
+    "HOLD_MAX_PENDING": "5",
+    // A hold the owner does not confirm or decline is deleted after this many hours.
+    "HOLD_EXPIRY_HOURS": "24",
+    "GOOGLE_CALENDAR_ID": "primary"
   },
+  // Every 15 minutes: expire old holds, and refresh the contacts when they are older than CONTACTS_REFRESH_HOURS.
+  "triggers": { "crons": ["*/15 * * * *"] },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
   "secrets": {
     "required": [

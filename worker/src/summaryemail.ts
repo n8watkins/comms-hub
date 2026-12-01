@@ -33,6 +33,8 @@ export interface SummaryEmailContext {
   centsPerMinute: number;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
+  /** Google additions: the "Proposed time" box and the Save contact buttons (see google/routes.ts). */
+  extras?: { boxHtml: string; boxText: string; buttons: Array<{ label: string; href: string; tone: "primary" | "danger" }> };
 }
 
 export const SUBJECT_MAX = 70;
@@ -155,9 +157,11 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
     heading(displayName, sub),
     f.gist ? paragraph(f.gist) : "",
     f.nextStep ? box("Next step", escapeHtml(f.nextStep), "next") : "",
+    ctx.extras?.boxHtml ?? "",
     factsTable(rows),
     f.missing.length > 0 ? box("Still missing", f.missing.map((m) => `&bull; ${escapeHtml(m)}`).join("<br>"), "missing") : "",
     buttons([
+      ...(ctx.extras?.buttons ?? []),
       ...(ctx.viewUrl ? [{ label: "Full transcript", href: ctx.viewUrl, tone: "primary" as const }] : []),
       ...(ctx.blockUrl ? [{ label: "Block this number", href: ctx.blockUrl, tone: "danger" as const }] : []),
     ]),
@@ -175,10 +179,12 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
     "",
     f.gist,
     f.nextStep ? `\nNEXT STEP\n${f.nextStep}` : "",
+    ctx.extras?.boxText ? `\n${ctx.extras.boxText}` : "",
     "",
     ...rows.map(([k, v]) => `${k}: ${v || "not given"}`),
     f.missing.length > 0 ? `\nSTILL MISSING\n${f.missing.map((m) => `- ${m}`).join("\n")}` : "",
     "",
+    ...(ctx.extras?.buttons ?? []).filter((b) => !ctx.extras?.boxText.includes(b.href)).map((b) => `${b.label}: ${b.href}`),
     ctx.viewUrl ? `Full transcript: ${ctx.viewUrl}` : "",
     ctx.blockUrl ? `Block this number: ${ctx.blockUrl}` : "",
     "",

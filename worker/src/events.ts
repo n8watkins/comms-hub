@@ -35,8 +35,8 @@ import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 import { emailVoicemail } from "./voicemail";
 
 export const VOICEMAIL_GREETING =
-  "You've reached Nathan Watkins. Please leave a message after the tone. This call is recorded.";
-// The same voice Juno uses (assistant/receptionist.json), so the line sounds like one system.
+  "You've reached Nathan Watkins. Please leave a message after the tone.";
+// The same voice the assistant uses (assistant/receptionist.json), so the line sounds like one system.
 export const VOICEMAIL_VOICE = "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877";
 export const VOICEMAIL_MAX_SECONDS = 120;
 
@@ -98,6 +98,8 @@ export interface EventDeps {
   /** This Worker's own origin and the link secret, for the links in the voicemail email. */
   origin: string;
   linkSecret: string;
+  /** The ASSISTANT_NAME var as set (may be missing or empty). */
+  assistantName?: string;
   /** Runs work after the event has been answered (`ctx.waitUntil`). It must never throw. */
   background: (work: Promise<unknown>) => void;
   log: (event: string, data?: Record<string, unknown>) => void;
@@ -372,7 +374,7 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
     if (isVoicemail) {
       deps.background(
         emailVoicemail(
-          { db: deps.db, send: deps.sendMail, origin: deps.origin, linkSecret: deps.linkSecret, log: deps.log },
+          { db: deps.db, send: deps.sendMail, origin: deps.origin, linkSecret: deps.linkSecret, assistantName: deps.assistantName, log: deps.log },
           sessionId,
           secondsBetween(startedAt, endedAt),
         ),
@@ -408,7 +410,17 @@ async function onConversation(deps: EventDeps, event: CallEvent, sessionId: stri
     }),
   );
   if (ended) await bestEffort(deps, "transcript", () => saveTranscript(deps.db, sessionId, parseTranscript(p.messages)));
+  // On a Call Control application the leg stays connected (and billed) after the assistant stops,
+  // for example on its silence timeout. Seen live on 2026-11-30: the caller sat in silence for 55
+  // seconds. So the Worker ends the call itself, unless the assistant handed the call to someone else.
+  const callControlId = str(p.call_control_id);
+  if (ended && callControlId && !CONVERSATION_CONTINUES.has(str(p.reason) ?? "")) {
+    await hangUp(deps, callControlId, sessionId);
+  }
 }
+
+/** Reasons for a conversation ending that mean the call goes on without the assistant. */
+const CONVERSATION_CONTINUES = new Set(["handoff", "transfer"]);
 
 async function onStartFailed(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {
   const p = event.payload;

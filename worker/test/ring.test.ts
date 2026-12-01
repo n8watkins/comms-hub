@@ -31,7 +31,7 @@ function ringEnv(vars: Record<string, string> = {}): Env {
     ...makeEnv(keys, [], {}, { RING_MODE: "app_then_cell", QUIET_START: "00:00", QUIET_END: "00:00", ...vars }),
     APP_SIP_URI,
     OWNER_CELL,
-  } as Env;
+  };
 }
 
 beforeEach(async () => {

@@ -86,7 +86,7 @@
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
   // Optional secrets are not listed here (a listed one would make every deploy fail until it is set):
   // APP_SIP_URI and OWNER_CELL (ringing the owner first), GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and
-  // GOOGLE_REFRESH_TOKEN (Google contacts and calendar). They are declared in src/optional-secrets.ts.
+  // GOOGLE_REFRESH_TOKEN (Google contacts and calendar). They are declared in src/optional-secrets.d.ts.
   "secrets": {
     "required": [
       "TELNYX_PUBLIC_KEY",

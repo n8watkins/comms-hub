@@ -54,10 +54,10 @@ export interface RingConfig {
   promptVoice: string;
 }
 
-/** The plain vars and the two optional secrets. The secrets are not in `secrets.required`, so they may be absent. */
+/** The plain vars and the two optional secrets (declared in optional-secrets.d.ts, so they may be absent). */
 export type RingEnv = Partial<
-  Pick<Env, "RING_MODE" | "RING_APP_SECS" | "RING_CELL_SECS" | "QUIET_START" | "QUIET_END" | "DND" | "CELL_CALLER_ID" | "RING_PROMPT_VOICE">
-> & { APP_SIP_URI?: string; OWNER_CELL?: string };
+  Pick<Env, "RING_MODE" | "RING_APP_SECS" | "RING_CELL_SECS" | "QUIET_START" | "QUIET_END" | "DND" | "CELL_CALLER_ID" | "RING_PROMPT_VOICE" | "APP_SIP_URI" | "OWNER_CELL">
+>;
 
 type Log = (event: string, data?: Record<string, unknown>) => void;
 

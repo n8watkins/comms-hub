@@ -1,16 +1,8 @@
 // Settings for the Google integration, read from plain vars (wrangler.jsonc) with safe defaults, and
-// the three Google secrets, which are optional so the Worker still runs before Google is connected.
+// the three Google secrets, which are optional so the Worker still runs before Google is connected
+// (declared in ../optional-secrets.d.ts).
 
 import { parseClock, validTimeZone, weekdayFromName } from "./time";
-
-declare global {
-  // Set with `wrangler secret put`; absent until the owner has done the one-time Google setup.
-  interface Env {
-    GOOGLE_CLIENT_ID?: string;
-    GOOGLE_CLIENT_SECRET?: string;
-    GOOGLE_REFRESH_TOKEN?: string;
-  }
-}
 
 export interface GoogleSecrets {
   clientId: string;

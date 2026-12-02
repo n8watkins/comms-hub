@@ -36,6 +36,23 @@ class SignInViewModel(application: Application) : AndroidViewModel(application) 
     private val _state = MutableStateFlow<SignInState>(SignInState.Editing)
     val state: StateFlow<SignInState> = _state.asStateFlow()
 
+    enum class Field { Username, Password, Number }
+
+    /** Drops the error shown under a field as soon as the person edits it. */
+    fun fieldEdited(field: Field) {
+        val current = _state.value as? SignInState.Invalid ?: return
+        val updated = when (field) {
+            Field.Username -> current.copy(usernameError = null)
+            Field.Password -> current.copy(passwordError = null)
+            Field.Number -> current.copy(numberError = null)
+        }
+        _state.value = if (updated.usernameError == null && updated.passwordError == null && updated.numberError == null) {
+            SignInState.Editing
+        } else {
+            updated
+        }
+    }
+
     fun signIn(username: String, password: String, number: String) {
         if (_state.value == SignInState.Checking) return
         val e164 = PhoneNumbers.toE164(number)

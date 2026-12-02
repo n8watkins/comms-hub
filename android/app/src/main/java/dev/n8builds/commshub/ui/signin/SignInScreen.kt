@@ -92,7 +92,10 @@ fun SignInScreen(viewModel: SignInViewModel = viewModel()) {
                 val errors = (state as? SignInState.Invalid)
                 OutlinedTextField(
                     value = username,
-                    onValueChange = { username = it.trim() },
+                    onValueChange = {
+                        username = it.trim()
+                        viewModel.fieldEdited(SignInViewModel.Field.Username)
+                    },
                     label = { Text(stringResource(R.string.sign_in_username)) },
                     singleLine = true,
                     enabled = !busy,
@@ -110,7 +113,10 @@ fun SignInScreen(viewModel: SignInViewModel = viewModel()) {
                 )
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = {
+                        password = it
+                        viewModel.fieldEdited(SignInViewModel.Field.Password)
+                    },
                     label = { Text(stringResource(R.string.sign_in_password)) },
                     singleLine = true,
                     enabled = !busy,
@@ -139,7 +145,10 @@ fun SignInScreen(viewModel: SignInViewModel = viewModel()) {
                 )
                 OutlinedTextField(
                     value = number,
-                    onValueChange = { number = it },
+                    onValueChange = {
+                        number = it
+                        viewModel.fieldEdited(SignInViewModel.Field.Number)
+                    },
                     label = { Text(stringResource(R.string.sign_in_number)) },
                     placeholder = { Text(stringResource(R.string.sign_in_number_placeholder)) },
                     singleLine = true,

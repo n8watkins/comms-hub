@@ -58,6 +58,8 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     ASSISTANT_CENTS_PER_MINUTE: "5.7",
     DAILY_LIMIT_CENTS: "300",
     MONTHLY_LIMIT_CENTS: "2500",
+    // Lets every request through; the sign-in tests pass a counting one.
+    AUTH_LIMITER: { limit: () => Promise.resolve({ success: true }) },
     ...vars,
   };
 }

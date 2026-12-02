@@ -16,12 +16,13 @@ import { handleCallingToken } from "./calling";
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
 import { API_SECURITY_HEADERS, apiError, json, methodNotAllowed, readJsonObject } from "./http";
+import { businessNumber, handleNativeSignIn, NATIVE_SIGN_IN_PATH, type NativeEnv } from "./native";
 import { callingConfigured, readStatus, type StatusEnv } from "./status";
 import type { JWTVerifyGetKey } from "jose";
 
 export const API_PREFIX = "/api/";
 
-export type ApiEnv = Env & AccessSettings & StatusEnv;
+export type ApiEnv = Env & AccessSettings & StatusEnv & NativeEnv;
 
 export interface ApiDeps {
   /** Builds the Telnyx client for recording recovery; tests inject a fake. */
@@ -30,6 +31,8 @@ export interface ApiDeps {
   fetch: typeof fetch;
   /** Access signing keys; tests inject their own, the Worker fetches the team's. */
   accessKeys?: JWTVerifyGetKey;
+  /** Google's signing keys for the app's sign-in; tests inject their own, the Worker fetches Google's. */
+  googleKeys?: JWTVerifyGetKey;
   background: (work: Promise<unknown>) => void;
   log: (event: string, data?: Record<string, unknown>) => void;
 }
@@ -41,6 +44,8 @@ function sessionBody(env: ApiEnv, caller: Caller): unknown {
     signedInAs: caller.kind === "access" ? { kind: "access", email: caller.email } : { kind: "device", id: caller.device.id, name: caller.device.name },
     assistantName: assistantName(env.ASSISTANT_NAME),
     calling: { configured: callingConfigured(env) },
+    // The number the app shows on outgoing calls (BUSINESS_NUMBER), or null when it is not set.
+    businessNumber: businessNumber(env),
   };
 }
 
@@ -162,6 +167,16 @@ async function handleDevices(request: Request, env: ApiEnv, caller: Caller, part
 export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): Promise<Response> {
   const url = new URL(request.url);
   const parts = url.pathname.slice(API_PREFIX.length).split("/").filter((p) => p !== "");
+
+  // The app's sign-in is the one route before authentication: it is how the app gets a session.
+  if (url.pathname === NATIVE_SIGN_IN_PATH) {
+    try {
+      return await handleNativeSignIn(request, env, { googleKeys: deps.googleKeys, log: deps.log });
+    } catch (error) {
+      deps.log("api_error", { path: url.pathname, method: request.method, message: String(error) });
+      return apiError(500, "server_error", "Something went wrong on the server. Try again in a minute.");
+    }
+  }
 
   const auth = await authenticate(request, { db: env.DB, access: readAccessConfig(env, deps.accessKeys), log: deps.log });
   if (!auth.ok) return auth.response;

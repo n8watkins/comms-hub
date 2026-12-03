@@ -4,7 +4,7 @@ import { normalizeSummary } from "../src/summaryfields";
 import { LINES, lineFor } from "../src/lines";
 import { composeSummaryEmail, costLine, fitWords, subjectFor, SUBJECT_MAX } from "../src/summaryemail";
 import { BLOCK_EXPLAIN, dollars, type NumberAction } from "../src/emailkit";
-import { NAME_DIFFERS, carrierWords, contactDetails, namesAgree, phonesIn } from "../src/summaryfields";
+import { NAME_DIFFERS, carrierWords, contactDetails, namesAgree, phonesIn, sentenceCase } from "../src/summaryfields";
 
 const BLOCK_HREF = "https://hub.example.test/blocklist?action=block&number=%2B15555550142&exp=1&sig=x";
 const VOICEMAIL_HREF = "https://hub.example.test/blocklist?action=voicemail&number=%2B15555550142&exp=1&sig=y";
@@ -92,6 +92,9 @@ describe("subject", () => {
     expect(composeSummaryEmail({ ...recruiter, is_spam: "true" }, ctx()).subject.startsWith("Possible spam: ")).toBe(true);
     expect(composeSummaryEmail({ ...recruiter, is_spam: false }, ctx()).subject).not.toContain("spam");
     expect(composeSummaryEmail({ ...recruiter, caller_type: "robocall_or_scam" }, ctx()).subject).not.toContain("Possible spam");
+    // Under the name: "Possible spam (Sales)", but plainly "Possible spam" when the type is unknown.
+    expect(composeSummaryEmail({ ...recruiter, is_spam: true, caller_type: "sales" }, ctx()).text).toContain("\nPossible spam (Sales), Example Staffing\n");
+    expect(composeSummaryEmail({ ...recruiter, is_spam: true, caller_type: "other" }, ctx()).text).toContain("\nPossible spam, Example Staffing\n");
   });
 
   it("falls back to the caller id name, then the number", () => {
@@ -107,13 +110,20 @@ describe("body", () => {
     const mail = composeSummaryEmail(recruiter, ctx());
     for (const label of ["Role", "Where", "Type", "Good times"]) expect(mail.html).toContain(`>${label}</td>`);
     for (const label of ["Hiring company", "Pay", "Wants", "Reach them"]) expect(mail.html).not.toContain(`>${label}</td>`);
+    // Values start with a capital, whatever the summary gave ("hybrid", "contract", "weekday mornings").
+    for (const value of ["Hybrid", "Contract", "Weekday mornings"]) expect(mail.html).toContain(`>${value}</td>`);
+    expect(mail.text).toContain("Where: Hybrid");
+    // Only the first letter changes; a name that mixes case (iOS) is left alone.
+    expect(["hybrid", "Remote", "iOS developer", "eBay", "", "3 days a week"].map(sentenceCase)).toEqual(["Hybrid", "Remote", "iOS developer", "eBay", "", "3 days a week"]);
     expect(mail.html).not.toContain("not given");
     expect(mail.html).not.toContain("reach them");
-    // The last two words of a value stay together, so a wrap never leaves one word alone.
-    expect(mail.html).toContain("Senior platform&nbsp;engineer");
+    // The value column is narrow on a phone: words are never glued together there, since two glued
+    // words wider than the column would break mid-word ("Weekday morning / s").
+    expect(mail.html).toContain(">Senior platform engineer</td>");
     // The contact details are labeled, each once, right under the name.
     expect(mail.html).toMatch(/>Callback<\/td><td[^>]*><a href="tel:\+15555550142"[^>]*>\(555\) 555-0142<\/a>/);
-    expect(mail.html).toMatch(/>Email<\/td><td[^>]*>alex@example\.test<\/td>/);
+    // An email address may break only at the @, never mid-word.
+    expect(mail.html).toMatch(/>Email<\/td><td[^>]*overflow-wrap:break-word;word-break:normal">alex<wbr>@example\.test<\/td>/);
     expect(mail.html).not.toContain(">Called from</td>");
     expect(mail.html.split("(555) 555-0142").length - 1).toBe(1);
     expect(mail.html.indexOf(">Callback</td>")).toBeLessThan(mail.html.indexOf("Left a&nbsp;number."));
@@ -161,7 +171,15 @@ describe("body", () => {
     ]);
     // When the number is the heading, the verdict sits right under it.
     const silent = composeSummaryEmail({ caller_type: "other", flags: ["silent"] }, ctx({ match: { call: { ...call, caller_attestation: "A", caller_attestation_validated: 1 }, how: "id" } }));
-    expect(silent.html).toMatch(/>\(555\) 555-0142<\/div><\/td><\/tr>\n<tr><td style="padding:2px 20px 0;[^"]*">Number verified by carrier</);
+    expect(silent.html).toMatch(/>\(555\) 555-0142<\/div><\/td><\/tr>\n<tr><td style="padding:2px 20px 0"><div style="[^"]*">Number verified by carrier</);
+    // With icons, the shield sits in its own cell, so the words wrap under themselves, not under it;
+    // it carries a check only when the number is fully verified.
+    const shielded = (attestation: string | null, validated: number | null): string =>
+      composeSummaryEmail({ caller_type: "other", flags: ["silent"] }, ctx({ assetOrigin: "https://hub.example.test", match: { call: { ...call, caller_attestation: attestation, caller_attestation_validated: validated }, how: "id" } })).html;
+    expect(shielded("A", 1)).toMatch(/icon-verified-gray\.png" width="14"[^>]*><\/td><td valign="top" style="[^"]*">Number verified by carrier<\/td>/);
+    expect(shielded("B", 1)).toMatch(/icon-shield-gray\.png"[^>]*><\/td><td [^>]*>Partly verified</);
+    expect(shielded("A", 0)).toMatch(/icon-unverified-gray\.png"[^>]*><\/td><td [^>]*>Not verified</);
+    expect(shielded(null, null)).toMatch(/icon-unverified-gray\.png"[^>]*><\/td><td [^>]*>No verification sent</);
     expect(silent.text).toContain("(555) 555-0142\nNumber verified by carrier\n");
   });
 
@@ -169,6 +187,10 @@ describe("body", () => {
     const same = composeSummaryEmail({ ...recruiter, caller_name: "Alex" }, ctx({ contactName: "Alex Example" }));
     expect(same.html).toContain("<div>Number matches your contact: Alex Example</div><div>Caller said: Alex</div>");
     expect(same.html).not.toContain(NAME_DIFFERS);
+    // With the Worker's origin, a muted person icon leads in its own cell, so every line (and a long
+    // name that wraps) lines up after it, never under it.
+    const iconed = composeSummaryEmail({ ...recruiter, caller_name: "Alex" }, ctx({ contactName: "Alex Example", assetOrigin: "https://hub.example.test" }));
+    expect(iconed.html).toMatch(/<td valign="top" width="22" style="width:22px;padding-top:3px"><img src="https:\/\/hub\.example\.test\/brand\/icon-contact-gray\.png" width="16" height="16"[^>]*><\/td><td valign="top" style="[^"]*"><div>Number matches your contact: Alex Example<\/div><div>Caller said: Alex<\/div><\/td>/);
     const differ = composeSummaryEmail({ ...recruiter, caller_name: "Casey Smith" }, ctx({ contactName: "Jordan Sample" }));
     expect(differ.html).toMatch(/border:1px solid #aab2c0;[^"]*">Name differs from your contact<\/span>/);
     expect(differ.html).not.toMatch(/background:#b42318[^>]*>Name differs/);
@@ -208,7 +230,7 @@ describe("body", () => {
   it("uses the shorter rows for other callers and omits an empty missing box", () => {
     const mail = composeSummaryEmail({ ...recruiter, caller_type: "client", wants: "A quote for a website", missing: [] }, ctx());
     expect(mail.html).toContain(">Wants</td>");
-    expect(mail.html).toContain("A quote for a&nbsp;website");
+    expect(mail.html).toContain("A quote for a website");
     expect(mail.html).not.toContain(">Role</td>");
     expect(mail.html).not.toContain("Still missing");
     expect(mail.text).not.toContain("Still missing");
@@ -265,9 +287,9 @@ describe("body", () => {
     expect(both.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/1\/x#recording"[^>]*>Listen<\/a>/);
     expect(both.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-1\/1\/x#transcript"[^>]*>Read transcript<\/a>/);
     // Always the same outlined pair: the only filled button on an email is a decision such as Confirm.
-    // The pair's color and border sit on the cells, so both stay one height when a label wraps.
-    expect(both.html).toMatch(/bgcolor="#ffffff" style="background:#ffffff;border:2px solid #b9c6da;[^"]*"><a [^>]*color:#0b5cc9">Read transcript</);
-    expect(both.html).toMatch(/bgcolor="#ffffff" style="background:#ffffff;border:2px solid #b9c6da;[^"]*"><a [^>]*color:#0b5cc9">Listen</);
+    // Each label stays on one line; on the narrowest phones the pair stacks (each block at least 160 px).
+    expect(both.html).toMatch(/<div style="display:inline-block;width:48\.5%;min-width:160px;[^"]*"><a [^>]*background:#ffffff;color:#0b5cc9;border:2px solid #b9c6da;[^"]*white-space:nowrap">Listen</);
+    expect(both.html).toMatch(/<div style="display:inline-block;width:48\.5%;min-width:160px;[^"]*"><a [^>]*background:#ffffff;color:#0b5cc9;border:2px solid #b9c6da;[^"]*white-space:nowrap">Read transcript</);
     expect(both.html).not.toMatch(/background:#0b5cc9/);
     expect(both.html).not.toMatch(/background:#111827/);
     const audioOnly = composeSummaryEmail(recruiter, ctx({ media: { recording: true, transcript: false } }));
@@ -283,8 +305,12 @@ describe("body", () => {
     const block = mail.html.indexOf(`href="${BLOCK_HREF.replace(/&/g, "&amp;")}"`);
     expect(block).toBeGreaterThan(next);
     expect(mail.html.slice(next, block)).not.toContain("</table>");
-    expect(mail.html).toMatch(/color:#b42318;text-decoration:underline;white-space:nowrap">Block<\/a>/);
-    expect(mail.html).toMatch(/color:#0b5cc9;text-decoration:underline;white-space:nowrap">Send to voicemail<\/a>/);
+    expect(mail.html).toMatch(/color:#b42318;text-decoration:underline">Block<\/a>/);
+    expect(mail.html).toMatch(/color:#0b5cc9;text-decoration:underline">Send to voicemail<\/a>/);
+    // With the Worker's origin each link has its icon, outside the underline.
+    const iconed = composeSummaryEmail(recruiter, ctx({ assetOrigin: "https://hub.example.test" }));
+    expect(iconed.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-block-red\.png" width="18" height="18"[^>]*><a href="[^"]*action=block[^"]*"[^>]*>Block<\/a>/);
+    expect(iconed.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-voicemail-blue\.png" width="18" height="18"[^>]*><a href="[^"]*action=voicemail[^"]*"[^>]*>Send to voicemail<\/a>/);
     expect(mail.html).not.toContain("border:2px solid #e8b4ae");
     expect(mail.html).toContain("Block: never answered, no cost. Voicemail: skips Hazel, about $0.01 a&nbsp;call.");
     // The plain text keeps the full sentences.
@@ -310,6 +336,9 @@ describe("body", () => {
     // A number on the voicemail list gets the buttons and its undo even on an ordinary call.
     const listed = composeSummaryEmail(recruiter, ctx({ actions: [actions[0]!, { kind: "unvoicemail", label: "Let Hazel answer", href: VOICEMAIL_HREF, explain: "Let Hazel answer takes this number off your voicemail list." }] }));
     expect(listed.html).toMatch(/border:2px solid #b9c6da;[^"]*"[^>]*>Let Hazel answer<\/a>/);
+    const listedIcons = composeSummaryEmail(recruiter, ctx({ assetOrigin: "https://hub.example.test", actions: [actions[0]!, { kind: "unvoicemail", label: "Let Hazel answer", href: VOICEMAIL_HREF, explain: "x" }] }));
+    expect(listedIcons.html).toMatch(/border:2px solid #e8b4ae;[^"]*"><img src="https:\/\/hub\.example\.test\/brand\/icon-block-red\.png"[^>]*>Block<\/a>/);
+    expect(listedIcons.html).toMatch(/"><img src="https:\/\/hub\.example\.test\/brand\/icon-answer-blue\.png"[^>]*>Let Hazel answer<\/a>/);
     // Only the bare block link: one action, still in the same place.
     const old = composeSummaryEmail(recruiter, { ...ctx(), actions: undefined, blockUrl: BLOCK_HREF });
     expect(old.html).toContain(">Block</a>");
@@ -345,14 +374,40 @@ describe("body", () => {
   it("is table based with inline styles only, and links to nothing outside the Worker", () => {
     const mail = composeSummaryEmail(recruiter, ctx({ media: { recording: true, transcript: true }, assetOrigin: "https://hub.example.test" }));
     expect(mail.html).not.toMatch(/<style|<script|<link|url\(|@import/i);
-    // The brand and the two button icons.
-    expect(mail.html.match(/<img /g)).toHaveLength(3);
+    // The brand, the verdict shield, the field icons (Callback, Email, Role, Where, Good times), Block
+    // and Send to voicemail, Listen and Read transcript: every image a file on this Worker.
+    const imgs = [...mail.html.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]);
+    expect(imgs).toEqual([
+      "https://hub.example.test/brand/n8-tile-72.png",
+      "https://hub.example.test/brand/icon-callback-gray.png",
+      "https://hub.example.test/brand/icon-unverified-gray.png",
+      "https://hub.example.test/brand/icon-email-gray.png",
+      "https://hub.example.test/brand/icon-block-red.png",
+      "https://hub.example.test/brand/icon-voicemail-blue.png",
+      "https://hub.example.test/brand/icon-role-gray.png",
+      "https://hub.example.test/brand/icon-where-gray.png",
+      "https://hub.example.test/brand/icon-time-gray.png",
+      "https://hub.example.test/brand/icon-listen-blue.png",
+      "https://hub.example.test/brand/icon-transcript-blue.png",
+    ]);
+    // Never an SVG or a web font: Gmail strips both.
+    expect(mail.html).not.toMatch(/<svg|@font-face|fonts\.googleapis/i);
     expect(mail.html).toContain('width="560"');
     expect(mail.html).toContain("max-width:560px");
-    const hrefs = [...mail.html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
-    // Three images, the caller's tel: link, Block, Send to voicemail, Listen, Read transcript, call history.
-    expect(hrefs).toHaveLength(9);
+    const hrefs = [...mail.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    // The caller's tel: link, Block, Send to voicemail, Listen, Read transcript, call history.
+    expect(hrefs).toHaveLength(6);
     for (const h of hrefs) expect(h).toMatch(/^(https:\/\/hub\.example\.test\/|tel:\+15555550142$)/);
+  });
+
+  it("lines up field labels: a field without an icon (Type) is indented by an icon's width", () => {
+    const mail = composeSummaryEmail(recruiter, ctx({ assetOrigin: "https://hub.example.test" }));
+    // A cell's width leaves out its padding, so the indented cell gives the indent back: 106 + 22 = 128,
+    // and the values of both tables start at the same place.
+    expect(mail.html).toMatch(/width="106" style="width:106px;padding:8px 12px 8px 0;border-top:[^"]*white-space:nowrap;padding-left:22px;">Type<\/td>/);
+    expect(mail.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-where-gray\.png" width="16" height="16"[^>]*>Where<\/td>/);
+    // Without the origin there are no icons and no indent.
+    expect(composeSummaryEmail(recruiter, ctx()).html).toMatch(/width="104" style="width:104px;padding:8px 12px 8px 0;[^"]*white-space:nowrap;">Type<\/td>/);
   });
 
   it("puts the line and what happened in the inbox preview", () => {

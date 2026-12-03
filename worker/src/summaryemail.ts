@@ -84,10 +84,11 @@ export function showMissing(f: SummaryFields): boolean {
   return f.missing.length > 0 && !f.isSpam && !isBlockFirst(f) && f.callerType !== "sales" && f.callerType !== "robocall_or_scam";
 }
 
-/** The caller-type words under the name: "Recruiter", or "Possible spam (Sales)". */
+/** The caller-type words under the name: "Recruiter", "Possible spam (Sales)", or "Possible spam" for an unknown type. */
 export function typeWords(f: SummaryFields): string {
   const label = TYPE_LABELS[f.callerType];
-  return f.isSpam ? `Possible spam (${label})` : f.callerType === "other" ? "" : label;
+  if (f.isSpam) return f.callerType === "other" ? "Possible spam" : `Possible spam (${label})`;
+  return f.callerType === "other" ? "" : label;
 }
 
 /** What exists for a call: the page offers Listen only with a recording and Read transcript only with a transcript. */
@@ -138,6 +139,8 @@ export interface ExtraPanel {
 export interface QuietAction {
   label: string;
   href: string;
+  /** Its icon: a person with a plus for Save contact, an envelope for Add this email. */
+  icon?: "contactadd" | "email";
 }
 
 export interface SummaryExtras {
@@ -275,18 +278,18 @@ export function renderCallEmail(p: CallEmailParts, assetOrigin: string | null | 
   const html = [
     strip({ line: p.line, assetOrigin, time: p.time, outcome: p.outcome, meta: p.meta, flags: p.flags }),
     identity(p.name, p.details),
-    verificationLine(p.headingNote ?? ""),
-    p.match ? contactMatchRows(p.match, NAME_DIFFERS) : "",
-    contactTable(p.contacts),
+    verificationLine(p.headingNote ?? "", assetOrigin),
+    p.match ? contactMatchRows(p.match, NAME_DIFFERS, assetOrigin) : "",
+    contactTable(p.contacts, assetOrigin),
     p.about ? paragraph(p.about) : "",
     p.said ? panel(p.said.title, p.said.html, "neutral") : "",
-    nextStepPanel(p.nextStep, p.actions, p.nextTone, p.prominent),
+    nextStepPanel(p.nextStep, p.actions, p.nextTone, p.prominent, assetOrigin),
     ...p.extraPanels.map(extraPanelHtml),
-    factsTable(p.facts),
+    factsTable(p.facts, assetOrigin),
     p.missing.length > 0 ? panel("Still missing", p.missing.map((m) => `&bull;&nbsp;${escapeHtml(m)}`).join("<br>"), "warn") : "",
     actionPair(p.media, assetOrigin),
     historyLink(p.historyUrl),
-    quietLinks(p.quiet),
+    quietLinks(p.quiet, assetOrigin),
     footnote(p.notes),
   ]
     .filter((r) => r !== "")

@@ -8,7 +8,10 @@ describe("limit email HTML", () => {
     expect(mail.html).toContain('>Tue, Dec 1,</span> <span style="white-space:nowrap">2:14 PM PST<');
     expect(mail.html).toContain("Daily spending limit&nbsp;reached");
     expect(mail.html).toContain('<span style="white-space:nowrap">$3.02 of $3.00 today</span> &middot; <span style="white-space:nowrap">3 calls</span>');
-    expect(mail.html).toContain("DAILY_LIMIT_CENTS");
+    // Plain words and dollars first; the setting's name only as the way to change it, with its unit.
+    expect(mail.html).toContain("The daily limit is $3.00. To raise or lower it, set DAILY_LIMIT_CENTS on the Worker (in cents, so $3.00 is 300) and deploy again.");
+    expect(mail.html).not.toContain("Edit DAILY_LIMIT_CENTS");
+    expect(mail.text).toContain("To change the limit: The daily limit is $3.00.");
     expect(mail.html).not.toMatch(/<img|<a /);
     expect(mail.text).toContain("Estimated spending today: $3.02 (limit $3.00), across 3 assistant calls.");
   });

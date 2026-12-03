@@ -14,17 +14,20 @@
 //   light backgrounds to dark but never touches images, and it does not reliably honor
 //   prefers-color-scheme, so one image has to read on white and on Gmail's dark gray. The tile carries
 //   its own dark background, so it does; the transparent mark's navy 8 would vanish on dark.
-// - Pages (the call page and the owner pages) follow the device theme exactly, so they show the
-//   transparent mark (cyan n, navy 8) in light and the tile in dark, through <picture>.
+// - Pages (the call page and the owner pages) show the same tile, in light and dark: it reads on both, and
+//   the brand then looks the same in an email and on the page it opens. The transparent mark's files stay
+//   served (`light`) for anything that wants the bare mark on a light background.
+
+import { ICON_FILES } from "./iconfiles";
 
 export type LineId = "n8builds" | "techforpros";
 
 export interface LineIcon {
   /** For the emails: the tile at 3x, drawn at ICON_SIZE. */
   email: string;
-  /** For light pages: 1x, 2x and 3x of the transparent mark. */
+  /** 1x, 2x and 3x of the transparent mark, for light backgrounds only (not used by the pages now). */
   light: readonly [string, string, string];
-  /** For dark pages: 1x, 2x and 3x of the tile. */
+  /** 1x, 2x and 3x of the tile, as the pages show it in light and dark. */
   dark: readonly [string, string, string];
 }
 
@@ -85,22 +88,17 @@ export function lineFor(toNumber: string | null | undefined, byNumber: Readonly<
 
 export const BRAND_PATH = "/brand";
 
-/** The Listen and Read transcript icons in the emails: drawn at this size (px), the files are 3x. */
+/** Action icons (Listen, Block, ...) are drawn at this size (px) in the emails; the files are 3x. */
 export const BUTTON_ICON_SIZE = 18;
-
-/** The button icons: blue for outlined buttons, white for filled ones. */
-export const BUTTON_ICONS = {
-  listen: { blue: "icon-listen-blue.png", white: "icon-listen-white.png" },
-  transcript: { blue: "icon-transcript-blue.png", white: "icon-transcript-white.png" },
-} as const;
+/** Detail icons (beside a field label) are drawn at this size (px); the files are 3x. */
+export const DETAIL_ICON_SIZE = 16;
 
 // Kept as base64 so the Worker needs no asset binding. Every file is a 64-color (icons 32-color) PNG:
 // - n8-mark-*: the cyan and navy N8 monogram (1254 px original, transparent), trimmed to the letters
 //   and resized with Lanczos.
 // - n8-tile-*: the Flow N8 Blue monogram tile (1254 px original), its black corners made transparent
 //   along the rounded border, resized with Lanczos.
-// - icon-*: drawn for these emails (a play symbol in a ring, a page with lines), #2f7ae5 or white.
-//   #2f7ae5 keeps over 4:1 on white and on Gmail's dark surfaces.
+// - icon-*: the line icons of icons.ts, rendered from the same SVG drawings (iconfiles.ts).
 // - n8builds-20.png and n8builds-40.png: the chip icon of the emails sent before this design, kept so
 //   those emails still show it.
 const ICONS: Record<string, string> = {
@@ -116,14 +114,7 @@ const ICONS: Record<string, string> = {
     "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAwFBMVEUVqeAfzewh2fsqf38Av78f1/cAAAAGFjUWyPkAAFUb1PoNt/oAADgJqfgFFTIFFTIj1PoFFTMA//8DFTEFFTMFFjMFFjQAqPshzPcRyvIJpu4AAP8Af/8EvfgPt+4PtvMKqPIAf38Aqqoc4v8EDCkInewUttQVxvETxPYb1/gk4f8AAH8AmNgYyPIWyfUc1/cWq9ISvvMZ1vUhz/Uh1vgDBSEAJCQKL08LOVkASG0AVX8JXIYAZpkPc5wUirQAkbaS2pV0AAAAQHRSTlPxHFsGBIgA+/oD+vsF9zFP+o8BFm+wzwT6DzQBAgcuT08CA//8OAxz0NL/AgtMsKoUdFqszooH++oHBv8F+/oHbwdpqAAAAlNJREFUeNrVltl24jAMht1ORybBdRJngUDDTCjDUrYus6/v/1Yjr3EIcOhldcPJ6f/ll2xFKoFXBnl7QMD0L3uFQ8q5lAcXAKjhSUEx8iy9wCEAnlMXmfYg5/QR9SNRBLlYbzzOOHB6GPycwxryDpCjBTldsE094pFlUzgDJFoTqUf3wHxgLIQY2wdWmKNhAV7zV1t2A6BY/Q6q2i+Zq7NkxiJpAKmuy7KcKtYHwAOcg7iDx+f9KgzD1f76CuAOO8hlrSoqWjXg359X9/eoD+P4IX4/h6mtIcfXY8c2fkTp53ulVgAin6/gpz2YRBWk6UJfnBDzldVbopzWJidaZJlhMSN5ceNBvbP6HsZQEi/wu9NKmN5aOghYGKlGhpKIt/DOJuX06pMgNZQ9Je/1dovtYmmQF/hxaKEPjFRooPVb+YJqp4lhCRk92t4Cllr/AcpKlDBfSmAYX3/pNKsputL6JVTSoYSnUDl8d6lnmWt01a0TDTwJBUyFfI7Jt5k5VO7dg+6lSa+PgRnd6EtHICR05t4ZMMZsoxTKoW+AgQYe++Ffr06mmy+zPIFRCxDo8GdGvaRbA4E7oG+AKUx+NfoG4KeAoD0sUjtZowsBV0PequEWgY9tIHEKPCRXAs4ZBG5lHACZleh7yKg3NT4dAbAHUnfTSVJQ6n1AXQD7mHUnqyp5fQSIErUYgsPPQfdeB2iWU4eIzLgfEUWM5Ow4iKjwtkPqFsq/zWCw2RzfWJEquFAbKzAry0zT8XECJ1rKoNmJ0kHOYDE+McSD1vJ9m/86dOI/CbZXH8MpHGUAAAAASUVORK5CYII=",
   "n8-mark-72.png":
     "iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAwFBMVEUe0/IZzPQTpdsDFycILEwLTnMSc5oTsN4VsuMAABMVkr0PuvMA/38kyOwAAAAGFjUWyPkb1PkNt/kKqvkAAFUi1PoAADkFFTIBvv0FFDEA//8FFTMCFC4hzfgFFTIFFTQFFTIJpfEAf70Aqv8AAH8JpuwXx+oECycGnOoPtesPtfEAv78d4/8Ot+sa0/MAf/8AqqoVx/Uj4v8AAP8TxPESxfAZ0O0b1vch1PUPYYcAf38Tps4Xs9USvfMOyckIxvGNlDm/AAAAQHRSTlNlsxMU+/3qSutC+4MCDgD8+vr7+gP6BU8FMAGuFPpvz49xBAMCUi77UEd0BP8rjQIDyv8Bdog30qj6Ag0RswcR0V90gAAAA35JREFUeNrtmGt3ojAQhqPdbru3IBiDCQhULb2u1d7v/f//aidASAKJorvftnN6epTTPLwzmUtShP+RoU/Q/wAiVH6ifwMiBYExFsfy2y4gWBiHWeoVFiVMR6GtOFRSKhbbUVHoNS3ZCZR5bcukd6i7X5HnWUl0KxC16im9I1uACE48l8VbKWJOThWmbqC5I0CaJNTNMV0QZCILIyNKtDNIWxe2fI26xyjWOYQSUbrM9A11EhS20sbIB9YRpK+JbRvJ4F1NEOfjwji/sYUo1fmp5m4DtOTalzFvgyL9r50gDivf7xFaLBYI5c/lA7ei2BEjsSpfPPiXwq5H/sPiHh46Y6TnFtVBsOS+51/60kaj69FjXuCpVmiJ2jVTpgTN8OvC12xUGird03KGYUgjkUehNbNnOH+4tICuH38CyZbZoWeEqAItce6bNqpJeNyotSzcM2pNq/4r/OG3TJIQyCXOtmb0Iz7rrxRgMIAfsMlkUqJyEDyPUxcnVB2S4zvJ0E2Cepiv6WyJ6tmc56Cipvj1r0klSjhHHaQ6HZDYsZ7S4q9u8/FrfitRpaQZwY4oZWquXeHfyh3/rl8V2kppmvyCenDFKIolaIxvlVt3olbBPvCLRjrAzBlrL5W7xnGvFrTC/Ll8wTs+G9Qk9G1N64eOUOQRxy/KszN8geuaeauT4OuJqSGK0taIREstRIdT1c7G/FxynnROmsTFESlqpCSaVT4IewMdSlH5fDTZP2nGlhDzSCFyAF2IBUFhgx8QedVWCqV+8MXgyBMf0Qs5gglagIIKdK6ByqzwDw0OOEFsMwpkoqkbFAz87448bkxNaCRORUvcD/zGdnnMGFKJXrgAOg5soBm49nRi7RgSFGogugZ0sN/kpHs7gKjl6NlQlOijFoJdg4KNoFDbtLkakNWuKdDRJlCkdk3v42IeVaDhOlCU6cGwCBJHlAI0LMwFysyxBnONUGqUSDH7p/i0Ag3toMTIYXnW14s2paVrp8M1oJSJqZoZ5R+GSdTagg2giBZBidc3tvlGRUl5kSK2HWwOSDcoAc1zudfuSSsHJOyaFQTxZHrWZOs5bkW4cdW0k9L6ZdBq7dvfvkWEqe3eR+oBeTM9PSrtuL/hQpsYqHIM7HCDFO9mWTmJUriQUMN3AZqWR+vx1U2XyzqO4zhuX/y3vfdTmRCUfP6T5RNU2x+vSU5hv70l7gAAAABJRU5ErkJggg==",
-  "icon-listen-blue.png":
-    "iVBORw0KGgoAAAANSUhEUgAAADYAAAA2CAMAAAC7m5rvAAAAYFBMVEUzmf8AAAAueuYygvQ6ffgueuU/f78ueuYueeUAAP8ueuUve+cAf/8ue+dVVf9Vqv8A//8Af38vd9ouaNBVVaoAVaoeetYud98/P38td99/f/8AAH8A/wAqVdQud98ziO5gbJQeAAAAIHRSTlMFAPv+B3QEjFEBL9ACqwMDAQIRBwMDCCUESAICAQZiD6cdgFAAAALySURBVHjavVaJjtwgDI25rwSSzOz27v//ZTkMgUlmd1RVRdqVwvDws/2wPcFfremfwsJNsLjEsr4Oc0x3X2LRL8C0T6eYUTwuZVhG6s9gS/wz0hJC8yLEShOJ+g9hwcFPbkk63hYllu8Q1uewO4CyPaQiLX8w2MMEbHMFUVpZls/5Hdg1TIBBU/H/LFNI5Jw/8pbq7U0d6mt1Zla/6y4zEoGExyMnWEMRaXLumIgZvyckAik/eFbYDQx6H0H+yLC+R2oGXVY5Px0sOGaL6zuwB0EFBt9lwRlwA2yBfCGV0C7s1eaA55+tu/UwDypvz+CLKT/KSe+Q7dEalgILW6Zo3w7F30ccK3QIC6HBRDFG3gvDBXhSRRh4akY6cxm2gi2OlQCzyCgFVPQ4VtwjDDTCavBZcN0JuaVfDpqumFP5tglvL/HoL6aEf+mZiv5UggVIWqRK+5EPtapj6pDTDj8yLAArHCGMsLjm7UikzhEoKZ/Stik5c3CCZaaYFWSpUuCmdCqFv8VxgPVM0WXeYMfnGZaYGjiyG68XCEPj4gmMEsmCjs6o4syLsGiPreEM+5gkRZLLI8lPQ+KLb0NIWgLuVwmIGmuaGxKwYrrf4ATL/GrBKmJq6W7p18uVuPSDuLYkpulIvzxJeYdvrpMyL1JeUMpLezhrB0v8+rridjs+HAj+/EzVQ38SyDxzrEWhbGE9S0VhhbGRrm4jpGYNYTqUl2vh6KNjCYK9liDtzgVPwq6vCl48xrHg+aG86hm3b+5iABBZjrEism+6h2E9y2WZPXbqGChOsJjfxtax4H2p/4HoLLoYAlb8or+aYqbjylJiY5ZTGkScSRbPUg52/rxR5Sw0+ZrDmuG1xV62xfzoW8e1kqu4eBw16mPgvWamwXVju5aP/1q3ZM8GDJ9CdjVgEPk2doRxnHEaNmnpWICKr+7D4SmFW822m0tmxa5Uc1YEwBYnNRkXzmp+fWEw1H6YkxYRXh1DtRNlLhFO/4eh97P1B2JMI3CoP/E+AAAAAElFTkSuQmCC",
-  "icon-listen-white.png":
-    "iVBORw0KGgoAAAANSUhEUgAAADYAAAA2CAMAAAC7m5rvAAAAYFBMVEUAAAD///////////////////////////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw2ciRAAAAIHRSTlMA/ARzjFEv0KsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGfeA3wAAAHcSURBVHjazVaJjsQgCHUAqf//xUsVFfHodJNN1swkLfXxuERC+AcL2nqF2b6dMcARZUWGIntEyZ/p+rR10Q2FB6oAaDCKRDgSyqc4gQrwQCg602ezEu9wELhTJbpDQkZNXOMgxIaJbQcwVSmucB1FbPJ9P9IeJxaq9zxkOD9y2tgpX4tfaY71nRUl9HGBUBTSMtACxGKKqzt1LFUqxyivNLtXTbTKJlwxx9JVMjVdTEJPKNsnOghXcUwtFItyQEfv0dHV4FdJ2UFj4Ve6ngT1N1VBVTwWvt9VbYzgYJ8rGkIAtam5AsN7h+Xsd+0l3Nxg7NmxF363VK2MDRZtHB2sW6piDDZwJiMjLB/RhXpHPsPuZNz1XGDpe1hawn5p5C9DckoA7RNwSLepaC2mlu76vi6uqeC7dhqc25Uyel9WBydxWHUAkyeVDMc0uvPdjqk5EyoyTQE2TYFsU1DZFXYtKKxaUOtBtGl4PUquwegVhcv7D6pa116bmbktz828JpJn26OpCxhB9bZcXjmxtwEzmMgjni+4VonEXcxtBMDH61TGCoyy0Iwa+NXl7WcFPo4KuEYRnCaafHHOjMSPc5D8YrLIPDY8Tl1tUiNZOqu9mPFeDoZuCn0zh/7Z+gFq8gpfcWFa2gAAAABJRU5ErkJggg==",
-  "icon-transcript-blue.png":
-    "iVBORw0KGgoAAAANSUhEUgAAADYAAAA2CAMAAAC7m5rvAAAAYFBMVEUAAAAueuYygvQueuU2fPEAf/8/f78ueeUA//8ueeUte+QueuUueORVVf8AAP8ff98we9UAf39Vqv8tddwqatQved8zmf8/P78zZplVVaoAAAAAAAAAAAAAAAAAAAAAAACbhwg+AAAAIHRSTlMA+/51CgIEnAHVKLtHAwEICwIDJQZBBQQFAwAAAAAAADv+CxQAAAFZSURBVHja7ZbNdoQgDIUjBgXFFH86bd//RQuMZ86gBBk2s2jvSsEPYq6SALxPskNOkoXUlF1yTo+74cG0nAYHpinbN4JVM64pbibUoslINEOCk1uecpy2Sh2oDtpAsTH6ud49dtgMwmaay4j2nD6mWoENgSCXftyn5QEL4xrwu0sJYfTBDAxGnNeUxcLNFH9WS3j1S+z0EVEJpuAzTqJxQ5eYN/CgHuQVRrsTkdAtVoGtgFdBLlVB+kvTR2qlogIDUpYXYID240l2o3+7/4Td2/0gqbQbXrR7ewT8kt3jJqkMi3wTBpY6rCsM8tlujYrKU/KwG0GV+0bRn1Zu94J7vVClvtWWjuVrSunG7XbPu2XbklBOT0V/3ouwYTSGVW/AlXymSxDpkk8zXjUY7kxR8/nXWJuKdsZzY6Z5EnqFZCvnlhranpMB+GFaPJVvNtmZCTtGOL2xO/4Fm2Yad6RtdroAAAAASUVORK5CYII=",
-  "icon-transcript-white.png":
-    "iVBORw0KGgoAAAANSUhEUgAAADYAAAA2CAMAAAC7m5rvAAAAYFBMVEUAAAD///////////////////////////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw2ciRAAAAIHRSTlMA/AR1nNUnR7sAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAO4ge8AAAD8SURBVHja7ZbbDgIhDESHcv3/L5bUoCItBaLZl50no06LPbgd4DrRRBPTvKTyPpCy15T4C5KLgpuoJMlXTx/dXIJvweXiOBiCd6YCRhs3i9pEotiuzoPrqQjax6ItqsBRpKE0G8lwarWpjZkK18roxq+E62PbCF83LHMps5sXcFm2+lNGzHa3BnC4jH85JI8kdPI2bhHAGjcIj5Eb9437F90+cL9LbE2yvB6ne7gzVm04snWHjMuH7HBvjYS6f9oJ7lVup6vjaFHpa/G5bIel35ZwVlTEbXq88hcChhOSFyG5/TjDvjINM0kLXUg+aMpKVLOCIegohtJ16fgBdT8MYlZ2xVEAAAAASUVORK5CYII=",
+  ...ICON_FILES,
   "n8builds-20.png":
     "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAMAAAC6V+0/AAAAwFBMVEUACSUAAhgANHUHFDH6+fkBtvsBO4EAlvMApf/q6uwBXcQBW5ACyf8AAAABJU4Be7ABjPgBSJIBeuEEltkBTHsBSZ0BV7kCZpQAa64Bd9EBg9gEo9pNWm2eoKqmpq8BJ2sAZu8Anv8Bp/8C1f8mJjcqL0QvNEgqW3tTZnxtc4KOhI20t760xdDFx83T1Nje3+IAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACelf0FAAAAQHRSTlP//v7////4/yL/sv//AP///+r////dt/////////////8l//////////////////8AAAAAAAAAAAAAAAAAAAAA1w2fUQAAAMxJREFUeNptkQcOgzAMRe04gxFGoQNo6d7z/rerAwhB1S8rkV7syP6GyAu0GEgHXgS7CeBINPNgDggjIQUgBswl8qkHEClMFoSAooH8zkFLq6yhDuKpfr9uuDhMcapCbCCepdM9sYRxDx+yPq58eVF5aEzcQvIlIa7lNbdKVQAd9Pn39TNXIU32BQ7gaqlKbjNLqYVSMiys2cYYp1lX/nGZSbIxpkyNbsuBiOdxTVdppvuJmiFdUHOJkSGtYWzIX+u8X5OBTeZ1iN91fAHmJgkuHpigtwAAAABJRU5ErkJggg==",
   "n8builds-40.png":

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { callMedia, parseRange, renderCallPage } from "../src/callpage";
 import type { CallRow } from "../src/calls";
 import { BRAND_PATH, iconBytes } from "../src/lines";
+import { svgIcon } from "../src/icons";
+import { ICON_FILES } from "../src/iconfiles";
 import { AUDIO_PATH, CALL_PAGE_PATH, buildCallLink, buildLink, verifyCallLink } from "../src/links";
 import { FakeTelnyx, TEST_LINK_SECRET, makeEnv, makeKeys, makeWorker, resetDb, tamperSignature } from "./helpers";
 
@@ -102,14 +104,18 @@ describe("GET /calls/...", () => {
     expect(html).toContain("<h1>Alex &lt;i&gt;Example&lt;/i&gt;</h1>");
     expect(html).toContain('<p class="sub"><span class="nw">Recruiter</span> &middot; <span class="nw">Example Recruiting</span></p>');
     // The number once, labeled, as a tap-to-call link.
-    expect(html).toContain('<dl class="contact"><dt>Callback</dt><dd><a href="tel:+15555550100">(555) 555-0100</a><span class="note">No verification sent</span></dd></dl>');
+    expect(html).toContain(
+      `<dl class="contact"><dt>${svgIcon("callback", 16, "dico")}Callback</dt><dd><a href="tel:+15555550100">(555) 555-0100</a><span class="note">${svgIcon("unverified", 14, "dico")}<span>No verification sent</span></span></dd></dl>`,
+    );
+    // Field icons where they read at a glance; "Type" and "Wants" have none and are indented to line up.
+    expect(html).toContain(`<dt>${svgIcon("role", 16, "dico")}Role</dt><dd>Platform engineer</dd>`);
     expect(html.split("(555) 555-0100").length - 1).toBe(1);
     expect(html).toContain('<span class="time"><span class="nw">Tue, Dec 1,</span> <span class="nw">2:00 AM PST</span></span>');
     expect(html).toContain('<span class="nw">2 min 5 s call</span> &middot; <span class="nw">about $0.17</span>');
     expect(html).toContain("<b>Hazel answered</b>");
-    // The brand: the transparent mark in light, the tile in dark.
+    // The brand: the same tile as the emails, in light and dark.
     expect(html).toContain(
-      '<span class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/brand/n8-tile-24.png 1x, /brand/n8-tile-48.png 2x, /brand/n8-tile-72.png 3x"><img src="/brand/n8-mark-24.png" srcset="/brand/n8-mark-24.png 1x, /brand/n8-mark-48.png 2x, /brand/n8-mark-72.png 3x" width="24" height="24" alt=""></picture><span>n8builds.dev</span></span>',
+      '<span class="brand"><img src="/brand/n8-tile-24.png" srcset="/brand/n8-tile-24.png 1x, /brand/n8-tile-48.png 2x, /brand/n8-tile-72.png 3x" width="24" height="24" alt=""><span>n8builds.dev</span></span>',
     );
     // The recording sits right under the summary card; the details and transcript follow.
     expect(html.indexOf('id="recording"')).toBeLessThan(html.indexOf("<h2>Details</h2>"));
@@ -133,8 +139,10 @@ describe("GET /calls/...", () => {
     // sentence, and the lists link.
     const next = html.indexOf("<h2>Next step</h2>");
     expect(next).toBeGreaterThan(-1);
-    expect(html.indexOf('<div class="numacts quiet"><div class="links"><a class="textlink block" href="https://hub.example.test/blocklist?action=block&amp;number=%2B15555550100')).toBeGreaterThan(next);
-    expect(html).toMatch(/<a class="textlink" href="https:\/\/hub\.example\.test\/blocklist\?action=voicemail&amp;number=%2B15555550100[^"]*">Send to voicemail<\/a>/);
+    expect(html.indexOf('<div class="numacts quiet"><div class="links"><a class="textlink ic block" href="https://hub.example.test/blocklist?action=block&amp;number=%2B15555550100')).toBeGreaterThan(next);
+    expect(html).toContain(`">${svgIcon("block")}Block</a>`);
+    expect(html).toMatch(/<a class="textlink ic" href="https:\/\/hub\.example\.test\/blocklist\?action=voicemail&amp;number=%2B15555550100[^"]*"><svg[^]*?<\/svg>Send to voicemail<\/a>/);
+    expect(html).toContain(`">${svgIcon("voicemail")}Send to voicemail</a>`);
     expect(html).toContain("<p>Block: never answered, no cost. Voicemail: skips Hazel, about $0.01 a call.</p>");
     expect(html).not.toContain('class="pill');
     expect(html).toMatch(/<a class="textlink" href="https:\/\/hub\.example\.test\/lists\/\d+\/[\w-]+">See your block and voicemail lists<\/a>/);
@@ -151,8 +159,10 @@ describe("GET /calls/...", () => {
       "INSERT INTO contacts_cache (phone, resource_name, display_name, first_name, organization, email, is_personal, refreshed_at) VALUES ('+15555550100', 'people/c1', 'Jordan Sample', 'Jordan', '', NULL, 0, 'x')",
     ).run();
     const html = await (await get(await view())).text();
-    expect(html).toContain('<a href="tel:+15555550100">(555) 555-0100</a><span class="note ok">Number verified by carrier</span>');
-    expect(html).toContain('<div class="match"><p>Number matches your contact: Jordan Sample</p><p>Caller said: Alex &lt;i&gt;Example&lt;/i&gt;</p><span class="differs">Name differs from your contact</span></div>');
+    expect(html).toContain(`<a href="tel:+15555550100">(555) 555-0100</a><span class="note ok">${svgIcon("verified", 14, "dico")}<span>Number verified by carrier</span></span>`);
+    expect(html).toContain(
+      `<div class="match"><p>${svgIcon("contact", 16, "dico")}Number matches your contact: Jordan Sample</p><p>Caller said: Alex &lt;i&gt;Example&lt;/i&gt;</p><span class="differs">Name differs from your contact</span></div>`,
+    );
   });
 
   it("links Open in call history and the lists to the Hub when HUB_URL is set", async () => {
@@ -167,13 +177,15 @@ describe("GET /calls/...", () => {
     await seedAll();
     await env.DB.prepare("INSERT INTO blocked_numbers (number, created_at) VALUES ('+15555550100', 'x')").run();
     let html = await (await get(await view())).text();
-    expect(html).toMatch(/action=unblock[^"]*">Unblock<\/a>/);
+    expect(html).toMatch(/action=unblock[^"]*"><svg[^]*?<\/svg>Unblock<\/a>/);
+    expect(html).toContain(`${svgIcon("unblock")}Unblock</a>`);
     expect(html).toContain("This number is blocked.");
     await env.DB.prepare("DELETE FROM blocked_numbers").run();
     await env.DB.prepare("INSERT INTO voicemail_numbers (number, created_at) VALUES ('+15555550100', 'x')").run();
     html = await (await get(await view())).text();
-    expect(html).toMatch(/action=block[^"]*">Block<\/a>/);
-    expect(html).toMatch(/action=unvoicemail[^"]*">Let Hazel answer<\/a>/);
+    expect(html).toMatch(/action=block[^"]*"><svg[^]*?<\/svg>Block<\/a>/);
+    expect(html).toMatch(/action=unvoicemail[^"]*"><svg[^]*?<\/svg>Let Hazel answer<\/a>/);
+    expect(html).toContain(`${svgIcon("answer")}Let Hazel answer</a>`);
     expect(html).toContain("This number goes straight to voicemail.");
   });
 
@@ -346,7 +358,7 @@ describe("flagged calls on the page", () => {
     const html = await (await get(await view())).text();
     expect(html).toContain('<section class="flagged"><h2>Flagged</h2><ul><li class="flag block">Sales pitch</li><li class="flag info">Asked for private details</li></ul></section>');
     expect(html.indexOf('class="flagged"')).toBeLessThan(html.indexOf('<div class="outcome'));
-    expect(html).toMatch(/<div class="panel"><h2>Next step<\/h2><p>Block this number if you do not want more calls from it\.<\/p><div class="numacts"><div class="pills"><a class="pill block" href="[^"]+">Block<\/a>/);
+    expect(html).toMatch(/<div class="panel"><h2>Next step<\/h2><p>Block this number if you do not want more calls from it\.<\/p><div class="numacts"><div class="pills"><a class="pill block" href="[^"]+"><svg[^]*?<\/svg>Block<\/a>/);
     expect(html).toContain("<b>Hazel ended the call early</b>");
     expect(html.match(/>Block<\/a>/g)).toHaveLength(1);
     expect(html.indexOf(">Block</a>")).toBeLessThan(html.indexOf("Transcript</h2>"));
@@ -358,7 +370,7 @@ describe("flagged calls on the page", () => {
     expect(html).toContain('<section class="flagged care"><h2>Flagged</h2><ul><li class="flag block">Sales pitch</li><li class="flag care">Crisis</li>');
     expect(html).not.toContain("Block this number if you do not");
     // No next step was given, so the actions sit under "This number", in the same panel as always.
-    expect(html).toMatch(/<div class="panel"><h2>This number<\/h2><div class="numacts bare"><div class="pills"><a class="pill block" href="[^"]+">Block<\/a>/);
+    expect(html).toMatch(/<div class="panel"><h2>This number<\/h2><div class="numacts bare"><div class="pills"><a class="pill block" href="[^"]+"><svg[^]*?<\/svg>Block<\/a>/);
   });
 
   it("says plainly what happened on a silent call", async () => {
@@ -451,11 +463,12 @@ describe("GET /brand/...", () => {
       ["n8-mark-24.png", 24],
       ["n8-mark-48.png", 48],
       ["n8-mark-72.png", 72],
-      ["icon-listen-blue.png", 54],
-      ["icon-listen-white.png", 54],
-      ["icon-transcript-blue.png", 54],
-      ["icon-transcript-white.png", 54],
+      // Every email icon: action icons at 54 px (18 px drawn), detail icons at 48 px (16 px drawn).
+      ...Object.keys(ICON_FILES).map((f) => [f, f.endsWith("-gray.png") ? 48 : 54] as const),
     ] as const;
+    expect(Object.keys(ICON_FILES)).toEqual(
+      expect.arrayContaining(["icon-block-red.png", "icon-voicemail-blue.png", "icon-unblock-blue.png", "icon-answer-blue.png", "icon-phone-gray.png", "icon-verified-gray.png"]),
+    );
     for (const [file, size] of files) {
       const res = await get(`${ORIGIN}${BRAND_PATH}/${file}`);
       expect(res.status).toBe(200);

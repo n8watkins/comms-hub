@@ -7,6 +7,7 @@
 // through escapeHtml before it reaches these helpers.
 
 import { escapeHtml, type NumberAction, type Tone } from "./emailkit";
+import { FIELD_ICON, NUMBER_ACTION_ICON, svgIcon, type IconName } from "./icons";
 import { BRAND_PATH, ICON_SIZE, LINES, DEFAULT_LINE, type Line } from "./lines";
 import { DARK, FONT_STACK, LIGHT, RADIUS, TAP, type Palette } from "./tokens";
 
@@ -30,15 +31,14 @@ export const PAGE_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The brand at the top of every page: the line's icon and name. Pages follow the device theme, so the
- * transparent mark shows in light and the tile in dark (see lines.ts).
+ * The brand at the top of every page: the line's icon and name. The same square tile as the emails, in
+ * light and dark alike: it carries its own navy background and blue edge, so it reads on a white card
+ * and on the dark one, and the brand looks the same wherever the owner sees it.
  */
 export function brandHtml(line: Line = LINES[DEFAULT_LINE]): string {
   const icon = line.icon;
   const set = (files: readonly [string, string, string]): string => files.map((f, i) => `${BRAND_PATH}/${f} ${i + 1}x`).join(", ");
-  const img = icon
-    ? `<picture><source media="(prefers-color-scheme: dark)" srcset="${set(icon.dark)}"><img src="${BRAND_PATH}/${icon.light[0]}" srcset="${set(icon.light)}" width="${ICON_SIZE}" height="${ICON_SIZE}" alt=""></picture>`
-    : "";
+  const img = icon ? `<img src="${BRAND_PATH}/${icon.dark[0]}" srcset="${set(icon.dark)}" width="${ICON_SIZE}" height="${ICON_SIZE}" alt="">` : "";
   return `<span class="brand">${img}<span>${escapeHtml(line.name)}</span></span>`;
 }
 
@@ -62,7 +62,23 @@ export const SHARED_CSS = `
 .numacts .links{display:flex;flex-wrap:wrap;column-gap:20px}
 .textlink.block{color:var(--danger)}
 .numacts.quiet p{margin-top:0}
+.ico{display:inline-block;flex:none;vertical-align:-4px}
+.ico.off{display:none}
+.pill,.textlink.ic{display:inline-flex;align-items:center;gap:7px}
+.dico{display:inline-block;flex:none;vertical-align:-3px;margin-right:6px;color:#7d8798}
+.btn .ico{margin-right:8px}
 `;
+
+/** The icon of a number action, in the text color of its button or link. */
+function actionSvg(a: Pick<NumberAction, "kind">): string {
+  return svgIcon(NUMBER_ACTION_ICON[a.kind]);
+}
+
+/** The muted icon beside a field label, or "" for a field that has none (see FIELD_ICON). */
+export function fieldIcon(label: string): string {
+  const name = FIELD_ICON[label];
+  return name ? svgIcon(name, 16, "dico") : "";
+}
 
 /**
  * The two number actions as on the emails: outlined pills that open the confirmation pages and a line
@@ -72,10 +88,10 @@ export function numberActionsPage(actions: NumberAction[], listsUrl: string | nu
   if (actions.length === 0) return "";
   const lists = listsUrl ? `<a class="textlink" href="${escapeHtml(listsUrl)}">See your block and voicemail lists</a>` : "";
   if (!prominent) {
-    const links = actions.map((a) => `<a class="textlink${a.kind === "block" ? " block" : ""}" href="${escapeHtml(a.href)}">${escapeHtml(a.label)}</a>`).join("");
+    const links = actions.map((a) => `<a class="textlink ic${a.kind === "block" ? " block" : ""}" href="${escapeHtml(a.href)}">${actionSvg(a)}${escapeHtml(a.label)}</a>`).join("");
     return `<div class="numacts quiet${divider ? "" : " bare"}"><div class="links">${links}</div><p>${escapeHtml(actions.map((a) => a.short ?? a.explain).join(" "))}</p>${lists}</div>`;
   }
-  const pills = actions.map((a) => `<a class="pill${a.kind === "block" ? " block" : ""}" href="${escapeHtml(a.href)}">${escapeHtml(a.label)}</a>`).join("");
+  const pills = actions.map((a) => `<a class="pill${a.kind === "block" ? " block" : ""}" href="${escapeHtml(a.href)}">${actionSvg(a)}${escapeHtml(a.label)}</a>`).join("");
   const lines = actions
     .map((a) => (a.explain.startsWith(a.label) ? `<p><b>${escapeHtml(a.label)}</b>${escapeHtml(a.explain.slice(a.label.length))}</p>` : `<p>${escapeHtml(a.explain)}</p>`))
     .join("");
@@ -93,6 +109,9 @@ main{max-width:36rem;margin:0 auto;padding:12px 8px 32px}
 ${SHARED_CSS}
 .kicker{margin:0 0 6px;font-size:13px;line-height:18px;font-weight:700;color:var(--ink2)}
 h2{margin:20px 0 0;font-size:17px;line-height:24px}
+h2.ih{display:flex;align-items:center;gap:8px}
+h2.ih .ico{color:var(--ink2)}
+.rows .btn{display:inline-flex;align-items:center}
 .rows{list-style:none;margin:8px 0 0;padding:0}
 .count{margin-left:4px;font-weight:600;font-size:15px;color:var(--ink2)}
 .rows li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}
@@ -102,7 +121,7 @@ h2{margin:20px 0 0;font-size:17px;line-height:24px}
 .rows form{margin:0;flex:none}
 .rows .btn{width:auto;min-height:${TAP}px;padding:10px 14px;font-size:14px}
 .empty{margin:8px 0 0;color:var(--ink2);font-size:15px}
-h1{font-size:22px;line-height:28px;margin:0;overflow-wrap:anywhere;text-wrap:balance}
+h1{font-size:22px;line-height:28px;margin:0;overflow-wrap:break-word;text-wrap:balance}
 p{margin:12px 0 0;text-wrap:pretty}
 .outcome{padding:12px 14px;border-radius:${RADIUS.control}px;background:var(--soft)}
 .outcome h1{font-size:18px;line-height:24px}
@@ -115,10 +134,11 @@ p{margin:12px 0 0;text-wrap:pretty}
 .panel p.head{font-size:16px;line-height:24px;font-weight:700}
 .panel p.minor{font-size:14px;line-height:21px;color:var(--ink2)}
 .panel p.minor:nth-child(3){margin-top:6px}
-.fields{margin:0;display:grid;grid-template-columns:96px 1fr;column-gap:12px}
+.fields{margin:0;display:grid;grid-template-columns:118px 1fr;column-gap:12px;align-items:baseline}
 .fields dt,.fields dd{margin:0;padding:4px 0;line-height:22px}
-.fields dt{color:var(--ink2);font-size:14px}
-.fields dd{font-size:15px;overflow-wrap:anywhere}
+.fields dt{color:var(--ink2);font-size:14px;white-space:nowrap}
+.fields dt.noi{padding-left:22px}
+.fields dd{font-size:15px;overflow-wrap:break-word;min-width:0}
 .note{color:var(--ink2);font-size:15px;line-height:22px}
 .nw{white-space:nowrap}
 form{margin:16px 0 0}
@@ -178,7 +198,9 @@ export function outcome(title: string, tone: Tone): string {
  */
 /** A panel of labeled values ("Name", "Company", ...), escaped here. */
 export function fieldsPanel(rows: Array<[string, string]>): string {
-  return `<div class="panel"><dl class="fields">${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl></div>`;
+  // An email address may break only at the @.
+  const value = (v: string): string => (v.includes("@") ? escapeHtml(v).replace("@", "<wbr>@") : escapeHtml(v));
+  return `<div class="panel"><dl class="fields">${rows.map(([k, v]) => `<dt${fieldIcon(k) ? "" : ' class="noi"'}>${fieldIcon(k)}${escapeHtml(k)}</dt><dd>${value(v)}</dd>`).join("")}</dl></div>`;
 }
 
 export function detailsPanel(lines: string[]): string {
@@ -192,11 +214,11 @@ export const note = (text: string): string => `<p class="note">${escapeHtml(text
 export type PageButtonTone = "primary" | "danger" | "secondary";
 
 /** A form that POSTs to `action` with optional hidden fields: the only way these pages change anything. */
-export function postButton(action: string, label: string, tone: PageButtonTone = "primary", hidden: Record<string, string> = {}): string {
+export function postButton(action: string, label: string, tone: PageButtonTone = "primary", hidden: Record<string, string> = {}, icon: IconName | null = null): string {
   const fields = Object.entries(hidden)
     .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`)
     .join("");
-  return `<form method="post" action="${escapeHtml(action)}">${fields}<button class="btn${tone === "primary" ? "" : ` ${tone}`}" type="submit">${escapeHtml(label)}</button></form>`;
+  return `<form method="post" action="${escapeHtml(action)}">${fields}<button class="btn${tone === "primary" ? "" : ` ${tone}`}" type="submit">${icon ? svgIcon(icon) : ""}${escapeHtml(label)}</button></form>`;
 }
 
 /** A result page: the outcome as the heading, then a sentence or two. */

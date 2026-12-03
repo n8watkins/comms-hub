@@ -87,7 +87,7 @@ describe("POST /telnyx/insight", () => {
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) {
       expect(link).toMatch(
-        /^https:\/\/hub\.example\.test\/(blocklist\?action=(block|voicemail)&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+(#(recording|transcript))?$|brand\/n8-tile-72\.png$|google\/save-contact\/[\w-]+\/\d+\/[\w-]+$)/,
+        /^https:\/\/hub\.example\.test\/(blocklist\?action=(block|voicemail)&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+(#(recording|transcript))?$|brand\/(n8-tile-72|icon-[a-z]+-(blue|red|gray|white))\.png$|google\/save-contact\/[\w-]+\/\d+\/[\w-]+$)/,
       );
     }
     expect(mail.text + mail.html).toContain("[link removed]");
@@ -111,7 +111,9 @@ describe("POST /telnyx/insight", () => {
     const mail = sent[0]!;
     expect(mail.text).toContain("Open in call history: https://calls.example.test/call/sess-1\n");
     expect(mail.html).toMatch(/href="https:\/\/calls\.example\.test\/call\/sess-1"[^>]*>Open in call history<\/a>/);
-    expect(mail.html).toMatch(/action=unvoicemail[^"]*"[^>]*>Let Hazel answer<\/a>/);
+    // On a list, the actions are buttons, each with its icon.
+    expect(mail.html).toMatch(/action=unvoicemail[^"]*"[^>]*><img src="https:\/\/hub\.example\.test\/brand\/icon-answer-blue\.png"[^>]*>Let Hazel answer<\/a>/);
+    expect(mail.html).toMatch(/action=block[^"]*"[^>]*><img src="https:\/\/hub\.example\.test\/brand\/icon-block-red\.png"[^>]*>Block<\/a>/);
   });
 
   it("shows the carrier's verdict and whose contact the number is", async () => {

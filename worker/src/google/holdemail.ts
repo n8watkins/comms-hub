@@ -42,7 +42,7 @@ const E164 = /^\+[1-9]\d{6,14}$/;
 
 function callBack(h: ExpiredHold, main: boolean): Button | null {
   if (!h.callerNumber || !E164.test(h.callerNumber)) return null;
-  return { label: `Call ${h.guestName.split(" ")[0] || "them"} back`, href: `tel:${h.callerNumber}`, tone: main ? "primary" : "secondary" };
+  return { label: `Call ${h.guestName.split(" ")[0] || "them"} back`, href: `tel:${h.callerNumber}`, tone: main ? "primary" : "secondary", icon: "phone" };
 }
 
 export function composeHoldExpiredEmail(holds: ExpiredHold[], now: Date = new Date(), assetOrigin: string | null = null): HoldEmail {
@@ -56,14 +56,14 @@ export function composeHoldExpiredEmail(holds: ExpiredHold[], now: Date = new Da
     // With several holds, each panel names its number, since there is no single "who" above.
     const extra = !one && h.callerNumber ? [...rest, `Number: ${formatPhone(h.callerNumber)}`] : rest;
     const inner = [`<strong>${noOrphan(escapeHtml(head))}</strong>`, second ? noOrphan(escapeHtml(second)) : ""].filter((x) => x !== "").join("<br>") + minorLines(extra);
-    return { h, lines, html: panel("Was proposed", inner, "neutral", callBack(h, holds.length === 1)) };
+    return { h, lines, html: panel("Was proposed", inner, "neutral", callBack(h, holds.length === 1), "", assetOrigin) };
   });
 
   const line = commonLine(holds);
   const rows = [
     strip({ line, assetOrigin, time: formatLocalTime(now.toISOString()), outcome, meta: ["Removed from your calendar"] }),
     one ? identity(one.guestName, []) : "",
-    one?.callerNumber ? contactTable([{ label: "Callback", value: formatPhone(one.callerNumber), tel: one.callerNumber }]) : "",
+    one?.callerNumber ? contactTable([{ label: "Callback", value: formatPhone(one.callerNumber), tel: one.callerNumber }], assetOrigin) : "",
     paragraph(intro),
     ...panels.flatMap((p) => [p.html, historyLink(p.h.historyUrl ?? null)]),
     footnote(["Reach out to them if you still want to meet."]),

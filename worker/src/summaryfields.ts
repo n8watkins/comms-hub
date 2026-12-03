@@ -299,6 +299,19 @@ export function givenEmail(f: SummaryFields | null): string {
 
 /** The rows of the facts table, which depend on who called. "" means not given. Contact details are separate (contactDetails). */
 export function factRows(f: SummaryFields): Array<[string, string]> {
+  return rawFactRows(f).map(([label, value]) => [label, sentenceCase(value)]);
+}
+
+/** The first letter in capitals, the rest as given: "hybrid" reads "Hybrid"; "iOS developer" is left alone. */
+export function sentenceCase(value: string): string {
+  const first = value.charAt(0);
+  const second = value.charAt(1);
+  // A word that already mixes case after its first letter (iOS, eBay) is a name: left alone.
+  if (first === "" || first !== first.toLowerCase() || (second !== "" && second === second.toUpperCase() && second !== second.toLowerCase())) return value;
+  return first.toUpperCase() + value.slice(1);
+}
+
+function rawFactRows(f: SummaryFields): Array<[string, string]> {
   if (f.callerType === "recruiter") {
     return [
       ["Role", f.role],

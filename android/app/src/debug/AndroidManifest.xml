@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: a screen that shows the sign-in screen in any of its states, for screenshots
+     and design review, without a Google account. Release builds do not contain it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".ui.signin.SignInPreviewActivity"
+            android:exported="true"
+            android:label="Sign-in preview" />
+    </application>
+</manifest>

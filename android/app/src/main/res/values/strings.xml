@@ -6,24 +6,31 @@
     <string name="cancel">Cancel</string>
 
     <!-- Sign-in -->
-    <string name="sign_in_title">Sign in to your business line</string>
-    <string name="sign_in_intro">Use the SIP username and password of the telephony credential from the Telnyx portal, and the business number people should see when you call.</string>
-    <string name="sign_in_username">SIP username</string>
-    <string name="sign_in_password">SIP password</string>
-    <string name="sign_in_show_password">Show password</string>
-    <string name="sign_in_hide_password">Hide password</string>
-    <string name="sign_in_number">Business number (caller ID)</string>
-    <!-- Phone numbers use a non-breaking hyphen (U+2011) so they never wrap mid-number. -->
-    <string name="sign_in_number_placeholder">(555) 555‑0100</string>
-    <string name="sign_in_number_help">Shown to the people you call.</string>
-    <string name="sign_in_button">Sign in</string>
-    <string name="sign_in_storage_note">The password stays on this phone, encrypted with a key from the Android Keystore.</string>
-    <string name="sign_in_error_username">Enter the SIP username.</string>
-    <string name="sign_in_error_password">Enter the SIP password.</string>
-    <string name="sign_in_error_number">Enter the full number, like (555) 555‑0100.</string>
+    <string name="sign_in_intro">Your business line, on this phone.</string>
+    <string name="sign_in_button">Sign in with Google</string>
+    <string name="sign_in_working">Signing in…</string>
+    <string name="sign_in_note">Use the Google account you use for the Hub. Calling is set up for you.</string>
+    <string name="sign_in_cancelled_title">Sign-in cancelled</string>
+    <string name="sign_in_cancelled_body">Tap the button when you are ready.</string>
+    <string name="sign_in_revoked_title">Signed out from the Hub</string>
+    <string name="sign_in_revoked_body">This phone was removed in the Hub. Sign in again to take business calls here.</string>
+    <string name="sign_in_not_allowed_title">This account cannot use Comms Hub</string>
+    <string name="sign_in_not_allowed_body">Choose the Google account you use for the Hub.</string>
+    <string name="sign_in_offline_title">No internet connection</string>
+    <string name="sign_in_offline_body">Connect to Wi-Fi or mobile data, then try again.</string>
+    <string name="sign_in_unreachable_title">Cannot reach the Comms Hub server</string>
+    <string name="sign_in_unreachable_body">The server did not answer. Try again in a minute.</string>
+    <string name="sign_in_no_account_title">No Google account on this phone</string>
+    <string name="sign_in_no_account_body">Add your Google account in Android Settings, then try again.</string>
+    <string name="sign_in_rate_limited_title">Too many tries</string>
+    <string name="sign_in_rate_limited_body">Wait a minute, then try again.</string>
+    <string name="sign_in_not_set_up_title">Sign-in is not set up yet</string>
+    <string name="sign_in_error_build_not_set_up">This build has no server address or Google client id. See the app README, \"Server and Google sign-in\".</string>
+    <string name="sign_in_other_title">Sign-in did not finish</string>
 
     <!-- Status line -->
     <string name="status_connected">Ready for calls on %1$s</string>
+    <string name="status_connected_no_number">Ready for incoming calls. No business number is set for calling out.</string>
     <string name="status_connecting">Connecting to Telnyx…</string>
     <string name="status_offline">Offline: %1$s</string>
     <string name="status_idle">Not connected</string>
@@ -62,8 +69,9 @@
     <string name="setup_battery_action">Remove restriction</string>
     <string name="setup_push_title">Calls only ring while the app is open</string>
     <string name="setup_push_body">This build was made without the Firebase configuration, so Telnyx cannot wake the phone for a call. Install a build made with the real configuration.</string>
-    <string name="setup_account_username">SIP username</string>
+    <string name="setup_account_google">Google account</string>
     <string name="setup_account_caller_id">Caller ID</string>
+    <string name="setup_account_no_number">Not set on the server</string>
     <string name="setup_sign_out">Sign out</string>
     <string name="setup_sign_out_title">Sign out?</string>
     <string name="setup_sign_out_body">Business calls will stop ringing on this phone until you sign in again.</string>

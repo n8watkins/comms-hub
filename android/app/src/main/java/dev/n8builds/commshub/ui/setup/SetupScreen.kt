@@ -46,7 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.n8builds.commshub.R
-import dev.n8builds.commshub.data.Credentials
+import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.phone.PhoneNumbers
 import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
@@ -58,7 +58,7 @@ import dev.n8builds.commshub.ui.theme.LocalCallColors
 fun SetupScreen(
     requirements: List<RequirementState>,
     pushConfigured: Boolean,
-    credentials: Credentials?,
+    account: AppSession?,
     onFix: (RequirementState) -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit,
@@ -119,9 +119,12 @@ fun SetupScreen(
             Spacer(Modifier.height(16.dp))
             HorizontalDivider()
             SectionHeader(stringResource(R.string.setup_section_account))
-            credentials?.let {
-                AccountLine(stringResource(R.string.setup_account_username), it.sipUsername)
-                AccountLine(stringResource(R.string.setup_account_caller_id), PhoneNumbers.formatForDisplay(it.callerIdNumber))
+            account?.let {
+                if (it.email.isNotBlank()) AccountLine(stringResource(R.string.setup_account_google), it.email)
+                AccountLine(
+                    stringResource(R.string.setup_account_caller_id),
+                    it.businessNumber?.let(PhoneNumbers::formatForDisplay) ?: stringResource(R.string.setup_account_no_number),
+                )
             }
             OutlinedButton(
                 onClick = { confirmSignOut = true },

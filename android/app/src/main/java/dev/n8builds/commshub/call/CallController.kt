@@ -11,7 +11,8 @@ import androidx.core.telecom.CallControlScope
 import androidx.core.telecom.CallEndpointCompat
 import androidx.core.telecom.CallsManager
 import com.telnyx.webrtc.sdk.model.CallState
-import dev.n8builds.commshub.data.CredentialStore
+import dev.n8builds.commshub.data.SessionStore
+import dev.n8builds.commshub.hub.LoginSource
 import dev.n8builds.commshub.phone.PhoneNumbers
 import dev.n8builds.commshub.push.PushMessage
 import dev.n8builds.commshub.telnyx.RegistrationStatus
@@ -50,7 +51,8 @@ class CallController(
     private val scope: CoroutineScope,
     private val session: TelnyxSession,
     private val callsManager: CallsManager,
-    private val credentialStore: CredentialStore,
+    private val sessionStore: SessionStore,
+    private val logins: LoginSource,
     private val notifications: CallNotifications,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -82,7 +84,7 @@ class CallController(
             if (current.pushCallId != push.pushCallId) declineBusyPush(push)
             return
         }
-        val credentials = credentialStore.load() ?: run {
+        if (sessionStore.load() == null) {
             Log.w(TAG, "Call push received while signed out")
             return
         }
@@ -97,7 +99,7 @@ class CallController(
                 callerNumber = push.callerNumber?.let { PhoneNumbers.toE164(it) ?: it },
             ),
         )
-        session.connect(credentials, pushMetadata = push.metadataJson)
+        session.connect(pushMetadata = push.metadataJson)
         registerWithTelecom()
     }
 
@@ -130,14 +132,17 @@ class CallController(
         if (session.status.value != RegistrationStatus.Connected) {
             return PlaceCallResult.Refused("Not connected to Telnyx yet")
         }
+        if (session.callerIdNumber == null) {
+            return PlaceCallResult.Refused("The server has no business number to call from")
+        }
         clearJob?.cancel()
         _state.value = null
         val telnyxId = try {
             session.placeCall(number)
         } catch (e: IllegalStateException) {
             Log.w(TAG, "Could not start the call", e)
-            return PlaceCallResult.Refused("Could not start the call")
-        }
+            null
+        } ?: return PlaceCallResult.Refused("Could not start the call")
         reduce(CallEvent.OutgoingStarted(UUID.randomUUID().toString(), telnyxId.toString(), number))
         CallService.start(context)
         registerWithTelecom()
@@ -336,23 +341,22 @@ class CallController(
     private fun rejectTelnyx(call: CallSession) {
         val telnyxId = call.telnyxCallId
         val metadata = call.pushMetadata
-        val credentials = credentialStore.load()
         when {
             telnyxId != null -> endTelnyx(telnyxId)
-            metadata != null && credentials != null -> scope.launch {
-                session.declineViaPush(credentials, metadata)
+            metadata != null && sessionStore.load() != null -> scope.launch {
+                session.declineViaPush(metadata)
             }
         }
     }
 
     private fun declineBusyPush(push: PushMessage.IncomingCall) {
-        val credentials = credentialStore.load() ?: return
+        if (sessionStore.load() == null) return
         scope.launch {
             TelnyxSession.declineWithDedicatedClient(
                 context = context,
-                credentials = credentials,
+                logins = logins,
                 pushMetadata = push.metadataJson,
-                fcmToken = credentialStore.fcmToken,
+                fcmToken = sessionStore.fcmToken,
             )
         }
     }

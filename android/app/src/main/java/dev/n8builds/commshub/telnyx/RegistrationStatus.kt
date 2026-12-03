@@ -1,5 +1,7 @@
 package dev.n8builds.commshub.telnyx
 
+import dev.n8builds.commshub.hub.HubError
+
 /**
  * Whether this phone is registered with Telnyx and can take and place calls,
  * as shown on the status line.
@@ -18,9 +20,26 @@ sealed interface RegistrationStatus {
 
 enum class OfflineKind {
     NO_NETWORK,
+
+    /** Telnyx refused the login token. */
     WRONG_CREDENTIALS,
     SERVER,
+
+    /** The Comms Hub server could not give this phone a login token. */
+    HUB,
     OTHER,
+}
+
+/** Maps a failure to get a login token from the Comms Hub server to a plain sentence. */
+object LoginErrors {
+    fun offlineFor(error: HubError): RegistrationStatus.Offline = when (error) {
+        HubError.NoNetwork -> RegistrationStatus.Offline("No internet connection", OfflineKind.NO_NETWORK)
+        HubError.Unreachable -> RegistrationStatus.Offline("Could not reach the Comms Hub server", OfflineKind.HUB)
+        is HubError.NotSetUp -> RegistrationStatus.Offline(error.message.trimEnd('.'), OfflineKind.HUB)
+        HubError.RateLimited -> RegistrationStatus.Offline("The Comms Hub server asked to wait a minute", OfflineKind.HUB)
+        HubError.SessionRevoked, HubError.NotAllowed -> RegistrationStatus.Offline("Signed out", OfflineKind.HUB)
+        is HubError.Refused -> RegistrationStatus.Offline(error.message.trimEnd('.'), OfflineKind.HUB)
+    }
 }
 
 /**
@@ -47,7 +66,7 @@ object TelnyxErrors {
     fun offlineFor(code: Int?): RegistrationStatus.Offline = when (code) {
         NETWORK_OFFLINE -> RegistrationStatus.Offline("No internet connection", OfflineKind.NO_NETWORK)
         INVALID_CREDENTIALS, LOGIN_FAILED, AUTHENTICATION_REQUIRED ->
-            RegistrationStatus.Offline("Telnyx rejected the SIP username or password", OfflineKind.WRONG_CREDENTIALS)
+            RegistrationStatus.Offline("Telnyx did not accept this phone's sign-in", OfflineKind.WRONG_CREDENTIALS)
         GATEWAY_FAILED -> RegistrationStatus.Offline("Telnyx did not register this phone", OfflineKind.SERVER)
         RECONNECTION_EXHAUSTED -> RegistrationStatus.Offline("Could not reconnect to Telnyx", OfflineKind.SERVER)
         WEBSOCKET_CONNECTION_FAILED, WEBSOCKET_ERROR ->

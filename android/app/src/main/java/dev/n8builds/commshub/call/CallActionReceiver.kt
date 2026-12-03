@@ -37,16 +37,15 @@ class CallActionReceiver : BroadcastReceiver() {
         // The call this notification belongs to is not in memory any more.
         graph.notifications.cancel(CallNotifications.ID_INCOMING)
         val metadata = intent.getStringExtra(EXTRA_PUSH_METADATA)
-        val credentials = graph.credentialStore.load()
-        if (intent.action == ACTION_DECLINE && metadata != null && credentials != null) {
+        if (intent.action == ACTION_DECLINE && metadata != null && graph.sessionStore.load() != null) {
             val pending = goAsync()
             CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
                 try {
                     TelnyxSession.declineWithDedicatedClient(
                         context = context,
-                        credentials = credentials,
+                        logins = graph.callingTokens,
                         pushMetadata = metadata,
-                        fcmToken = graph.credentialStore.fcmToken,
+                        fcmToken = graph.sessionStore.fcmToken,
                     )
                 } finally {
                     pending.finish()

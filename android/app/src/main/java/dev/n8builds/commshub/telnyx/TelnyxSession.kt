@@ -3,8 +3,8 @@ package dev.n8builds.commshub.telnyx
 import android.content.Context
 import android.util.Log
 import com.telnyx.webrtc.sdk.Call
-import com.telnyx.webrtc.sdk.CredentialConfig
 import com.telnyx.webrtc.sdk.TelnyxClient
+import com.telnyx.webrtc.sdk.TokenConfig
 import com.telnyx.webrtc.sdk.model.CallState
 import com.telnyx.webrtc.sdk.model.ConnectionStatus
 import com.telnyx.webrtc.sdk.model.LogLevel
@@ -14,9 +14,12 @@ import com.telnyx.webrtc.sdk.verto.receive.ByeResponse
 import com.telnyx.webrtc.sdk.verto.receive.InviteResponse
 import com.telnyx.webrtc.sdk.verto.receive.LoginResponse
 import com.telnyx.webrtc.sdk.verto.receive.RingingResponse
-import dev.n8builds.commshub.data.Credentials
+import dev.n8builds.commshub.hub.CallingTokens
+import dev.n8builds.commshub.hub.LoginResult
+import dev.n8builds.commshub.hub.LoginSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -24,7 +27,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
@@ -52,13 +54,19 @@ fun interface PushTokenProvider {
  * [RegistrationStatus] for the status line and [SessionEvent]s for the call controller,
  * and owns the decline-from-push path. Every method is called on the main thread.
  *
- * The SDK log level is always [LogLevel.NONE]: SDK debug logs print the login message,
- * and the login message carries the SIP password.
+ * It logs in with a short-lived Telnyx login token from the Comms Hub server ([LoginSource]),
+ * never with a SIP password. Before each login it asks for a token, so a login woken by a
+ * push works without anyone at the phone; while the socket stays up it logs in again with a
+ * new token shortly before the old one expires.
  */
 class TelnyxSession(
     private val context: Context,
     private val scope: CoroutineScope,
     private val pushTokens: PushTokenProvider,
+    private val logins: LoginSource,
+    /** The business number outgoing calls show, as the server last reported it. */
+    private val callerId: () -> String?,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val client: TelnyxClient by lazy { TelnyxClient(context.applicationContext).also(::observe) }
 
@@ -68,34 +76,63 @@ class TelnyxSession(
     private val _events = MutableSharedFlow<SessionEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<SessionEvent> = _events.asSharedFlow()
 
-    private var credentials: Credentials? = null
+    /** True once [connect] ran, until sign-out: the client exists and may hold a socket. */
+    private var started = false
     private var intentionallyDisconnected = true
     private var lastError: RegistrationStatus.Offline? = null
     private var connectJob: Job? = null
+    private var refreshJob: Job? = null
+
+    /** Whether the current login already used a token fetched fresh after a refusal. */
+    private var usedFreshToken = false
+    private var lastPushMetadata: String? = null
     private val callStateJobs = mutableMapOf<UUID, Job>()
 
     /** True while the socket is up or on its way up, so a second connect must not replace it. */
     val isConnectedOrConnecting: Boolean
         get() = _status.value == RegistrationStatus.Connected || _status.value == RegistrationStatus.Connecting
 
+    /** The number outgoing calls show, from the server; null when the server has none. */
+    val callerIdNumber: String? get() = callerId()
+
     /**
      * Connects and registers. [pushMetadata] is the raw `metadata` of a call push:
      * with it, Telnyx re-sends that call's invite as soon as the login completes.
+     * [freshToken] asks the server for a new login token instead of the cached one.
      */
-    fun connect(credentials: Credentials, pushMetadata: String? = null) {
-        this.credentials = credentials
+    fun connect(pushMetadata: String? = null, freshToken: Boolean = false) {
+        started = true
         intentionallyDisconnected = false
         lastError = null
+        usedFreshToken = freshToken
+        lastPushMetadata = pushMetadata
         _status.value = RegistrationStatus.Connecting
         connectJob?.cancel()
+        refreshJob?.cancel()
         connectJob = scope.launch {
-            val token = pushTokens.currentToken()
+            val login = logins.login(fresh = freshToken)
+            if (intentionallyDisconnected) return@launch
+            val ready = when (login) {
+                is LoginResult.Ready -> login
+                LoginResult.SignedOut -> {
+                    _status.value = RegistrationStatus.Idle
+                    return@launch
+                }
+                is LoginResult.Failed -> {
+                    val offline = LoginErrors.offlineFor(login.error)
+                    lastError = offline
+                    _status.value = offline
+                    return@launch
+                }
+            }
+            val fcmToken = pushTokens.currentToken()
             if (intentionallyDisconnected) return@launch
             client.connect(
-                credentialConfig = credentialConfig(credentials, token),
+                tokenConfig = tokenConfig(ready, fcmToken),
                 txPushMetaData = pushMetadata,
                 autoLogin = true,
             )
+            scheduleRefresh(ready.token.expiresAtMillis)
         }
     }
 
@@ -103,33 +140,15 @@ class TelnyxSession(
     fun disconnect() {
         intentionallyDisconnected = true
         connectJob?.cancel()
+        refreshJob?.cancel()
         _status.value = RegistrationStatus.Idle
-        if (credentials != null) client.disconnect()
-    }
-
-    /**
-     * Connects with [candidate] and waits until Telnyx accepts or rejects it.
-     * Used by sign-in, so wrong credentials are caught before they are saved.
-     */
-    suspend fun verify(candidate: Credentials): RegistrationStatus {
-        connect(candidate)
-        // A plain "disconnected" can be the previous socket closing; only a definite
-        // answer (registered, or an error with a reason) ends the wait.
-        val result = withTimeoutOrNull(VERIFY_TIMEOUT_MS) {
-            status.filter {
-                it == RegistrationStatus.Connected ||
-                    (it is RegistrationStatus.Offline && it.kind != OfflineKind.OTHER)
-            }.first()
-        } ?: RegistrationStatus.Offline("Telnyx did not answer in time", OfflineKind.SERVER)
-        if (result != RegistrationStatus.Connected) disconnect()
-        return result
+        if (started) client.disconnect()
     }
 
     /** Called when the network comes back: reconnect if we were meant to be online. */
     fun onNetworkAvailable() {
-        val creds = credentials ?: return
-        if (intentionallyDisconnected || isConnectedOrConnecting) return
-        connect(creds)
+        if (!started || intentionallyDisconnected || isConnectedOrConnecting) return
+        connect()
     }
 
     fun onNetworkLost() {
@@ -139,11 +158,12 @@ class TelnyxSession(
         }
     }
 
-    fun placeCall(destinationE164: String): UUID {
-        val creds = checkNotNull(credentials) { "Not signed in" }
+    /** Starts an outgoing call from the business number. Null when the server has no business number. */
+    fun placeCall(destinationE164: String): UUID? {
+        val number = callerId() ?: return null
         val call = client.newInvite(
-            callerName = creds.callerIdNumber,
-            callerNumber = creds.callerIdNumber,
+            callerName = number,
+            callerNumber = number,
             destinationNumber = destinationE164,
             clientState = "",
         )
@@ -152,8 +172,7 @@ class TelnyxSession(
     }
 
     fun accept(callId: UUID) {
-        val creds = checkNotNull(credentials) { "Not signed in" }
-        val call = client.acceptCall(callId = callId, destinationNumber = creds.callerIdNumber)
+        val call = client.acceptCall(callId = callId, destinationNumber = callerId().orEmpty())
         watch(call)
     }
 
@@ -177,9 +196,25 @@ class TelnyxSession(
      * Telnyx ends the call for this device, and the client disconnects. Any socket
      * the main client opened for this push is closed first, so it cannot answer.
      */
-    suspend fun declineViaPush(credentials: Credentials, pushMetadata: String) {
+    suspend fun declineViaPush(pushMetadata: String) {
         if (!intentionallyDisconnected) disconnect()
-        declineWithDedicatedClient(context, credentials, pushMetadata, pushTokens.currentToken())
+        declineWithDedicatedClient(context, logins, pushMetadata, pushTokens.currentToken())
+    }
+
+    /**
+     * Logs in again with a new token before the current one expires, while connected and
+     * idle. A call in progress is never interrupted: the refresh waits until it is over.
+     */
+    private fun scheduleRefresh(expiresAtMillis: Long) {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            delay((expiresAtMillis - CallingTokens.REFRESH_BEFORE_MILLIS - clock()).coerceAtLeast(MIN_REFRESH_DELAY_MILLIS))
+            while (client.getActiveCalls().isNotEmpty()) delay(CALL_CHECK_MILLIS)
+            if (intentionallyDisconnected) return@launch
+            Log.i(TAG, "Login token expires soon; logging in again")
+            client.disconnect()
+            connect(freshToken = true)
+        }
     }
 
     private fun watch(call: Call) {
@@ -201,11 +236,18 @@ class TelnyxSession(
         }
         scope.launch {
             client.errorFlow.collect { error ->
-                if (TelnyxErrors.isRegistrationError(error.code) && !intentionallyDisconnected) {
-                    val offline = TelnyxErrors.offlineFor(error.code)
-                    lastError = offline
-                    _status.value = offline
+                if (!TelnyxErrors.isRegistrationError(error.code) || intentionallyDisconnected) return@collect
+                val offline = TelnyxErrors.offlineFor(error.code)
+                if (offline.kind == OfflineKind.WRONG_CREDENTIALS && !usedFreshToken) {
+                    // The cached login token was refused (expired early, or its credential changed):
+                    // get a new one from the server once before telling the user.
+                    Log.i(TAG, "Telnyx refused the login token; asking the server for a new one")
+                    client.disconnect()
+                    connect(pushMetadata = lastPushMetadata, freshToken = true)
+                    return@collect
                 }
+                lastError = offline
+                _status.value = offline
             }
         }
         scope.launch {
@@ -238,6 +280,8 @@ class TelnyxSession(
             _status.value = RegistrationStatus.Idle
             return
         }
+        // While a new token is being fetched, the old socket closing is not news.
+        if (connectJob?.isActive == true && status == ConnectionStatus.DISCONNECTED) return
         _status.value = when (status) {
             ConnectionStatus.CLIENT_READY -> {
                 lastError = null
@@ -250,19 +294,20 @@ class TelnyxSession(
 
     companion object {
         private const val TAG = "TelnyxSession"
-        private const val VERIFY_TIMEOUT_MS = 20_000L
         private const val DECLINE_TIMEOUT_MS = 10_000L
+        private const val MIN_REFRESH_DELAY_MILLIS = 60_000L
+        private const val CALL_CHECK_MILLIS = 60_000L
 
-        fun credentialConfig(credentials: Credentials, fcmToken: String?) = CredentialConfig(
-            sipUser = credentials.sipUsername,
-            sipPassword = credentials.sipPassword,
-            sipCallerIDName = credentials.callerIdNumber,
-            sipCallerIDNumber = credentials.callerIdNumber,
+        fun tokenConfig(login: LoginResult.Ready, fcmToken: String?) = TokenConfig(
+            sipToken = login.token.token,
+            sipCallerIDName = login.businessNumber,
+            sipCallerIDNumber = login.businessNumber,
             fcmToken = fcmToken,
             // The system ringtone comes from the incoming-call notification channel,
             // which respects silent and vibrate mode; the SDK must not play its own.
             ringtone = null,
             ringBackTone = null,
+            // SDK debug logs print the login message, which carries the login token.
             logLevel = LogLevel.NONE,
             autoReconnect = true,
         )
@@ -273,14 +318,18 @@ class TelnyxSession(
          */
         suspend fun declineWithDedicatedClient(
             context: Context,
-            credentials: Credentials,
+            logins: LoginSource,
             pushMetadata: String,
             fcmToken: String?,
         ) {
+            val login = logins.login(fresh = false) as? LoginResult.Ready ?: run {
+                Log.w(TAG, "Decline via push: no login token")
+                return
+            }
             val decliner = TelnyxClient.createDeclinePushClient(context.applicationContext)
             try {
                 decliner.connectWithDeclinePush(
-                    config = credentialConfig(credentials, fcmToken).copy(autoReconnect = false),
+                    config = tokenConfig(login, fcmToken).copy(autoReconnect = false),
                     txPushMetaData = pushMetadata,
                 )
                 val done = withTimeoutOrNull(DECLINE_TIMEOUT_MS) {

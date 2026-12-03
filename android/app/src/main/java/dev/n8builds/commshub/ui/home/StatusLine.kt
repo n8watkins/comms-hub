@@ -37,10 +37,10 @@ fun StatusLine(
 ) {
     val colors = LocalCallColors.current
     val (dot, text) = when (status) {
-        RegistrationStatus.Connected -> colors.connected to stringResource(
-            R.string.status_connected,
-            callerIdNumber?.let(PhoneNumbers::formatForDisplay).orEmpty(),
-        )
+        RegistrationStatus.Connected -> colors.connected to (
+            callerIdNumber?.let { stringResource(R.string.status_connected, PhoneNumbers.formatForDisplay(it)) }
+                ?: stringResource(R.string.status_connected_no_number)
+            )
         RegistrationStatus.Connecting -> colors.connecting to stringResource(R.string.status_connecting)
         is RegistrationStatus.Offline -> colors.offline to stringResource(R.string.status_offline, status.reason)
         RegistrationStatus.Idle -> MaterialTheme.colorScheme.outline to stringResource(R.string.status_idle)

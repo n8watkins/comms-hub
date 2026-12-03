@@ -3,7 +3,7 @@ package dev.n8builds.commshub.push
 import android.util.Log
 import com.google.firebase.messaging.FirebaseMessaging
 import dev.n8builds.commshub.BuildConfig
-import dev.n8builds.commshub.data.CredentialStore
+import dev.n8builds.commshub.data.SessionStore
 import dev.n8builds.commshub.telnyx.PushTokenProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -15,12 +15,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * Firebase Messaging 26 delivers the token through
  * [CommsHubMessagingService.onRegistered] after [FirebaseMessaging.register];
- * the token is kept in [CredentialStore] so later logins do not wait for Firebase.
+ * the token is kept in [SessionStore] so later logins do not wait for Firebase.
  *
  * A build made with the example Firebase config has no working Firebase project,
  * so it never contacts Firebase and logs in without push.
  */
-class FirebasePushTokens(private val store: CredentialStore) : PushTokenProvider {
+class FirebasePushTokens(private val store: SessionStore) : PushTokenProvider {
 
     private val latest = MutableStateFlow(store.fcmToken)
 

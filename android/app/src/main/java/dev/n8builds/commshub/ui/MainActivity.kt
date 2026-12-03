@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
             SetupScreen(
                 requirements = requirements,
                 pushConfigured = BuildConfig.PUSH_CONFIGURED,
-                credentials = graph.credentialStore.load(),
+                account = graph.sessionStore.load(),
                 onFix = ::fix,
                 onSignOut = {
                     showSetup = false
@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
             val missing = requirements.count { !it.satisfied && !it.optional } + if (BuildConfig.PUSH_CONFIGURED) 0 else 1
             HomeScreen(
                 status = status,
-                callerIdNumber = graph.credentialStore.load()?.callerIdNumber,
+                callerIdNumber = graph.sessionStore.load()?.businessNumber,
                 activeCall = call,
                 setupItemsMissing = missing,
                 dialed = dialed,

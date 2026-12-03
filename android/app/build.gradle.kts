@@ -64,6 +64,38 @@ if (!pushConfigured) {
     )
 }
 
+/**
+ * Server configuration for sign-in.
+ *
+ * The app signs in with Google and gets its calling credentials from the Comms Hub Worker, so a
+ * build needs two values. Neither is a secret, but both identify the owner's deployment, and the
+ * repository is public, so they are never committed. Set them as Gradle properties (for example
+ * in `~/.gradle/gradle.properties`) or environment variables:
+ *
+ * - `commsHub.hubUrl` / `COMMS_HUB_URL`: the Worker's https address that is not behind
+ *   Cloudflare Access (its workers.dev address).
+ * - `commsHub.googleServerClientId` / `COMMS_HUB_GOOGLE_SERVER_CLIENT_ID`: the "Web application"
+ *   OAuth client id the Worker has as GOOGLE_SERVER_CLIENT_ID.
+ *
+ * Without them the build still compiles and runs, and the sign-in screen says what is missing.
+ */
+fun setting(property: String, env: String): String =
+    providers.gradleProperty(property).orElse(providers.environmentVariable(env)).getOrElse("").trim()
+
+val hubUrl = setting("commsHub.hubUrl", "COMMS_HUB_URL")
+val googleServerClientId = setting("commsHub.googleServerClientId", "COMMS_HUB_GOOGLE_SERVER_CLIENT_ID")
+if (hubUrl.isNotEmpty() && !hubUrl.startsWith("https://")) {
+    throw GradleException("commsHub.hubUrl must start with https:// (got \"$hubUrl\").")
+}
+if (hubUrl.isEmpty() || googleServerClientId.isEmpty()) {
+    logger.lifecycle(
+        "Comms Hub: commsHub.hubUrl or commsHub.googleServerClientId is not set; " +
+            "this build cannot sign in (see android/README.md, \"Server and Google sign-in\").",
+    )
+}
+
+fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = appId
     compileSdk {
@@ -78,6 +110,8 @@ android {
         versionName = "0.1.0"
 
         buildConfigField("boolean", "PUSH_CONFIGURED", pushConfigured.toString())
+        buildConfigField("String", "HUB_URL", quoted(hubUrl.trimEnd('/')))
+        buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", quoted(googleServerClientId))
 
         resValue("string", "google_app_id", firebase.appId)
         resValue("string", "google_api_key", firebase.apiKey)
@@ -143,6 +177,9 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     implementation(libs.gson)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
 
     debugImplementation(libs.compose.ui.tooling)
 

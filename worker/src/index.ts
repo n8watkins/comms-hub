@@ -22,6 +22,8 @@ export interface Deps {
   fetch?: typeof fetch;
   /** Cloudflare Access signing keys; tests inject their own, the Worker fetches the team's. */
   accessKeys?: JWTVerifyGetKey;
+  /** Google's signing keys for the Android app's sign-in; tests inject their own. */
+  googleKeys?: JWTVerifyGetKey;
 }
 
 function log(event: string, data: Record<string, unknown> = {}): void {
@@ -150,6 +152,7 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env, 
           makeClient: deps.makeClient,
           fetch: deps.fetch ?? ((input, init) => fetch(input, init)),
           accessKeys: deps.accessKeys,
+          googleKeys: deps.googleKeys,
           background: (work) => {
             const safe = work.catch((error: unknown) => log("background_error", { route: "api", message: String(error) }));
             if (ctx) ctx.waitUntil(safe);

@@ -74,12 +74,28 @@ function remoteKeys(issuer: string): JWTVerifyGetKey {
   return keys;
 }
 
+/**
+ * The one account that may use the Hub, lower-cased, or null when OWNER_EMAIL is unset or unusable.
+ * Both ways in use this: the browser's Access token (below) and the Android app's Google sign-in
+ * (google.ts), so there is one identity rule, compared the same way.
+ */
+export function readOwnerEmail(env: Pick<AccessSettings, "OWNER_EMAIL">): string | null {
+  const email = (env.OWNER_EMAIL ?? "").trim().toLowerCase();
+  return email.includes("@") ? email : null;
+}
+
+/** True when a token's email claim is the owner's address (case-insensitive). */
+export function isOwnerEmail(owner: string, claim: unknown): boolean {
+  const email = typeof claim === "string" ? claim.trim().toLowerCase() : "";
+  return email !== "" && email === owner;
+}
+
 /** The checked configuration, or null when any of the three settings is missing or unusable. */
 export function readAccessConfig(env: AccessSettings, keys?: JWTVerifyGetKey): AccessConfig | null {
   const issuer = normalizeTeamDomain(env.ACCESS_TEAM_DOMAIN);
   const audience = (env.ACCESS_AUD ?? "").trim();
-  const email = (env.OWNER_EMAIL ?? "").trim().toLowerCase();
-  if (!issuer || audience === "" || !email.includes("@")) return null;
+  const email = readOwnerEmail(env);
+  if (!issuer || audience === "" || !email) return null;
   return { issuer, audience, email, keys: keys ?? remoteKeys(issuer) };
 }
 
@@ -99,9 +115,8 @@ export async function verifyAccess(request: Request, config: AccessConfig | null
       clockTolerance: 60,
       requiredClaims: ["exp", "iat"],
     });
-    const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
-    if (email === "" || email !== config.email) return { ok: false, reason: "wrong_user" };
-    return { ok: true, email };
+    if (!isOwnerEmail(config.email, payload.email)) return { ok: false, reason: "wrong_user" };
+    return { ok: true, email: config.email };
   } catch (error) {
     if (error instanceof errors.JWTExpired) return { ok: false, reason: "expired" };
     return { ok: false, reason: "invalid" };

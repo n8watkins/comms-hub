@@ -76,7 +76,7 @@ describe("authentication", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("application/json");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(await res.json()).toEqual({ signedInAs: { kind: "access", email: "owner@example.test" }, assistantName: "Hazel", calling: { configured: false } });
+    expect(await res.json()).toEqual({ signedInAs: { kind: "access", email: "owner@example.test" }, assistantName: "Hazel", calling: { configured: false }, businessNumber: null });
   });
 
   it("blocks cross-site writes from a signed-in browser", async () => {

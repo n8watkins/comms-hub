@@ -32,8 +32,35 @@ export async function makeAccessKeys(): Promise<AccessKeys> {
   };
 }
 
+/** The Google OAuth client ids the app sign-in tests configure (obviously fake). */
+export const GOOGLE_SERVER_CLIENT = "test-server-client.apps.googleusercontent.com";
+export const GOOGLE_ANDROID_CLIENT = "test-android-client.apps.googleusercontent.com";
+
+export interface GoogleKeys {
+  keys: JWTVerifyGetKey;
+  /** A Google-shaped ID token for the owner from the Android client; claims and options override. */
+  sign: (claims?: Record<string, unknown>, opts?: { expiresIn?: string | number; issuedAt?: number; issuer?: string; audience?: string }) => Promise<string>;
+}
+
+export async function makeGoogleKeys(): Promise<GoogleKeys> {
+  const { publicKey, privateKey } = await generateKeyPair("RS256", { extractable: true });
+  const jwk = { ...(await exportJWK(publicKey)), kid: "google-test-kid", alg: "RS256", use: "sig" };
+  return {
+    keys: createLocalJWKSet({ keys: [jwk] }),
+    sign: (claims = {}, opts = {}) =>
+      new SignJWT({ azp: GOOGLE_ANDROID_CLIENT, email: OWNER, email_verified: true, sub: "1234567890", ...claims })
+        .setProtectedHeader({ alg: "RS256", kid: "google-test-kid" })
+        .setIssuer(opts.issuer ?? "https://accounts.google.com")
+        .setAudience(opts.audience ?? GOOGLE_SERVER_CLIENT)
+        .setIssuedAt(opts.issuedAt)
+        .setExpirationTime(opts.expiresIn ?? "1h")
+        .sign(privateKey),
+  };
+}
+
 export interface ApiHarness {
   access: AccessKeys;
+  google: GoogleKeys;
   telnyx: FakeTelnyx;
   fetchCalls: Array<{ url: string; method: string; authorization: string | null }>;
   tokenResponse: () => Response;
@@ -51,6 +78,7 @@ export async function makeHarness(vars: Record<string, string> = {}): Promise<Ap
   await env.DB.prepare("DELETE FROM device_tokens").run();
   await env.DB.prepare("DELETE FROM insight_flags").run();
   const access = await makeAccessKeys();
+  const google = await makeGoogleKeys();
   const telnyx = new FakeTelnyx();
   const fetchCalls: ApiHarness["fetchCalls"] = [];
   const harness = {} as ApiHarness;
@@ -70,10 +98,12 @@ export async function makeHarness(vars: Record<string, string> = {}): Promise<Ap
     makeClient: (e) => createTelnyxClient({ apiKey: e.TELNYX_API_KEY, fetch: telnyx.fetch }),
     fetch: fakeFetch,
     accessKeys: access.keys,
+    googleKeys: google.keys,
   });
   const raw = (path: string, init: RequestInit = {}) => worker.fetch(new Request(`${ORIGIN}${path}`, init), testEnv);
   Object.assign(harness, {
     access,
+    google,
     telnyx,
     fetchCalls,
     testEnv,

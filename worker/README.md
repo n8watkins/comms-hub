@@ -411,6 +411,7 @@ Top to bottom:
 6. Panels added by Google: "Proposed time" with Confirm and Decline inside it, or "Interview request".
 7. The facts that were given (never "not given" rows), then "Still missing" when following up makes sense.
 8. Listen and Read transcript, each with its icon (a play symbol, a page), always the same outlined equal-width pair, only for what exists, landing on `#recording` and `#transcript` of the call page.
+   A voicemail email has Listen alone: its words, when there are any, are already in "What they said".
    A label never wraps under its icon: where the two do not fit side by side (on the narrowest phones), the second drops under the first.
 9. "Open in call history": the call in the Hub when `HUB_URL` is set, otherwise the signed call page.
 10. Quiet links: Save contact or Add this email.
@@ -441,7 +442,7 @@ The icons are small PNGs served by this Worker under `/brand/` (public, cached f
   The transparent mark (`n8-mark-*`) is still served for anything that wants the bare mark on a light background.
 - The line icons are drawn once, as SVG, in `src/icons.ts`. The pages show them inline in the text color; the emails show PNG renderings of the same drawings (`src/iconfiles.ts`, `icon-<name>-<color>.png`), because Gmail strips SVG and has no web fonts.
   - Action icons, 18 px drawn (54 px files): Listen (a play symbol), Read transcript (a page), Block (a ring with a slash, red #d23f31), Send to voicemail (the voicemail reels), Unblock (an undo arrow: a check would read as "confirm"), Let Hazel answer (a speech bubble), Call back (a handset), Save contact (a person with a plus, on the email link and the page's button), Add this email (an envelope). Blue #2f7ae5 on outlined buttons and links, white on filled ones.
-  - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Called from and Phone (a handset), Callback (a handset with an outgoing arrow), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the contact match and Name (a person).
+  - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Called from and Phone (a handset), Callback (a handset with an outgoing arrow), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the contact match and Name (a person), and the title of a voicemail's "What they said" (a page, as on Read transcript).
   - The carrier's verdict, in the same gray: a shield with a check only for "Number verified by carrier", a plain shield for "Partly verified", and a shield with a slash for "Not verified" and "No verification sent".
   - The handset follows Feather Icons' "phone" (MIT) and the undo arrow Lucide's "undo-2" (ISC); the rest are drawn here. "Type" and "Wants" have none, because any picture there would be a guess; in a table where other labels have icons they are indented so the words line up.
   - The colors are fixed in the files and chosen to keep at least 3:1 on white and on Gmail's dark surfaces, since Gmail's dark mode never recolors images.
@@ -483,7 +484,8 @@ After 90 days the call page shows the transcript and says there is no recording.
 
 ### Voicemail transcripts
 
-Off by default: `VOICEMAIL_TRANSCRIPTION` is `off` in `wrangler.jsonc`, and then nothing is transcribed, nothing is written and nothing is billed.
+Off in the code: `VOICEMAIL_TRANSCRIPTION` is `off` in `wrangler.jsonc`, and then nothing is transcribed, nothing is written and nothing is billed.
+The owner decided to have it on: the deploy sets it to `on` (step 8 of the deploy order).
 With `on`, every saved voicemail of two seconds or more gets its words under "What they said" in the voicemail email and on the call page (`src/transcribe.ts`).
 
 How it runs:
@@ -493,7 +495,7 @@ How it runs:
 3. It waits for the R2 copy, reads the audio from R2 and sends it to Workers AI, model `@cf/openai/whisper-large-v3-turbo`, with `vad_filter` on so silence is not turned into invented words.
 4. The text is tidied (one paragraph, at most 5,000 characters) and stored in `calls.voicemail_transcript` with status `ready`; no words gives `empty`, and any error gives `failed`.
 5. The voicemail email is claimed first, as before, and then waits for the transcript for at most 6 seconds (`TRANSCRIPT_WAIT_MS`).
-   In time, the email shows the words and a Read transcript button.
+   In time, the email shows the words under "What they said", titled with the gray transcript icon, and offers only Listen: a Read transcript button would repeat words that are already there.
    Late, it says "The transcript is not ready yet. Listen to the message instead." and goes out anyway; the call page shows the words once they are stored.
    Failed or empty, the email and the page show no block, only Listen.
 
@@ -735,9 +737,11 @@ The Worker is already live with migrations 0001 and 0002; skip a step whose resu
 7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (0003 to 0006, then 0008 and 0009, in order).
    The running code keeps working against the new schema.
    Check with `npx wrangler d1 migrations list comms-hub-calls --remote`: nothing left to apply.
-8. Deploy this Worker with its secrets: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (from the repository root).
+8. Switch voicemail transcripts on (the owner's decision): set `VOICEMAIL_TRANSCRIPTION` to `on` in `wrangler.jsonc` before deploying.
+   The code's default stays `off`, so a later deploy from a checkout where it is still `off` switches transcripts off again; keep the change for every deploy (see "Voicemail transcripts").
+   Then deploy this Worker with its secrets: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (from the repository root).
    It prints the names it sends; `RING_MODE` is `off` and Google is not connected, so callers notice nothing new except the emails.
-9. Check it: `curl <url>/health` prints `ok`, `curl <url>/health/deep` answers 401, and the same request with `Authorization: Bearer <HEALTH_TOKEN>` answers `{"ok":true,...}` with `migrations` and `ring_config` true.
+9. Check it: `curl <url>/health` prints `ok`, `curl <url>/health/deep` answers 401, and the same request with `Authorization: Bearer <HEALTH_TOKEN>` answers `{"ok":true,...}` with `migrations`, `ring_config` and `transcription_config` true.
    Use your own copy of the token, and never paste it into a chat or a file.
 10. Deploy the failover Worker: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs failover` (see `../failover/README.md`).
 11. Run the routing setup, which updates the insight schema (the flags) and sets the failover webhook: `pass-env run -- node scripts/telnyx-setup-routing.mjs <url> <last 4 digits> <failover url>`.

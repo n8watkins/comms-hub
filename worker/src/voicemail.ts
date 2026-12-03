@@ -90,8 +90,9 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const words = voicemailWords(t);
   const said = words !== "" ? noOrphan(`&ldquo;${escapeHtml(words)}&rdquo;`) : t?.status === "pending" ? noOrphan(escapeHtml(VOICEMAIL_PENDING)) : "";
   const saidText = words !== "" ? `"${words}"` : t?.status === "pending" ? VOICEMAIL_PENDING : "";
-  // Read transcript only when there is one to read.
-  const media = mediaButtons(ctx.viewUrl, { recording: true, transcript: words !== "" });
+  // Listen only: the words, when there are any, are already in "What they said" above, so a Read
+  // transcript button would only repeat them (and while they are pending, the panel says to listen).
+  const media = mediaButtons(ctx.viewUrl, { recording: true, transcript: false });
   // Why it was voicemail, when that says more than the outcome line already does.
   const reason = call.fallback_reason || call.screening === "flagged" ? voicemailReason(call, ctx.assistantName) : "";
 

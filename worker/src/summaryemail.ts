@@ -282,7 +282,8 @@ export function renderCallEmail(p: CallEmailParts, assetOrigin: string | null | 
     p.match ? contactMatchRows(p.match, NAME_DIFFERS, assetOrigin) : "",
     contactTable(p.contacts, assetOrigin),
     p.about ? paragraph(p.about) : "",
-    p.said ? panel(p.said.title, p.said.html, "neutral") : "",
+    // The transcript icon, as on the call page's section of the same name.
+    p.said ? panel(p.said.title, p.said.html, "neutral", null, "", assetOrigin, "transcript") : "",
     nextStepPanel(p.nextStep, p.actions, p.nextTone, p.prominent, assetOrigin),
     ...p.extraPanels.map(extraPanelHtml),
     factsTable(p.facts, assetOrigin),

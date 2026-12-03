@@ -112,7 +112,9 @@ describe("voicemail transcripts when switched on", () => {
     expect(mail.html).toContain("What they said");
     expect(mail.html).toContain("&ldquo;Hi, it is Alex. Please call me&nbsp;back.&rdquo;");
     expect(mail.text).toContain('"Hi, it is Alex. Please call me back."');
-    expect(mail.html).toContain(">Read transcript</a>");
+    expect(mail.html).toContain('src="https://hub.example.test/brand/icon-transcript-gray.png"');
+    // The words are in the email already, so only Listen is offered.
+    expect(mail.html).not.toContain(">Read transcript</a>");
     expect(mail.html).toContain(">Listen</a>");
     expect(await stored()).toMatchObject({ voicemail_transcript: "Hi, it is Alex. Please call me back.", voicemail_transcript_status: "ready" });
 

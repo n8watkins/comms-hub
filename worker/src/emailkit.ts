@@ -474,16 +474,27 @@ function buttonRow(items: Button[], assetOrigin?: string | null): string {
 /**
  * A panel with a short title. `action` is the action that belongs to it: one button at full width, or
  * a pair at equal width (Confirm and Decline on a proposed time). `afterHtml` comes last inside the
- * panel (the number actions inside the next step).
+ * panel (the number actions inside the next step). `titleIcon` puts a muted detail icon before the title
+ * (the transcript icon on a voicemail's "What they said"); it needs the Worker's origin.
  */
-export function panel(title: string, innerHtml: string, tone: PanelTone, action?: Button | Button[] | null, afterHtml = "", assetOrigin?: string | null): string {
+export function panel(
+  title: string,
+  innerHtml: string,
+  tone: PanelTone,
+  action?: Button | Button[] | null,
+  afterHtml = "",
+  assetOrigin?: string | null,
+  titleIcon?: IconName,
+): string {
   const c = PANEL[tone];
   const actions = action ? (Array.isArray(action) ? action : [action]) : [];
   const actionHtml = actions.length > 0 ? `<div style="margin-top:12px">${actions.length === 1 && actions[0] ? buttonHtml(actions[0], assetOrigin) : buttonRow(actions, assetOrigin)}</div>` : "";
   // The title carries the tone; the words stay in the main ink so a long next step reads calmly.
   const body = tone === "warn" ? c.ink : C.ink;
-  const inner = innerHtml ? `<div style="font-size:${TYPE.body}px;line-height:24px;color:${body};margin-top:4px">${innerHtml}</div>` : "";
-  return `<tr><td style="padding:16px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${c.bg}" style="background:${c.bg};border-radius:${RADIUS.control}px;padding:12px 14px 14px;font-family:${FONT};color:${body}"><div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:700;color:${c.ink}">${escapeHtml(title)}</div>${inner}${actionHtml}${afterHtml}</td></tr></table></td></tr>`;
+  // Long words (a spelled-out address, a run of digits) wrap inside the panel instead of widening it.
+  const inner = innerHtml ? `<div style="font-size:${TYPE.body}px;line-height:24px;color:${body};margin-top:4px;overflow-wrap:break-word;word-break:normal">${innerHtml}</div>` : "";
+  const icon = titleIcon ? iconImg(assetOrigin, titleIcon, "gray", DETAIL_ICON_SIZE) : "";
+  return `<tr><td style="padding:16px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${c.bg}" style="background:${c.bg};border-radius:${RADIUS.control}px;padding:12px 14px 14px;font-family:${FONT};color:${body}"><div style="font-size:${TYPE.meta}px;line-height:18px;font-weight:700;color:${c.ink}">${icon}${escapeHtml(title)}</div>${inner}${actionHtml}${afterHtml}</td></tr></table></td></tr>`;
 }
 
 // -- The two number actions -------------------------------------------------------------------------

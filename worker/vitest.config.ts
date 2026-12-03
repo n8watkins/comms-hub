@@ -13,6 +13,9 @@ export default defineConfig(async () => {
     plugins: [
       cloudflareTest({
         wrangler: { configPath: "./wrangler.jsonc" },
+        // Never reach the Cloudflare account from tests. The AI binding (Workers AI is remote only) would
+        // otherwise open a remote connection; tests pass a fake AI instead (test/helpers.ts, FakeAi).
+        remoteBindings: false,
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,

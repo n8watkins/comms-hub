@@ -285,6 +285,8 @@ class TelnyxSession(
         _status.value = when (status) {
             ConnectionStatus.CLIENT_READY -> {
                 lastError = null
+                // A later refusal (after an automatic reconnect) may again try one new token.
+                usedFreshToken = false
                 RegistrationStatus.Connected
             }
             ConnectionStatus.CONNECTED, ConnectionStatus.RECONNECTING -> RegistrationStatus.Connecting

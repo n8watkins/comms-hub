@@ -1,7 +1,7 @@
 {
   "name": "N8 Builds Receptionist",
   "model": "zai-org/GLM-5.3-Flash",
-  "greeting": "Hi, you've reached Nathan Watkins. I'm Juno, his AI assistant, and this call is recorded. He can't take your call right now, but I can take a message or set up a time to talk. Who am I speaking with?",
+  "greeting": "Hi, you've reached Nathan Watkins. I'm Hazel, his AI assistant, on a recorded line. How can I help?",
   "enabled_features": ["telephony"],
   "voice_settings": {
     "voice": "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877",
@@ -14,12 +14,16 @@
   "telephony_settings": {
     "time_limit_secs": 360,
     "user_idle_reply_secs": 8,
-    "user_idle_timeout_secs": 20,
+    "user_idle_timeout_secs": 25,
     "recording_settings": {
       "enabled": true,
       "channels": "dual",
       "format": "mp3"
     }
+  },
+  "interruption_settings": {
+    "enable": true,
+    "disable_greeting_interruption": true
   },
   "tools": [
     {

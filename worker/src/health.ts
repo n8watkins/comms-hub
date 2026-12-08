@@ -24,6 +24,7 @@ export const MIGRATION_PROBES = [
   "SELECT caller_attestation, caller_attestation_validated FROM calls LIMIT 1", // 0008
   "SELECT job_title, callback_phone FROM contact_suggestions LIMIT 1", // 0008
   "SELECT voicemail_transcript, voicemail_transcript_status, voicemail_transcript_at FROM calls LIMIT 1", // 0009
+  "SELECT seen_at FROM calls LIMIT 1", // 0010
 ] as const;
 
 /** Compares two strings in constant time by comparing their SHA-256 digests. */

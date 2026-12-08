@@ -24,6 +24,7 @@ const NAMES = [
   "0007_device_tokens.sql",
   "0008_voicemail_list_caller_checks.sql",
   "0009_voicemail_transcript.sql",
+  "0010_call_seen.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -79,7 +80,7 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0009, in order, with no gap", () => {
+  it("are exactly 0001 to 0010, in order, with no gap", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -151,6 +152,7 @@ describe("migrations", () => {
     await apply("0007_device_tokens.sql");
     await apply("0008_voicemail_list_caller_checks.sql");
     await apply("0009_voicemail_transcript.sql");
+    await apply("0010_call_seen.sql");
 
     const later = [
       "answered_by",
@@ -170,6 +172,8 @@ describe("migrations", () => {
       for (const [name, value] of Object.entries(before)) expect([name, after?.[name]]).toEqual([name, value]);
       // ...and the columns added later exist and are empty.
       for (const name of later) expect([name, after?.[name]]).toEqual([name, null]);
+      // 0010: every call stored before it counts as seen, at the time it arrived.
+      expect(after?.seen_at).toBe(before.received_at);
     }
     // Rows that predate 0003 have its columns, empty.
     expect((await readRow("s-assistant"))?.caller_name).toBeNull();

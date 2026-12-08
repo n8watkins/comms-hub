@@ -1,6 +1,9 @@
 // GET /api/status: the state of the line, read-only. Which Worker version runs, when Telnyx last sent an
-// event, the estimated assistant spending against the limits, and the ringing settings as configured.
+// event, the estimated assistant spending against the limits, the ringing settings as configured, and
+// whether Google contacts and calendar are connected.
 
+import { readGoogleSecrets, readMeetingRules } from "../google/config";
+import { lastRefreshMs } from "../google/contacts";
 import { checkLimits, readLimitConfig, TIME_ZONE, type PeriodSpend } from "../limits";
 
 /** Telnyx counts as "seen recently" when an event arrived within this window. */
@@ -25,6 +28,25 @@ export interface LineStatus {
     doNotDisturb: boolean | null;
   };
   calling: { configured: boolean };
+  google: GoogleStatus;
+}
+
+export interface GoogleStatus {
+  /** The Worker holds the Google secrets (client and refresh token). */
+  connected: boolean;
+  /** The contacts cache: how many contacts have a number, and when it was last refreshed in full. */
+  contacts: { count: number; refreshedAt: string | null } | null;
+  /** Where holds go (GOOGLE_CALENDAR_ID). */
+  calendar: { name: string } | null;
+  /** The meeting rules the assistant offers times by. */
+  meetings: {
+    timeZone: string;
+    /** 1 = Monday ... 7 = Sunday. */
+    days: number[];
+    callWindow: [string, string];
+    inPersonWindow: [string, string];
+    holdExpiryHours: number;
+  } | null;
 }
 
 export interface SpendView {
@@ -46,7 +68,8 @@ export type StatusEnv = Pick<Env, "DB" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_L
   QUIET_START?: string;
   QUIET_END?: string;
   DND?: string;
-};
+} & Pick<Env, "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "GOOGLE_REFRESH_TOKEN"> &
+  Parameters<typeof readMeetingRules>[0];
 
 const setting = (value: string | undefined): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
@@ -83,5 +106,38 @@ export async function readStatus(env: StatusEnv, now: Date = new Date()): Promis
       doNotDisturb: dnd === null ? null : dnd.toLowerCase() === "on",
     },
     calling: { configured: callingConfigured(env) },
+    google: await readGoogleStatus(env),
+  };
+}
+
+const clockText = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+
+/**
+ * Google contacts and calendar: connected when the three Google secrets are set (google/config.ts).
+ * Nothing here asks Google; the contacts figures come from the cache the cron job keeps.
+ */
+export async function readGoogleStatus(env: StatusEnv): Promise<GoogleStatus> {
+  const connected = readGoogleSecrets(env) !== null;
+  const rules = readMeetingRules(env);
+  const meetings = {
+    timeZone: rules.timeZone,
+    days: rules.days,
+    callWindow: [clockText(rules.callStart), clockText(rules.callEnd)] as [string, string],
+    inPersonWindow: [clockText(rules.inPersonStart), clockText(rules.inPersonEnd)] as [string, string],
+    holdExpiryHours: rules.holdExpiryHours,
+  };
+  if (!connected) return { connected, contacts: null, calendar: null, meetings };
+  const [count, refreshed] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(DISTINCT resource_name) AS n FROM contacts_cache")
+      .first<number>("n")
+      .catch(() => null),
+    lastRefreshMs(env.DB).catch(() => null),
+  ]);
+  return {
+    connected,
+    contacts: refreshed === null && !count ? null : { count: count ?? 0, refreshedAt: refreshed === null ? null : new Date(refreshed).toISOString() },
+    // "primary" is how Google names the account's own calendar; any other id is shown as it is.
+    calendar: { name: rules.calendarId === "primary" ? "Your main calendar" : rules.calendarId },
+    meetings,
   };
 }

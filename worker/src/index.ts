@@ -188,6 +188,7 @@ export function createWorker(deps: Deps): {
             if (ctx) ctx.waitUntil(safe);
             else pending.push(safe);
           },
+          makeGoogle,
           log,
         });
         await Promise.all(pending);

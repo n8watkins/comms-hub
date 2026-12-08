@@ -80,14 +80,22 @@ describe("voicemail transcript in the email", () => {
   };
   const ctx = { call, recordingSecs: 30, viewUrl: "https://hub.example.test/calls/sess-v/1/x", blockUrl: "https://hub.example.test/blocklist?x=1", assistantName: "Hazel" };
 
-  it("shows what they said, with Listen and Read transcript as the same outlined pair", () => {
-    const mail = composeVoicemailEmail({ ...ctx, voicemailTranscript: { status: "ready", text: "Hi, it's Alex <b>about</b> the role. Call me back at www.evil.test please." } });
-    expect(mail.html).toContain(">What they said<");
+  it("shows what they said under the transcript icon, wrapping long words, with Listen and no Read transcript", () => {
+    const mail = composeVoicemailEmail({
+      ...ctx,
+      assetOrigin: "https://hub.example.test",
+      voicemailTranscript: { status: "ready", text: "Hi, it's Alex <b>about</b> the role. Call me back at www.evil.test please." },
+    });
+    expect(mail.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-transcript-gray\.png" width="16" height="16"[^>]*>What they said</);
+    expect(mail.html).toMatch(/overflow-wrap:break-word;word-break:normal">&ldquo;Hi, it/);
     expect(mail.html).toContain("&ldquo;Hi, it&#39;s Alex &lt;b&gt;about&lt;/b&gt; the role. Call me back at [link removed]&nbsp;please.&rdquo;");
     expect(mail.html).not.toContain("evil.test");
-    expect(mail.html).toMatch(/<a [^>]*background:#ffffff;color:#0b5cc9;border:2px solid #b9c6da[^>]*>Listen</);
+    expect(mail.html).toMatch(/<a [^>]*background:#ffffff;color:#0b5cc9;border:2px solid #b9c6da[^>]*><img [^>]*icon-listen-blue\.png[^>]*>Listen</);
     expect(mail.html).not.toMatch(/background:#0b5cc9/);
-    expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-v\/1\/x#transcript"[^>]*>Read transcript</);
+    // The words are already in the email: no Read transcript button repeating them.
+    expect(mail.html).not.toContain(">Read transcript</a>");
+    expect(mail.text).not.toContain("Read transcript:");
+    expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-v\/1\/x#recording/);
     expect(mail.text).toContain('What they said:\n"Hi, it\'s Alex <b>about</b> the role.');
     expect(mail.html).toMatch(/<div style="display:none[^>]*>n8builds\.dev\. Voicemail: daily spending limit reached\. 30 s message\. &quot;Hi, it/);
     // What they said comes before the next step and its actions.
@@ -171,7 +179,8 @@ describe("voicemail email", () => {
     expect(mail.text).toContain("Alex Example\nCallback: (555) 555-0100 (Number verified by carrier)\n");
     // A call flagged as spam gets the number actions as buttons.
     expect(mail.html).toMatch(/border:2px solid #e8b4ae;[^"]*"><img src="https:\/\/hub\.example\.test\/brand\/icon-block-red\.png"[^>]*>Block<\/a>/);
-    // No transcript is wired in yet: no What they said block and no Read transcript button.
+    // VOICEMAIL_TRANSCRIPTION is off by default: no What they said block and no Read transcript button
+    // (test/transcribe.test.ts covers it switched on).
     expect(mail.html).not.toContain("What they said");
     expect(mail.html).not.toContain(">Read transcript</a>");
     const row = await env.DB.prepare("SELECT voicemail_emailed_at FROM calls WHERE call_session_id = 'sess-1'").first<{ voicemail_emailed_at: string | null }>();

@@ -40,7 +40,8 @@ import { copyRecording } from "./recordings";
 import { cancelRinging, decodeLegState, decodeWaitState, handleLegEvent, ringPlan, startRinging, type RingConfig, type RingDeps } from "./ring";
 import { detectSpamFlag, payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
-import { emailVoicemail } from "./voicemail";
+import { transcribeVoicemail, type SpeechToText } from "./transcribe";
+import { MIN_VOICEMAIL_SECONDS, emailVoicemail } from "./voicemail";
 
 export const VOICEMAIL_GREETING =
   "You've reached Nathan Watkins. Please leave a message after the tone.";
@@ -112,6 +113,11 @@ export interface EventDeps {
   hubUrl?: string;
   /** Human-first routing settings (RING_MODE and friends). */
   ring: RingConfig;
+  /**
+   * Voicemail transcripts (transcribe.ts): set only when VOICEMAIL_TRANSCRIPTION is "on". `waitMs` is how
+   * long the voicemail email waits for the words (default TRANSCRIPT_WAIT_MS).
+   */
+  transcription?: { speechToText: SpeechToText; waitMs?: number } | null;
   /** The clock, for quiet hours. Defaults to the real time. */
   now?: () => Date;
   /** Runs work after the event has been answered (`ctx.waitUntil`). It must never throw. */
@@ -462,20 +468,37 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
   }
   if (isVoicemail && callControlId) await hangUp(deps, callControlId, sessionId ?? callControlId);
 
-  // After the hangup, and after this event is answered: keep a copy of the audio, and tell the owner
-  // about a voicemail. Neither can delay or fail the call.
+  // After the hangup, and after this event is answered: keep a copy of the audio, transcribe a voicemail
+  // (when switched on) and tell the owner about it. None of them can delay or fail the call.
   if (sessionId) {
     const publicUrls = (p.public_recording_urls ?? {}) as { mp3?: unknown; wav?: unknown };
     const links = [urls.mp3, urls.wav, publicUrls.mp3, publicUrls.wav].map(str).filter((u): u is string => u !== null);
-    deps.background(
-      copyRecording({ db: deps.db, bucket: deps.bucket, client: deps.client, log: deps.log }, sessionId, links, str(p.recording_id)),
-    );
+    const copy = copyRecording({ db: deps.db, bucket: deps.bucket, client: deps.client, log: deps.log }, sessionId, links, str(p.recording_id));
+    deps.background(copy);
     if (isVoicemail) {
+      const recordingSecs = secondsBetween(startedAt, endedAt);
+      // The transcript reads the audio from R2 once the copy above is done. The email waits a few seconds
+      // for it at most; the call page shows it whenever it is stored.
+      const transcript =
+        deps.transcription && (recordingSecs === null || recordingSecs >= MIN_VOICEMAIL_SECONDS)
+          ? transcribeVoicemail({ db: deps.db, bucket: deps.bucket, speechToText: deps.transcription.speechToText, log: deps.log }, sessionId, copy)
+          : undefined;
+      if (transcript) deps.background(transcript);
       deps.background(
         emailVoicemail(
-          { db: deps.db, send: deps.sendMail, origin: deps.origin, linkSecret: deps.linkSecret, assistantName: deps.assistantName, hubUrl: deps.hubUrl, log: deps.log },
+          {
+            db: deps.db,
+            send: deps.sendMail,
+            origin: deps.origin,
+            linkSecret: deps.linkSecret,
+            assistantName: deps.assistantName,
+            hubUrl: deps.hubUrl,
+            log: deps.log,
+            transcriptWaitMs: deps.transcription?.waitMs,
+          },
           sessionId,
-          secondsBetween(startedAt, endedAt),
+          recordingSecs,
+          transcript,
         ),
       );
     }

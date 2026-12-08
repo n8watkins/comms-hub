@@ -22,6 +22,9 @@
     }
   ],
   "send_email": [{ "name": "EMAIL" }],
+  // Workers AI, for voicemail transcripts. The binding alone costs nothing: the Worker only calls it
+  // when VOICEMAIL_TRANSCRIPTION is "on" (see README, "Voicemail transcripts").
+  "ai": { "binding": "AI", "remote": true },
   // Plain values, not secrets; every one is listed in the README under "Configuration". Values are
   // strings because wrangler vars are text. A missing or unusable value falls back to its default.
   "vars": {
@@ -35,6 +38,10 @@
     // Human-first routing (see README, "Ringing the owner first"). `off` keeps today's behavior:
     // every call goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first.
     "RING_MODE": "off",
+    // Voicemail transcripts with Workers AI (Whisper): `on` writes what the caller said under each
+    // voicemail in the email and on the call page. It costs money once the daily free Workers AI
+    // allowance is used up (see README, "Voicemail transcripts"), so it stays `off` until switched on.
+    "VOICEMAIL_TRANSCRIPTION": "off",
     // Seconds each phone rings (5 to 45).
     "RING_APP_SECS": "15",
     "RING_CELL_SECS": "20",

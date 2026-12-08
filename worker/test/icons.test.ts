@@ -20,6 +20,8 @@ describe("icons", () => {
       "icon-listen-white.png",
       "icon-transcript-blue.png",
       "icon-transcript-white.png",
+      // The voicemail email's "What they said" title.
+      "icon-transcript-gray.png",
     ];
     for (const file of needed) expect([file, iconBytes(file) !== null]).toEqual([file, true]);
     for (const file of Object.keys(ICON_FILES)) expect(file).toMatch(/^icon-[a-z]+-(blue|red|gray|white)\.png$/);

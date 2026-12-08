@@ -212,10 +212,14 @@ export interface CallRow {
   /** The carrier's verdict on the caller's number (migration 0008); missing on rows read by older code. */
   caller_attestation?: string | null;
   caller_attestation_validated?: number | null;
+  /** The voicemail's words and their state (migration 0009, transcribe.ts); missing on rows read by older code. */
+  voicemail_transcript?: string | null;
+  voicemail_transcript_status?: string | null;
+  voicemail_transcript_at?: string | null;
 }
 
 const CALL_COLUMNS =
-  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated";
+  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated, voicemail_transcript, voicemail_transcript_status, voicemail_transcript_at";
 
 export async function getCall(db: D1Database, callSessionId: string): Promise<CallRow | null> {
   return db.prepare(`SELECT ${CALL_COLUMNS} FROM calls WHERE call_session_id = ?1`).bind(callSessionId).first<CallRow>();

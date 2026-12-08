@@ -12,6 +12,7 @@ import { clean } from "./summary";
 import { actionsProminent, blockOnly, fitWords, mediaButtons, renderCallEmail, type Email } from "./summaryemail";
 import { carrierWords, contactDetails, contactMatch } from "./summaryfields";
 import { lookupContact } from "./google/contacts";
+import { TRANSCRIPT_WAIT_MS, transcriptWithin } from "./transcribe";
 
 /** A recording shorter than this is silence or a hang-up: no email. */
 export const MIN_VOICEMAIL_SECONDS = 2;
@@ -89,8 +90,9 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const words = voicemailWords(t);
   const said = words !== "" ? noOrphan(`&ldquo;${escapeHtml(words)}&rdquo;`) : t?.status === "pending" ? noOrphan(escapeHtml(VOICEMAIL_PENDING)) : "";
   const saidText = words !== "" ? `"${words}"` : t?.status === "pending" ? VOICEMAIL_PENDING : "";
-  // Read transcript only when there is one to read.
-  const media = mediaButtons(ctx.viewUrl, { recording: true, transcript: words !== "" });
+  // Listen only: the words, when there are any, are already in "What they said" above, so a Read
+  // transcript button would only repeat them (and while they are pending, the panel says to listen).
+  const media = mediaButtons(ctx.viewUrl, { recording: true, transcript: false });
   // Why it was voicemail, when that says more than the outcome line already does.
   const reason = call.fallback_reason || call.screening === "flagged" ? voicemailReason(call, ctx.assistantName) : "";
 
@@ -144,6 +146,8 @@ export interface VoicemailDeps {
   hubUrl?: string;
   /** Pause between the two send attempts; tests pass an instant one. */
   sleep?: (ms: number) => Promise<void>;
+  /** How long to wait for the transcript before sending without it (default TRANSCRIPT_WAIT_MS). */
+  transcriptWaitMs?: number;
 }
 
 const RETRY_PAUSE_MS = 1000;
@@ -152,13 +156,23 @@ const RETRY_PAUSE_MS = 1000;
  * Emails the owner about a saved voicemail, exactly once per call. Nothing is sent for a recording
  * shorter than two seconds. Never throws: a failed send releases the claim and is logged, because
  * answering the event with 5xx would also send it to the failover Worker.
+ *
+ * `transcript` is the transcription started for the same event (transcribe.ts), when it is switched on.
+ * After the claim, the email waits for it at most `transcriptWaitMs`; a late one is shown as "not ready
+ * yet", and a failed one as nothing (Listen is always there).
  */
-export async function emailVoicemail(deps: VoicemailDeps, sessionId: string, recordingSecs: number | null): Promise<"emailed" | "skipped" | "duplicate" | "failed"> {
+export async function emailVoicemail(
+  deps: VoicemailDeps,
+  sessionId: string,
+  recordingSecs: number | null,
+  transcript?: Promise<VoicemailTranscript | null>,
+): Promise<"emailed" | "skipped" | "duplicate" | "failed"> {
   if (recordingSecs !== null && recordingSecs < MIN_VOICEMAIL_SECONDS) return "skipped";
   let claimed = false;
   try {
     claimed = await claimVoicemailEmail(deps.db, sessionId);
     if (!claimed) return "duplicate";
+    const words = await transcriptWithin(transcript, deps.transcriptWaitMs ?? TRANSCRIPT_WAIT_MS);
     const call = await getCall(deps.db, sessionId);
     if (!call) {
       await releaseVoicemailEmail(deps.db, sessionId);
@@ -177,6 +191,7 @@ export async function emailVoicemail(deps: VoicemailDeps, sessionId: string, rec
       historyUrl: hubCallUrl(deps.hubUrl, sessionId),
       assistantName: deps.assistantName,
       assetOrigin: deps.origin,
+      voicemailTranscript: words,
     });
     try {
       await deps.send(email);

@@ -4,6 +4,7 @@
 
 import { limitConfigValid } from "./limits";
 import { ringConfigValid } from "./ring";
+import { transcriptionOn } from "./transcribe";
 
 const encoder = new TextEncoder();
 
@@ -21,6 +22,7 @@ export const MIGRATION_PROBES = [
   "SELECT 1 FROM voicemail_numbers LIMIT 1", // 0008
   "SELECT caller_attestation, caller_attestation_validated FROM calls LIMIT 1", // 0008
   "SELECT job_title, callback_phone FROM contact_suggestions LIMIT 1", // 0008
+  "SELECT voicemail_transcript, voicemail_transcript_status, voicemail_transcript_at FROM calls LIMIT 1", // 0009
 ] as const;
 
 /** Compares two strings in constant time by comparing their SHA-256 digests. */
@@ -62,6 +64,8 @@ export async function handleDeepHealth(request: Request, env: Env): Promise<Resp
     limits_config: limitConfigValid(env),
     // Human-first routing: the variables are usable and the mode's phones have their secrets.
     ring_config: ringConfigValid(env),
+    // Voicemail transcripts: off, or on with the Workers AI binding present.
+    transcription_config: !transcriptionOn(env.VOICEMAIL_TRANSCRIPTION) || typeof (env.AI as { run?: unknown } | undefined)?.run === "function",
   };
   for (const name of REQUIRED_SECRETS) checks[name] = typeof env[name] === "string" && env[name].length > 0;
   const ok = Object.values(checks).every(Boolean);

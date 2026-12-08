@@ -1,0 +1,119 @@
+/* Design tokens. Every color in the app comes from here, in a light and a dark set.
+   - neutrals (bg, surface, card, line, ink 1 to 3): everything at rest. The neutrals lean to the navy of
+     the n8builds.dev monogram, so the brand mark sits in the app without a frame.
+   - one accent, the monogram's blue: what is new, selected or the main action (Confirm, Call back).
+   - one danger: what is flagged, destructive or failing (Decline, Hang up, Block, flags, errors).
+   - green for Answer and the keypad's Call, as on every phone (the owner asked after round 5).
+   - one small set of icon colors, one per kind of call (the owner asked for them after round 4). They
+     color only the kind icon, never a row, card or border. A blocked call's icon uses the danger color.
+   The contrast of every token on every surface it is used on is checked in src/styles/tokens.test.ts. */
+
+@font-face {
+  font-family: "Recursive Hub";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 1000;
+  /* Recursive, Copyright 2019 The Recursive Project Authors (github.com/arrowtype/recursive), SIL Open
+     Font License 1.1 (worker/web/LICENSES/Recursive-OFL.txt). Latin subset with the weight and MONO axes,
+     bundled with the app. */
+  src: url("../../node_modules/@fontsource-variable/recursive/files/recursive-latin-mono-normal.woff2") format("woff2-variations");
+}
+
+:root {
+  color-scheme: light;
+  --font: "Recursive Hub", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --bg: #f2f5f9;
+  --surface: #f8fafc;
+  --card: #ffffff;
+  --line: #dde4ec;
+  --line-strong: #c2ccd8;
+  --ink: #0b1a33;
+  --ink-2: #3a4a63;
+  --ink-3: #56657c;
+
+  --accent: #0a63c2;
+  --accent-ink: #ffffff;
+  --accent-soft: #e1edfb;
+  --focus: #0a63c2;
+
+  --danger: #b42318;
+  --danger-soft: #fce6e3;
+  /* Solid danger for filled buttons (Decline, Hang up) with white text. */
+  --danger-fill: #c62f22;
+
+  --call-bar: #0b1a33;
+  --call-bar-ink: #eef3f9;
+  /* Answer: green with white text, the same in both themes. */
+  --answer: #15803d;
+
+  /* Kind icons: Hazel took it, you answered, voicemail, missed, silent. */
+  --kind-assistant: #6b46d6;
+  --kind-human: #167445;
+  --kind-voicemail: #0c707a;
+  --kind-missed: #a85400;
+  --kind-silent: #5f6b80;
+
+  --shadow-pop: 0 1px 2px rgb(11 26 51 / 0.08), 0 12px 32px rgb(11 26 51 / 0.14);
+  --scrim: rgb(6 14 28 / 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #070d19;
+    --surface: #0b1424;
+    --card: #111c30;
+    --line: #1f2c44;
+    --line-strong: #2e3e5a;
+    --ink: #e8eef6;
+    --ink-2: #b6c2d3;
+    --ink-3: #8f9db3;
+    --accent: #4db5ff;
+    --accent-ink: #041325;
+    --accent-soft: #10284a;
+    --focus: #4db5ff;
+    --danger: #ff8d82;
+    --danger-soft: #3b1619;
+    --danger-fill: #d4372b;
+    --call-bar: #e8eef6;
+    --call-bar-ink: #070d19;
+    --answer: #15803d;
+    --kind-assistant: #b7a4ff;
+    --kind-human: #5fd393;
+    --kind-voicemail: #4fd0da;
+    --kind-missed: #f5a64a;
+    --kind-silent: #9aa6ba;
+    --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 14px 36px rgb(0 0 0 / 0.5);
+    --scrim: rgb(0 0 0 / 0.55);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #070d19;
+  --surface: #0b1424;
+  --card: #111c30;
+  --line: #1f2c44;
+  --line-strong: #2e3e5a;
+  --ink: #e8eef6;
+  --ink-2: #b6c2d3;
+  --ink-3: #8f9db3;
+  --accent: #4db5ff;
+  --accent-ink: #041325;
+  --accent-soft: #10284a;
+  --focus: #4db5ff;
+  --danger: #ff8d82;
+  --danger-soft: #3b1619;
+  --danger-fill: #d4372b;
+  --call-bar: #e8eef6;
+  --call-bar-ink: #070d19;
+  --answer: #15803d;
+  --kind-assistant: #b7a4ff;
+  --kind-human: #5fd393;
+  --kind-voicemail: #4fd0da;
+  --kind-missed: #f5a64a;
+  --kind-silent: #9aa6ba;
+  --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 14px 36px rgb(0 0 0 / 0.5);
+  --scrim: rgb(0 0 0 / 0.55);
+}

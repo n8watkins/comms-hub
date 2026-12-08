@@ -1,0 +1,153 @@
+// How the app talks to the owner API. The real client calls /api on the same origin; the preview build
+// swaps in an in-memory copy of a recorded dataset (fake.ts) with the same interface.
+
+import {
+  ApiError,
+  type BlockedNumber,
+  type Booking,
+  type CallDetail,
+  type ContactInfo,
+  type CallFilter,
+  type CallPage,
+  type CallingToken,
+  type Device,
+  type LineStatus,
+  type Session,
+} from "./types";
+
+export interface Api {
+  session(): Promise<Session>;
+  status(): Promise<LineStatus>;
+  calls(filter: CallFilter, cursor?: string | null): Promise<CallPage>;
+  call(id: string): Promise<CallDetail>;
+  /** The URL an <audio> element plays for a call. */
+  audioUrl(id: string): string;
+  blocked(): Promise<BlockedNumber[]>;
+  block(number: string, note?: string): Promise<BlockedNumber | null>;
+  unblock(number: string): Promise<void>;
+  devices(): Promise<Device[]>;
+  createDevice(name: string): Promise<{ device: Device; token: string }>;
+  revokeDevice(id: string): Promise<void>;
+  callingToken(): Promise<CallingToken>;
+  // -- Planned endpoints. Until the Worker has them, reads answer `null` ("not available on this
+  //    server") and the app hides what depends on them; writes fail with a plain sentence.
+  /** Meetings: holds still waiting for the owner's decision and confirmed meetings still to come, soonest first. */
+  bookings(): Promise<Booking[] | null>;
+  decideBooking(id: string, decision: "confirm" | "decline"): Promise<Booking>;
+  /** Saves the caller of a call to Google Contacts from that call's suggestion. */
+  saveContact(callId: string): Promise<ContactInfo>;
+  /** Marks a call as seen, so it stops counting as new. */
+  markSeen(callId: string): Promise<void>;
+  /**
+   * The voicemail list: numbers that skip the assistant and go straight to voicemail (voicemail_numbers,
+   * migration 0008). Adding a number takes it off the block list, as the Worker's own links do.
+   */
+  voicemailList(): Promise<BlockedNumber[] | null>;
+  addToVoicemailList(number: string, note?: string): Promise<void>;
+  removeFromVoicemailList(number: string): Promise<void>;
+}
+
+const NOT_YET = "This server does not support that yet. Nothing was changed.";
+
+/** A read of a planned endpoint: a 404 means the Worker does not have it yet. */
+async function planned<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return null;
+    throw error;
+  }
+}
+
+/** A write to a planned endpoint: a 404 becomes a sentence the owner can act on. */
+async function plannedWrite<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) throw new ApiError(error.status, "not_supported", NOT_YET);
+    throw error;
+  }
+}
+
+const TIMEOUT_MS = 15_000;
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      // Cloudflare Access answers an expired session with a redirect to its sign-in page. Following it
+      // from a script fails, so it is caught here and shown as "signed out" instead.
+      redirect: "manual",
+      credentials: "same-origin",
+      headers: { accept: "application/json", ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers },
+      signal: init.signal ?? AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") throw new ApiError(0, "timeout", "The server took too long to answer.");
+    throw new ApiError(0, "network", "The server could not be reached.");
+  }
+  if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+    throw new ApiError(401, "signed_out", "Your sign-in has ended.");
+  }
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = text === "" ? null : JSON.parse(text);
+  } catch {
+    // Not JSON: an Access page or a proxy error. Handled below by status.
+  }
+  if (!response.ok) {
+    const err = (body as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(response.status, err?.code ?? "http_error", err?.message ?? `The server answered ${response.status}.`);
+  }
+  if (body === null) throw new ApiError(response.status, "bad_response", "The server sent an unexpected answer.");
+  return body as T;
+}
+
+const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
+
+export const httpApi: Api = {
+  session: () => request<Session>("/api/session"),
+  status: async () => (await request<{ status: LineStatus }>("/api/status")).status,
+  calls: (filter, cursor) => {
+    const q = new URLSearchParams({ filter });
+    if (cursor) q.set("cursor", cursor);
+    return request<CallPage>(`/api/calls?${q.toString()}`);
+  },
+  call: async (id) => (await request<{ call: CallDetail }>(`/api/calls/${encodeURIComponent(id)}`)).call,
+  audioUrl: (id) => `/api/calls/${encodeURIComponent(id)}/audio`,
+  blocked: async () => (await request<{ blocked: BlockedNumber[] }>("/api/blocked")).blocked,
+  block: async (number, note) => (await request<{ blocked: BlockedNumber | null }>("/api/blocked", { method: "POST", ...json({ number, note }) })).blocked,
+  unblock: async (number) => {
+    try {
+      await request<void>(`/api/blocked/${encodeURIComponent(number)}`, { method: "DELETE" });
+    } catch (error) {
+      // Already unblocked elsewhere (another device): the result is the same.
+      if (error instanceof ApiError && error.status === 404) return;
+      throw error;
+    }
+  },
+  devices: async () => (await request<{ devices: Device[] }>("/api/devices")).devices,
+  createDevice: (name) => request<{ device: Device; token: string }>("/api/devices", { method: "POST", ...json({ name }) }),
+  revokeDevice: async (id) => {
+    await request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+  callingToken: () => request<CallingToken>("/api/calling/token", { method: "POST" }),
+  bookings: () => planned(async () => (await request<{ bookings: Booking[] }>("/api/bookings?upcoming=1")).bookings),
+  decideBooking: (id, decision) =>
+    plannedWrite(async () => (await request<{ booking: Booking }>(`/api/bookings/${encodeURIComponent(id)}/${decision}`, { method: "POST" })).booking),
+  saveContact: (callId) =>
+    plannedWrite(async () => (await request<{ contact: ContactInfo }>(`/api/calls/${encodeURIComponent(callId)}/contact`, { method: "POST" })).contact),
+  markSeen: async (callId) => {
+    // An older Worker has no unread state; there is nothing to mark.
+    await planned(() => request<void>(`/api/calls/${encodeURIComponent(callId)}/seen`, { method: "POST" }));
+  },
+  voicemailList: () => planned(async () => (await request<{ numbers: BlockedNumber[] }>("/api/voicemail-list")).numbers),
+  addToVoicemailList: (number, note) =>
+    plannedWrite(async () => {
+      await request<unknown>("/api/voicemail-list", { method: "POST", ...json({ number, note }) });
+    }),
+  removeFromVoicemailList: (number) => plannedWrite(() => request<void>(`/api/voicemail-list/${encodeURIComponent(number)}`, { method: "DELETE" })),
+};

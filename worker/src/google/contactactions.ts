@@ -106,30 +106,41 @@ export interface ContactActionDeps {
   log: (event: string, data?: Record<string, unknown>) => void;
 }
 
-export async function handleContactLink(request: Request, deps: ContactActionDeps, action: "save-contact" | "add-email", id: string): Promise<Response> {
-  const row = await deps.db
-    .prepare("SELECT id, kind, phone, name, organization, email, resource_name, status, job_title, callback_phone FROM contact_suggestions WHERE id = ?1")
-    .bind(id)
+const SUGGESTION_COLUMNS = "id, kind, phone, name, organization, email, resource_name, status, job_title, callback_phone";
+
+export async function getSuggestion(db: D1Database, id: string): Promise<SuggestionRow | null> {
+  return db.prepare(`SELECT ${SUGGESTION_COLUMNS} FROM contact_suggestions WHERE id = ?1`).bind(id).first<SuggestionRow>();
+}
+
+/** How long after a call its summary email (which makes the suggestion) may still arrive. */
+export const SUGGESTION_WINDOW_MS = 3 * 3_600_000;
+
+/**
+ * The suggestion made for one call. A suggestion stores the caller's number, not the call, and is made
+ * when the summary email is composed, shortly after the call; so it is the newest one for that number made
+ * within SUGGESTION_WINDOW_MS after the call arrived.
+ */
+export async function suggestionForCall(db: D1Database, phone: string | null, receivedAt: string): Promise<SuggestionRow | null> {
+  const start = Date.parse(receivedAt);
+  if (!phone || Number.isNaN(start)) return null;
+  return db
+    .prepare(`SELECT ${SUGGESTION_COLUMNS} FROM contact_suggestions WHERE phone = ?1 AND created_at >= ?2 AND created_at < ?3 ORDER BY created_at DESC LIMIT 1`)
+    .bind(phone, new Date(start).toISOString(), new Date(start + SUGGESTION_WINDOW_MS).toISOString())
     .first<SuggestionRow>();
-  const label = action === "save-contact" ? "Save contact" : "Add email";
-  if (!row || (action === "save-contact") !== (row.kind === "new")) return simplePage(404, "Not found", "This suggestion does not exist. Nothing was changed.", undefined, label);
-  // A new contact lists exactly what is saved; adding an email shows the contact and the address.
-  const panelHtml =
-    row.kind === "new" ? fieldsPanel(savedFields(row, deps.labelName)) : fieldsPanel([["Contact", row.name], ["Phone", formatPhone(row.phone)], ["New email", row.email ?? ""]].filter((r): r is [string, string] => r[1] !== ""));
-  const result = (status: number, title: string, tone: Tone, message: string): Response =>
-    ownerPage(status, { title, body: `${kicker(label)}${outcome(title, tone)}${panelHtml}${note(message)}` });
-  if (row.status === "done") return result(200, "Already saved", "neutral", "Nothing more was done.");
-  if (request.method === "GET") {
-    const detail = row.kind === "new" ? "A new Google contact with exactly these details. Nothing is saved until you press the button." : "The email given on the call is added to this contact. Existing details are kept.";
-    const question = row.kind === "new" ? "Save this contact?" : "Add this email?";
-    return ownerPage(200, {
-      title: question,
-      body: `${kicker(label)}<h1>${escapeHtml(question)}</h1>${panelHtml}${note(detail)}${postButton(new URL(request.url).pathname, row.kind === "new" ? "Save contact" : "Add email", "primary", {}, row.kind === "new" ? "contactadd" : "email")}`,
-    });
-  }
-  if (!deps.google) return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, label);
-  const claim = await deps.db.prepare("UPDATE contact_suggestions SET status = 'claimed' WHERE id = ?1 AND status = 'open'").bind(id).run();
-  if (claim.meta.changes !== 1) return result(200, "Already in progress", "neutral", "This is already being saved. Check your contacts in a minute.");
+}
+
+/**
+ * What acting on a suggestion came to. The signed links (handleContactLink) and the owner API
+ * (api/owner.ts) both act through runSuggestion and only word the outcome differently.
+ */
+export type SuggestionOutcome = "done" | "already" | "in_progress" | "no_google" | "failed";
+
+/** Saves the new contact, or adds the email to the known one, once. */
+export async function runSuggestion(deps: ContactActionDeps, row: SuggestionRow): Promise<SuggestionOutcome> {
+  if (row.status === "done") return "already";
+  if (!deps.google) return "no_google";
+  const claim = await deps.db.prepare("UPDATE contact_suggestions SET status = 'claimed' WHERE id = ?1 AND status = 'open'").bind(row.id).run();
+  if (claim.meta.changes !== 1) return "in_progress";
   try {
     if (row.kind === "new") {
       const resource = await createContact(deps.google, {
@@ -154,10 +165,42 @@ export async function handleContactLink(request: Request, deps: ContactActionDep
       await deps.db.prepare("UPDATE contacts_cache SET email = ?2 WHERE phone = ?1").bind(row.phone, row.email).run();
     }
   } catch (error) {
-    await deps.db.prepare("UPDATE contact_suggestions SET status = 'open' WHERE id = ?1 AND status = 'claimed'").bind(id).run();
-    deps.log("contact_action_failed", { id, message: String(error) });
-    return result(502, "Not saved", "warn", "Google did not accept the change, so nothing was saved. Try the link again in a minute.");
+    await deps.db.prepare("UPDATE contact_suggestions SET status = 'open' WHERE id = ?1 AND status = 'claimed'").bind(row.id).run();
+    deps.log("contact_action_failed", { id: row.id, message: String(error) });
+    return "failed";
   }
-  await deps.db.prepare("UPDATE contact_suggestions SET status = 'done' WHERE id = ?1").bind(id).run();
-  return result(200, "Saved", "ok", row.kind === "new" ? `Saved to your Google contacts with the label ${deps.labelName}.` : `The email was added to ${row.name}.`);
+  await deps.db.prepare("UPDATE contact_suggestions SET status = 'done' WHERE id = ?1").bind(row.id).run();
+  return "done";
+}
+
+export async function handleContactLink(request: Request, deps: ContactActionDeps, action: "save-contact" | "add-email", id: string): Promise<Response> {
+  const row = await getSuggestion(deps.db, id);
+  const label = action === "save-contact" ? "Save contact" : "Add email";
+  if (!row || (action === "save-contact") !== (row.kind === "new")) return simplePage(404, "Not found", "This suggestion does not exist. Nothing was changed.", undefined, label);
+  // A new contact lists exactly what is saved; adding an email shows the contact and the address.
+  const panelHtml =
+    row.kind === "new" ? fieldsPanel(savedFields(row, deps.labelName)) : fieldsPanel([["Contact", row.name], ["Phone", formatPhone(row.phone)], ["New email", row.email ?? ""]].filter((r): r is [string, string] => r[1] !== ""));
+  const result = (status: number, title: string, tone: Tone, message: string): Response =>
+    ownerPage(status, { title, body: `${kicker(label)}${outcome(title, tone)}${panelHtml}${note(message)}` });
+  if (row.status === "done") return result(200, "Already saved", "neutral", "Nothing more was done.");
+  if (request.method === "GET") {
+    const detail = row.kind === "new" ? "A new Google contact with exactly these details. Nothing is saved until you press the button." : "The email given on the call is added to this contact. Existing details are kept.";
+    const question = row.kind === "new" ? "Save this contact?" : "Add this email?";
+    return ownerPage(200, {
+      title: question,
+      body: `${kicker(label)}<h1>${escapeHtml(question)}</h1>${panelHtml}${note(detail)}${postButton(new URL(request.url).pathname, row.kind === "new" ? "Save contact" : "Add email", "primary", {}, row.kind === "new" ? "contactadd" : "email")}`,
+    });
+  }
+  switch (await runSuggestion(deps, row)) {
+    case "already":
+      return result(200, "Already saved", "neutral", "Nothing more was done.");
+    case "no_google":
+      return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, label);
+    case "in_progress":
+      return result(200, "Already in progress", "neutral", "This is already being saved. Check your contacts in a minute.");
+    case "failed":
+      return result(502, "Not saved", "warn", "Google did not accept the change, so nothing was saved. Try the link again in a minute.");
+    case "done":
+      return result(200, "Saved", "ok", row.kind === "new" ? `Saved to your Google contacts with the label ${deps.labelName}.` : `The email was added to ${row.name}.`);
+  }
 }

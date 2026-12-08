@@ -13,13 +13,17 @@
   },
   "telephony_settings": {
     "time_limit_secs": 360,
-    "user_idle_reply_secs": 5,
+    "user_idle_reply_secs": 8,
     "user_idle_timeout_secs": 25,
     "recording_settings": {
       "enabled": true,
       "channels": "dual",
       "format": "mp3"
     }
+  },
+  "interruption_settings": {
+    "enable": true,
+    "disable_greeting_interruption": true
   },
   "tools": [
     {

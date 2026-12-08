@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair, type JWTVerifyGetKey } from "jose";
 import { createWorker } from "../src/index";
 import { createTelnyxClient } from "../src/telnyx";
+import type { FakeGoogle } from "./googlefake";
 import { FakeTelnyx, makeEnv, makeKeys, resetDb } from "./helpers";
 
 export const TEAM = "https://example-team.cloudflareaccess.com";
@@ -73,7 +74,8 @@ export interface ApiHarness {
   raw: (path: string, init?: RequestInit) => Promise<Response>;
 }
 
-export async function makeHarness(vars: Record<string, string> = {}): Promise<ApiHarness> {
+/** `google`: a fake Google the Worker talks to as if it were connected; without it, Google is not connected. */
+export async function makeHarness(vars: Record<string, string> = {}, opts: { google?: FakeGoogle } = {}): Promise<ApiHarness> {
   await resetDb();
   await env.DB.prepare("DELETE FROM device_tokens").run();
   await env.DB.prepare("DELETE FROM insight_flags").run();
@@ -99,6 +101,7 @@ export async function makeHarness(vars: Record<string, string> = {}): Promise<Ap
     fetch: fakeFetch,
     accessKeys: access.keys,
     googleKeys: google.keys,
+    makeGoogle: () => opts.google?.client() ?? null,
   });
   const raw = (path: string, init: RequestInit = {}) => worker.fetch(new Request(`${ORIGIN}${path}`, init), testEnv);
   Object.assign(harness, {
@@ -137,15 +140,16 @@ export interface SeedCall {
   flags?: string[];
   recording?: "stored" | "pending";
   transcript?: Array<[string, string]>;
+  controlId?: string;
 }
 
 export async function seedCall(c: SeedCall): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO calls (call_session_id, from_number, to_number, direction, started_at, received_at, route, status, answered_at,
-                        duration_secs, fallback_reason, caller_name, updated_at, screening)
-     VALUES (?1, ?2, '+15555550199', 'incoming', ?3, ?3, ?4, 'completed', ?5, ?6, ?7, ?8, ?3, 'clear')`,
+                        duration_secs, fallback_reason, caller_name, updated_at, screening, call_control_id)
+     VALUES (?1, ?2, '+15555550199', 'incoming', ?3, ?3, ?4, 'completed', ?5, ?6, ?7, ?8, ?3, 'clear', ?9)`,
   )
-    .bind(c.id, c.from ?? "+15555550100", c.receivedAt, c.route ?? null, c.answered === false ? null : c.receivedAt, c.duration ?? 60, c.fallback ?? null, c.callerName ?? null)
+    .bind(c.id, c.from ?? "+15555550100", c.receivedAt, c.route ?? null, c.answered === false ? null : c.receivedAt, c.duration ?? 60, c.fallback ?? null, c.callerName ?? null, c.controlId ?? null)
     .run();
   if (c.summary) {
     await env.DB.prepare(

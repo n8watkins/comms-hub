@@ -36,10 +36,12 @@ test("lists the calls from the server and opens one", async ({ page }) => {
 });
 
 test("plays a voicemail through the authenticated audio route", async ({ page }) => {
+  // The player preloads the metadata, so the first audio request may come before the tap or after it:
+  // the wait starts before the page loads, so either way it is caught.
+  const audio = page.waitForResponse((r) => r.url().includes("/api/calls/demo-0002-voicemail/audio"));
   await page.goto("/voicemail");
   const play = page.getByRole("button", { name: "Play voicemail from Dana Fictive" });
   await expect(play).toBeVisible();
-  const audio = page.waitForResponse((r) => r.url().includes("/api/calls/demo-0002-voicemail/audio"));
   await play.click();
   const response = await audio;
   expect([200, 206]).toContain(response.status());

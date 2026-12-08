@@ -8,7 +8,7 @@
 import { getTranscript } from "../calls";
 import { suggestionForCall } from "../google/contactactions";
 import { formatPhone } from "../phone";
-import { MAX_TRANSCRIPT_CHARS } from "../transcribe";
+import { MAX_TRANSCRIPT_CHARS, voicemailTranscriptOf } from "../transcribe";
 import { bookingsByCall, type Booking } from "./meetings";
 import { clean } from "../summary";
 import {
@@ -120,6 +120,7 @@ interface Row {
   caller_attestation_validated: number | null;
   voicemail_transcript: string | null;
   voicemail_transcript_status: string | null;
+  voicemail_transcript_at: string | null;
   seen_at: string | null;
   contact_name: string | null;
   contact_organization: string | null;
@@ -144,7 +145,7 @@ const SELECT = `
 SELECT c.call_session_id, c.from_number, c.to_number, c.caller_name, c.received_at, c.started_at, c.answered_at,
        c.duration_secs, c.recording_secs, c.screening, c.route, c.fallback_reason,
        c.call_control_id, c.answered_by, c.caller_attestation, c.caller_attestation_validated,
-       c.voicemail_transcript, c.voicemail_transcript_status, c.seen_at,
+       c.voicemail_transcript, c.voicemail_transcript_status, c.voicemail_transcript_at, c.seen_at,
        (SELECT i.summary_json FROM insights i WHERE i.call_session_id = c.call_session_id ORDER BY i.received_at DESC LIMIT 1) AS summary_json,
        r.call_session_id AS rec_row, r.stored_at AS rec_stored_at,
        cc.display_name AS contact_name, cc.organization AS contact_organization, cc.is_personal AS contact_personal
@@ -200,6 +201,12 @@ const orNull = (value: string): string | null => (value === "" ? null : value);
 
 const ATTESTATIONS = new Set(["A", "B", "C"]);
 
+/** The voicemail's words once they are ready (voicemailTranscriptOf, as the emails and call page read them). */
+function transcriptText(row: Row): string | null {
+  const transcript = voicemailTranscriptOf(row);
+  return transcript?.status === "ready" ? orNull(clean(transcript.text, MAX_TRANSCRIPT_CHARS)) : null;
+}
+
 function contactOf(row: Row): ContactInfo | null {
   const name = orNull(clean(row.contact_name, 100));
   return name ? { name, organization: orNull(clean(row.contact_organization, 100)), personal: row.contact_personal === 1 } : null;
@@ -232,7 +239,7 @@ function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null
     seen: row.seen_at !== null || row.answered_by !== null,
     callerAttestation: row.caller_attestation !== null && ATTESTATIONS.has(row.caller_attestation) ? row.caller_attestation : null,
     callerAttestationValidated: row.caller_attestation_validated === null ? null : row.caller_attestation_validated === 1,
-    voicemailTranscript: row.voicemail_transcript_status === "ready" ? orNull(clean(row.voicemail_transcript, MAX_TRANSCRIPT_CHARS)) : null,
+    voicemailTranscript: transcriptText(row),
   };
 }
 

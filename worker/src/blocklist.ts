@@ -133,6 +133,7 @@ export async function numberActions(origin: string, secret: string, number: stri
 // -- Pages ------------------------------------------------------------------------------------
 
 const MAX_FORM_BYTES = 4096;
+const PAGE_LABEL = "Block list";
 
 const PAGE_LABEL: Record<LinkAction, string> = { block: "Block list", unblock: "Block list", voicemail: "Voicemail list", unvoicemail: "Voicemail list" };
 

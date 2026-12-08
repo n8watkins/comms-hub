@@ -3,6 +3,22 @@
 
 import { createHash } from "node:crypto";
 import { BLOCKED, CALLS, DEVICES, LINE } from "./dataset.mjs";
+
+/**
+ * What the owner API adds to the calls (migrations 0005 to 0010): contacts, a meeting hold, a Save
+ * contact suggestion, the carrier's verdict and a voicemail's words. Fictional, like the rest.
+ */
+const EXTRAS = {
+  calls: [
+    { id: "demo-0001-recruiter", attestation: "A" },
+    { id: "demo-0002-voicemail", transcript: "Hi, it is Dana. Call me back about the website when you can. Thanks." },
+  ],
+  contacts: [{ phone: "+19495550121", resource: "people/demo-marco", name: "Marco Example", organization: "Example Co", personal: false }],
+  bookings: [
+    { id: "bk-e2e-1", status: "pending", kind: "call", callId: "demo-0001-recruiter", startsInHours: 50, guestName: "Priya Sample", guestEmail: "priya@example.test", reason: "Screening call about a contract role" },
+  ],
+  suggestions: [{ id: "sg-e2e-1", callId: "demo-0008-meetup", name: "Jordan Placeholder", organization: "Example Meetup" }],
+};
 import { fakeVoiceWav } from "./wav.mjs";
 
 /** @param {unknown} v */
@@ -58,6 +74,38 @@ export function buildSeed(now, opts = {}) {
          VALUES (${[c.id, `rec-${c.id}`, key, wav.byteLength, "audio/wav", ended, 1, ended].map(sql).join(", ")});`,
       );
     }
+  }
+  // Every call is seen except two, so the new marks have something to show.
+  out.push(`UPDATE calls SET seen_at = received_at WHERE call_session_id NOT IN ('demo-0002-voicemail', 'demo-0004-missed');`);
+  for (const e of EXTRAS.calls) {
+    out.push(
+      `UPDATE calls SET caller_attestation = ${sql(e.attestation ?? null)}, caller_attestation_validated = ${sql(e.attestation ? 1 : null)},
+         voicemail_transcript = ${sql(e.transcript ?? null)}, voicemail_transcript_status = ${sql(e.transcript ? "ready" : null)}, voicemail_transcript_at = ${sql(e.transcript ? at(now, 1) : null)}
+       WHERE call_session_id = ${sql(e.id)};`,
+    );
+  }
+  for (const c of EXTRAS.contacts) {
+    out.push(
+      `INSERT INTO contacts_cache (phone, resource_name, display_name, first_name, organization, email, is_personal, refreshed_at)
+       VALUES (${[c.phone, c.resource, c.name, c.name.split(" ")[0], c.organization, null, c.personal ? 1 : 0, at(now, 30)].map(sql).join(", ")});`,
+    );
+  }
+  for (const b of EXTRAS.bookings) {
+    const call = CALLS.find((c) => c.id === b.callId);
+    const start = new Date(now.getTime() + b.startsInHours * 3_600_000);
+    out.push(
+      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at, expires_at)
+       VALUES (${[b.id, b.status, b.kind, start.toISOString(), new Date(start.getTime() + 30 * 60_000).toISOString(), call?.from ?? null, `v3:${b.callId}`, b.guestName, b.guestEmail, 1, b.reason, null, at(now, call?.minutesAgo ?? 0), new Date(now.getTime() + 20 * 3_600_000).toISOString()].map(sql).join(", ")});`,
+    );
+  }
+  for (const s of EXTRAS.suggestions) {
+    const call = CALLS.find((c) => c.id === s.callId);
+    if (!call) continue;
+    // Made when the summary email went out, a minute after the call.
+    out.push(
+      `INSERT INTO contact_suggestions (id, kind, phone, name, organization, email, resource_name, status, created_at, job_title, callback_phone)
+       VALUES (${[s.id, "new", call.from, s.name, s.organization, null, null, "open", at(now, call.minutesAgo - 1), null, null].map(sql).join(", ")});`,
+    );
   }
   for (const b of BLOCKED) {
     out.push(`INSERT INTO blocked_numbers (number, note, created_at) VALUES (${[b.number, b.note, at(now, b.minutesAgo)].map(sql).join(", ")});`);

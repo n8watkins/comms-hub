@@ -90,7 +90,7 @@ After changing `wrangler.jsonc`, run `npm run types`.
 
 ## Deploy
 
-Deploy the main Worker first (see `../worker/README.md`), because this Worker's deep check needs `/health/deep` and migration 0002.
+Deploy the main Worker first (see "Deploy the whole batch" in `../worker/README.md`), because this Worker's deep check needs `/health/deep`, which reports `migrations` false until migrations 0002 to 0006 are all applied.
 
 1. Create the KV namespace: `npx wrangler kv namespace create comms-hub-failover-state`.
    Put the printed id into `wrangler.jsonc`.

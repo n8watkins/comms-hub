@@ -45,4 +45,42 @@ describe("createTelnyxClient", () => {
     expect((error as TelnyxCommandError).retryable).toBe(true);
     expect((error as TelnyxCommandError).status).toBeNull();
   });
+
+  it("dials with the command_id and returns the new leg's ids", async () => {
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+    const client = createTelnyxClient({
+      apiKey: "k",
+      fetch: (input, init) => {
+        calls.push({ url: typeof input === "string" ? input : "unexpected", method: init?.method ?? "GET", body: JSON.parse(typeof init?.body === "string" ? init.body : "null") });
+        return Promise.resolve(new Response(JSON.stringify({ data: { call_control_id: "v3:new", call_leg_id: "leg", call_session_id: "sess" } }), { status: 200 }));
+      },
+    });
+    expect(await client.dial({ to: "+15555550123" }, "ring-cell-1")).toEqual({ callControlId: "v3:new", callLegId: "leg", callSessionId: "sess" });
+    expect(calls).toEqual([{ url: "https://api.telnyx.com/v2/calls", method: "POST", body: { to: "+15555550123", command_id: "ring-cell-1" } }]);
+  });
+
+  it("counts a dial answer without a call control id as a failure", async () => {
+    const client = createTelnyxClient({ apiKey: "k", fetch: () => Promise.resolve(new Response('{"data":{}}', { status: 200 })) });
+    const error = await client.dial({}, "id").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TelnyxCommandError);
+    expect((error as TelnyxCommandError).retryable).toBe(false);
+  });
+
+  it("updates client_state with PUT, and reads whether a call is alive (404 means gone)", async () => {
+    const seen: string[] = [];
+    const answer = (status: number, body: string) =>
+      createTelnyxClient({
+        apiKey: "k",
+        fetch: (input, init) => {
+          seen.push(`${init?.method ?? "GET"} ${typeof input === "string" ? input : "unexpected"}`);
+          return Promise.resolve(new Response(body, { status }));
+        },
+      });
+    await answer(200, "{}").updateClientState("v3:a", "c3RhdGU=");
+    expect(seen).toEqual(["PUT https://api.telnyx.com/v2/calls/v3%3Aa/actions/client_state_update"]);
+    expect(await answer(200, '{"data":{"is_alive":true}}').isAlive("v3:a")).toBe(true);
+    expect(await answer(200, '{"data":{"is_alive":false}}').isAlive("v3:a")).toBe(false);
+    expect(await answer(404, "{}").isAlive("v3:a")).toBe(false);
+    await expect(answer(503, "{}").isAlive("v3:a")).rejects.toBeInstanceOf(TelnyxCommandError);
+  });
 });

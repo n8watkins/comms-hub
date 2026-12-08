@@ -98,13 +98,19 @@ describe("POST /telnyx/events", () => {
     expect(telnyx.last("hangup")?.body.command_id).toBe("failover-hangup-sess-1");
   });
 
+  it("hangs up when the assistant stops, so the caller is not left on an open line", async () => {
+    const res = await send(callEvent("call.conversation.ended", { reason: "timeout" }));
+    expect(await res.text()).toBe("hung_up");
+    expect(telnyx.actions()).toEqual(["hangup"]);
+  });
+
   it("ignores a speak that is not the apology, and every other event, with 200", async () => {
     const events = [
       callEvent("call.speak.ended", { client_state: encodeState({ c: "v3:cc-1", s: "ai" }) }),
       callEvent("call.answered", {}),
       callEvent("call.hangup", {}),
       callEvent("call.recording.saved", {}),
-      callEvent("call.conversation.ended", {}),
+      callEvent("call.conversation.ended", { reason: "transfer" }),
       callEvent("call.initiated", { ...INITIATED, direction: "outgoing" }),
       callEvent("call.initiated", { ...INITIATED, call_control_id: "" }),
     ];

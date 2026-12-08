@@ -10,7 +10,16 @@
 // loads at all.
 
 /** Paths the app draws itself. Each is answered with index.html. */
-const APP_ROUTES: RegExp[] = [/^\/$/, /^\/voicemail\/?$/, /^\/blocked\/?$/, /^\/keypad\/?$/, /^\/call\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/?$/];
+/** Keep equal to parseRoute in web/src/lib/router.ts. */
+const APP_ROUTES: RegExp[] = [
+  /^\/$/,
+  /^\/voicemail\/?$/,
+  /^\/meetings\/?$/,
+  /^\/blocked\/?$/,
+  /^\/keypad\/?$/,
+  /^\/settings(?:\/(?:line|google|calling|devices|display|account))?\/?$/,
+  /^\/call\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/?$/,
+];
 
 /** Telnyx's WebRTC signaling hosts (the SDK connects to wss://rtc.telnyx.com and regional rtc hosts). */
 const TELNYX_CONNECT = "wss://*.telnyx.com https://*.telnyx.com";

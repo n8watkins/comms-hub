@@ -140,6 +140,8 @@ export function googleJobs(env: Env, deps: ScheduledDeps): ScheduledJob[] {
         // Holds expire in D1 even while Google is not connected; their events are then left for the owner.
         const count = await expireHolds({
           ...bookingDeps(env, deps.makeGoogle(env), deps.log),
+          workerUrl: env.WORKER_URL,
+          hubUrl: env.HUB_URL,
           sendMail: async (email) => {
             await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text, html: email.html });
           },

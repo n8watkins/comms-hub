@@ -80,15 +80,48 @@ describe("voicemail transcript in the email", () => {
   };
   const ctx = { call, recordingSecs: 30, viewUrl: "https://hub.example.test/calls/sess-v/1/x", blockUrl: "https://hub.example.test/blocklist?x=1", assistantName: "Hazel" };
 
-  it("shows what they said, with Listen as the main action and Read transcript beside it", () => {
+  it("shows what they said, with Listen and Read transcript as the same outlined pair", () => {
     const mail = composeVoicemailEmail({ ...ctx, voicemailTranscript: { status: "ready", text: "Hi, it's Alex <b>about</b> the role. Call me back at www.evil.test please." } });
     expect(mail.html).toContain(">What they said<");
     expect(mail.html).toContain("&ldquo;Hi, it&#39;s Alex &lt;b&gt;about&lt;/b&gt; the role. Call me back at [link removed]&nbsp;please.&rdquo;");
     expect(mail.html).not.toContain("evil.test");
-    expect(mail.html).toMatch(/background:#0b5cc9;[^"]*"[^>]*>Listen</);
+    expect(mail.html).toMatch(/<a [^>]*background:#ffffff;color:#0b5cc9;border:2px solid #b9c6da[^>]*>Listen</);
+    expect(mail.html).not.toMatch(/background:#0b5cc9/);
     expect(mail.html).toMatch(/href="https:\/\/hub\.example\.test\/calls\/sess-v\/1\/x#transcript"[^>]*>Read transcript</);
     expect(mail.text).toContain('What they said:\n"Hi, it\'s Alex <b>about</b> the role.');
-    expect(mail.html).toMatch(/<div style="display:none[^>]*>N8 Builds line\. Voicemail: daily spending limit reached\. 30 s message\. &quot;Hi, it/);
+    expect(mail.html).toMatch(/<div style="display:none[^>]*>n8builds\.dev\. Voicemail: daily spending limit reached\. 30 s message\. &quot;Hi, it/);
+    // What they said comes before the next step and its actions.
+    expect(mail.html.indexOf(">What they said<")).toBeLessThan(mail.html.indexOf(">Next step<"));
+  });
+
+  it("says plainly when the number is on the voicemail list, and offers its undo", () => {
+    const listed: CallRow = { ...call, screening: "clear", fallback_reason: "voicemail_list" };
+    const mail = composeVoicemailEmail({
+      ...ctx,
+      call: listed,
+      actions: [
+        { kind: "block", label: "Block", href: "https://hub.example.test/blocklist?b=1", explain: "Block rejects calls before anyone answers: no voicemail, no cost." },
+        { kind: "unvoicemail", label: "Let Hazel answer", href: "https://hub.example.test/blocklist?u=1", explain: "Let Hazel answer takes this number off your voicemail list." },
+      ],
+    });
+    expect(mail.html).toContain("Voicemail: on your voicemail&nbsp;list");
+    expect(mail.text).toContain("This number is on your voicemail list, so Hazel did not pick up.");
+    expect(mail.html).toContain(">Let Hazel answer</a>");
+    expect(mail.html).toMatch(/border:2px solid #b9c6da;[^"]*"[^>]*>Let Hazel answer<\/a>/);
+    expect(voicemailReason(listed, "Hazel")).toBe("This number is on your voicemail list, so Hazel did not pick up.");
+  });
+
+  it("shows the number actions as quiet links on an ordinary voicemail, and names a known contact", () => {
+    const plain: CallRow = { ...call, screening: "clear", fallback_reason: "daily_limit" };
+    const mail = composeVoicemailEmail({
+      ...ctx,
+      call: plain,
+      contactName: "Jordan Sample",
+      actions: [{ kind: "block", label: "Block", href: "https://hub.example.test/blocklist?b=1", explain: "Block rejects calls before anyone answers: no voicemail, no cost." }],
+    });
+    expect(mail.html).toMatch(/text-decoration:underline">Block<\/a>/);
+    expect(mail.html).toContain(">Jordan Sample</div>");
+    expect(mail.text).toContain("Jordan Sample\nNumber matches your contact: Jordan Sample\nCallback: (555) 555-0100 (No verification sent)");
   });
 
   it("says the transcript is not ready yet, and offers only Listen", () => {
@@ -124,16 +157,35 @@ describe("voicemail email", () => {
     // Dec 1 2026 10:00 UTC is 2:00 AM Pacific.
     expect(mail.text).toMatch(/Tue, Dec 1, 2:00 AM PST/);
     expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+#recording/);
-    expect(mail.text).toMatch(/Block this number: https:\/\/hub\.example\.test\/blocklist\?action=block&number=%2B15555550100/);
+    expect(mail.text).toMatch(/Block: https:\/\/hub\.example\.test\/blocklist\?action=block&number=%2B15555550100/);
+    expect(mail.text).toMatch(/Send to voicemail: https:\/\/hub\.example\.test\/blocklist\?action=voicemail&number=%2B15555550100/);
+    expect(mail.text).toMatch(/Open in call history: https:\/\/hub\.example\.test\/calls\/sess-1\/\d+\/[\w-]+\n/);
     expect(mail.html).toContain(">Listen</a>");
-    expect(mail.html).toContain(">Block this number</a>");
+    // Block and Send to voicemail sit inside the next step, as on every call email.
+    expect(mail.html.indexOf(">Block</a>")).toBeGreaterThan(mail.html.indexOf(">Next step<"));
+    expect(mail.html).toContain("Listen to the&nbsp;message.");
     expect(mail.html).toContain("Voicemail: flagged as likely&nbsp;spam");
-    expect(mail.html).toContain('src="https://hub.example.test/brand/n8builds-40.png"');
+    expect(mail.html).toContain('src="https://hub.example.test/brand/n8-tile-72.png"');
+    // The caller ID name is the heading; the number once, labeled, with the carrier's verdict that
+    // call.initiated carried (shaken_stir_attestation "A").
+    expect(mail.text).toContain("Alex Example\nCallback: (555) 555-0100 (Number verified by carrier)\n");
+    // A call flagged as spam gets the number actions as buttons.
+    expect(mail.html).toMatch(/border:2px solid #e8b4ae;[^"]*"><img src="https:\/\/hub\.example\.test\/brand\/icon-block-red\.png"[^>]*>Block<\/a>/);
     // No transcript is wired in yet: no What they said block and no Read transcript button.
     expect(mail.html).not.toContain("What they said");
     expect(mail.html).not.toContain(">Read transcript</a>");
     const row = await env.DB.prepare("SELECT voicemail_emailed_at FROM calls WHERE call_session_id = 'sess-1'").first<{ voicemail_emailed_at: string | null }>();
     expect(row?.voicemail_emailed_at).toBeTruthy();
+  });
+
+  it("links the call in the Hub when HUB_URL is set, and offers the undo for a listed number", async () => {
+    await flaggedCall();
+    await env.DB.prepare("INSERT INTO voicemail_numbers (number, created_at) VALUES ('+15555550100', 'x')").run();
+    testEnv = { ...testEnv, HUB_URL: "https://calls.example.test" };
+    await send(saved());
+    const mail = sent[0]!;
+    expect(mail.text).toContain("Open in call history: https://calls.example.test/call/sess-1\n");
+    expect(mail.text).toMatch(/Let Hazel answer: https:\/\/hub\.example\.test\/blocklist\?action=unvoicemail&number=%2B15555550100/);
   });
 
   it("sends once for a redelivered event and for different events about the same call", async () => {

@@ -7,11 +7,11 @@ import { escapeHtml } from "../emailkit";
 import { EMAIL_LINK_TTL_SECONDS, buildGoogleLink } from "../links";
 import { formatPhone } from "../phone";
 import type { QuietAction } from "../summaryemail";
-import type { SummaryFields } from "../summaryfields";
+import { givenCallback, givenEmail, type SummaryFields } from "../summaryfields";
 import { addEmailToContact, createContact, lookupContact } from "./contacts";
 import type { GoogleClient } from "./client";
 import type { Tone } from "../emailkit";
-import { detailsPanel, kicker, note, outcome, ownerPage, postButton, simplePage } from "./pages";
+import { fieldsPanel, kicker, note, outcome, ownerPage, postButton, simplePage } from "./pages";
 import { newId } from "./bookings";
 
 const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
@@ -29,6 +29,23 @@ export interface SuggestionRow {
   email: string | null;
   resource_name: string | null;
   status: "open" | "claimed" | "done";
+  /** The caller's own job title, when the summary has one (migration 0008). */
+  job_title: string | null;
+  /** A callback number the caller gave that differs from `phone` (migration 0008). */
+  callback_phone: string | null;
+}
+
+/** Exactly what Save contact puts into Google Contacts, as labeled rows (the confirm page lists these). */
+export function savedFields(row: Pick<SuggestionRow, "name" | "organization" | "job_title" | "phone" | "callback_phone" | "email">, labelName: string): Array<[string, string]> {
+  return [
+    ["Name", row.name],
+    ["Company", row.organization ?? ""],
+    ["Job title", row.job_title ?? ""],
+    ["Phone", formatPhone(row.phone)],
+    ["Callback", row.callback_phone ? formatPhone(row.callback_phone) : ""],
+    ["Email", row.email ?? ""],
+    ["Label", labelName],
+  ].filter((r): r is [string, string] => r[1] !== "");
 }
 
 /**
@@ -45,25 +62,41 @@ export async function contactActions(
   labelName: string,
 ): Promise<QuietAction[]> {
   if (!phone) return [];
-  const given = validEmail(fields.emailGiven.trim()) ? fields.emailGiven.trim() : null;
+  // Everything known about the caller: the email they gave (or said with the callback), a callback
+  // number that differs from the one they called from, and their own job title when the summary has it.
+  const email = givenEmail(fields).trim();
+  const given = validEmail(email) ? email : null;
+  const callback = givenCallback(fields, phone);
   const contact = await lookupContact(db, phone);
   let row: Omit<SuggestionRow, "status"> | null = null;
   let label = "";
   if (!contact && fields.callerName) {
-    row = { id: newId(), kind: "new", phone, name: fields.callerName, organization: fields.organization || null, email: given, resource_name: null };
+    row = {
+      id: newId(),
+      kind: "new",
+      phone,
+      name: fields.callerName,
+      organization: fields.organization || null,
+      email: given,
+      resource_name: null,
+      job_title: fields.callerTitle || null,
+      callback_phone: callback,
+    };
     label = `Save contact (${labelName})`;
   } else if (contact && given && contact.email?.toLowerCase() !== given.toLowerCase()) {
-    row = { id: newId(), kind: "email", phone, name: contact.display_name, organization: null, email: given, resource_name: contact.resource_name };
+    row = { id: newId(), kind: "email", phone, name: contact.display_name, organization: null, email: given, resource_name: contact.resource_name, job_title: null, callback_phone: null };
     label = `Add this email to ${contact.display_name}`.slice(0, 60);
   }
   if (!row) return [];
   const href = await buildGoogleLink(origin, secret, row.kind === "new" ? "save-contact" : "add-email", row.id, EMAIL_LINK_TTL_SECONDS);
   if (!href) return [];
   await db
-    .prepare("INSERT INTO contact_suggestions (id, kind, phone, name, organization, email, resource_name, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8)")
-    .bind(row.id, row.kind, row.phone, row.name, row.organization, row.email, row.resource_name, new Date().toISOString())
+    .prepare(
+      "INSERT INTO contact_suggestions (id, kind, phone, name, organization, email, resource_name, status, created_at, job_title, callback_phone) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10)",
+    )
+    .bind(row.id, row.kind, row.phone, row.name, row.organization, row.email, row.resource_name, new Date().toISOString(), row.job_title, row.callback_phone)
     .run();
-  return [{ label, href }];
+  return [{ label, href, icon: row.kind === "new" ? "contactadd" : "email" }];
 }
 
 export interface ContactActionDeps {
@@ -75,24 +108,23 @@ export interface ContactActionDeps {
 
 export async function handleContactLink(request: Request, deps: ContactActionDeps, action: "save-contact" | "add-email", id: string): Promise<Response> {
   const row = await deps.db
-    .prepare("SELECT id, kind, phone, name, organization, email, resource_name, status FROM contact_suggestions WHERE id = ?1")
+    .prepare("SELECT id, kind, phone, name, organization, email, resource_name, status, job_title, callback_phone FROM contact_suggestions WHERE id = ?1")
     .bind(id)
     .first<SuggestionRow>();
   const label = action === "save-contact" ? "Save contact" : "Add email";
   if (!row || (action === "save-contact") !== (row.kind === "new")) return simplePage(404, "Not found", "This suggestion does not exist. Nothing was changed.", undefined, label);
-  const lines = [row.name, formatPhone(row.phone), row.organization ?? "", row.email ?? ""];
+  // A new contact lists exactly what is saved; adding an email shows the contact and the address.
+  const panelHtml =
+    row.kind === "new" ? fieldsPanel(savedFields(row, deps.labelName)) : fieldsPanel([["Contact", row.name], ["Phone", formatPhone(row.phone)], ["New email", row.email ?? ""]].filter((r): r is [string, string] => r[1] !== ""));
   const result = (status: number, title: string, tone: Tone, message: string): Response =>
-    ownerPage(status, { title, body: `${kicker(label)}${outcome(title, tone)}${detailsPanel(lines)}${note(message)}` });
+    ownerPage(status, { title, body: `${kicker(label)}${outcome(title, tone)}${panelHtml}${note(message)}` });
   if (row.status === "done") return result(200, "Already saved", "neutral", "Nothing more was done.");
   if (request.method === "GET") {
-    const detail =
-      row.kind === "new"
-        ? `A new Google contact with this number${row.email ? " and the email given on the call" : ""}, labeled ${deps.labelName}.`
-        : "The email given on the call is added to this contact. Existing details are kept.";
+    const detail = row.kind === "new" ? "A new Google contact with exactly these details. Nothing is saved until you press the button." : "The email given on the call is added to this contact. Existing details are kept.";
     const question = row.kind === "new" ? "Save this contact?" : "Add this email?";
     return ownerPage(200, {
       title: question,
-      body: `${kicker(label)}<h1>${escapeHtml(question)}</h1>${detailsPanel(lines)}${note(detail)}${postButton(new URL(request.url).pathname, row.kind === "new" ? "Save contact" : "Add email")}`,
+      body: `${kicker(label)}<h1>${escapeHtml(question)}</h1>${panelHtml}${note(detail)}${postButton(new URL(request.url).pathname, row.kind === "new" ? "Save contact" : "Add email", "primary", {}, row.kind === "new" ? "contactadd" : "email")}`,
     });
   }
   if (!deps.google) return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, label);
@@ -100,7 +132,15 @@ export async function handleContactLink(request: Request, deps: ContactActionDep
   if (claim.meta.changes !== 1) return result(200, "Already in progress", "neutral", "This is already being saved. Check your contacts in a minute.");
   try {
     if (row.kind === "new") {
-      const resource = await createContact(deps.google, { phone: row.phone, name: row.name, organization: row.organization, email: row.email, label: deps.labelName });
+      const resource = await createContact(deps.google, {
+        phone: row.phone,
+        name: row.name,
+        organization: row.organization,
+        jobTitle: row.job_title,
+        email: row.email,
+        callbackPhone: row.callback_phone,
+        label: deps.labelName,
+      });
       // Known from the next call on, without waiting for the next contacts refresh.
       await deps.db
         .prepare(

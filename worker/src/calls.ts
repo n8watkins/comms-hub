@@ -37,6 +37,25 @@ export interface CallPatch {
   appRingSecs?: number | null;
   cellRingSecs?: number | null;
   humanLegControlId?: string | null;
+  /** The carrier's STIR/SHAKEN attestation of the caller's number: "A", "B" or "C". */
+  attestation?: Attestation | null;
+  /** Whether Telnyx validated that attestation. */
+  attestationValidated?: boolean | null;
+}
+
+export type Attestation = "A" | "B" | "C";
+
+/** `shaken_stir_attestation` as Telnyx sends it ("A", or "a" in conversation metadata), or null for anything else. */
+export function parseAttestation(value: unknown): Attestation | null {
+  const v = typeof value === "string" ? value.trim().toUpperCase() : "";
+  return v === "A" || v === "B" || v === "C" ? v : null;
+}
+
+/** `shaken_stir_validated` as a boolean, or null when it is missing or not a boolean. */
+export function parseValidated(value: unknown): boolean | null {
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  return null;
 }
 
 function nowIso(): string {
@@ -62,6 +81,8 @@ const FIRST_COLUMNS = [
   "screening_signal",
   "route",
   "caller_name",
+  "caller_attestation",
+  "caller_attestation_validated",
 ];
 const LATEST_COLUMNS = [
   "answered_at",
@@ -86,8 +107,8 @@ INSERT INTO calls (
   call_session_id, call_control_id, call_leg_id, from_number, to_number, direction, started_at, received_at,
   screening, screening_signal, route, status, answered_at, ended_at, duration_secs, hangup_cause, hangup_source,
   conversation_id, end_reason, recording_url, recording_started_at, recording_ended_at, recording_secs, updated_at, caller_name,
-  answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?8, ?24, ?25, ?26, ?27, ?28)
+  answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?8, ?24, ?25, ?26, ?27, ?28, ?29, ?30)
 ON CONFLICT(call_session_id) DO UPDATE SET
   ${FIRST_COLUMNS.map(keepFirst).join(",\n  ")},
   status = CASE WHEN ${rank("excluded.status")} > ${rank("calls.status")} THEN excluded.status ELSE calls.status END,
@@ -127,6 +148,8 @@ export async function upsertCall(db: D1Database, callSessionId: string, patch: C
       patch.appRingSecs ?? null,
       patch.cellRingSecs ?? null,
       patch.humanLegControlId ?? null,
+      patch.attestation ?? null,
+      patch.attestationValidated === undefined || patch.attestationValidated === null ? null : patch.attestationValidated ? 1 : 0,
     )
     .run();
 }
@@ -186,10 +209,13 @@ export interface CallRow {
   app_ring_secs: number | null;
   cell_ring_secs: number | null;
   human_leg_control_id: string | null;
+  /** The carrier's verdict on the caller's number (migration 0008); missing on rows read by older code. */
+  caller_attestation?: string | null;
+  caller_attestation_validated?: number | null;
 }
 
 const CALL_COLUMNS =
-  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id";
+  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated";
 
 export async function getCall(db: D1Database, callSessionId: string): Promise<CallRow | null> {
   return db.prepare(`SELECT ${CALL_COLUMNS} FROM calls WHERE call_session_id = ?1`).bind(callSessionId).first<CallRow>();

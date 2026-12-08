@@ -2,7 +2,9 @@
 
 import { callMedia } from "./callpage";
 import { findCallForInsight, getCall, type CallMatch } from "./calls";
-import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildLink } from "./links";
+import { listState, numberActions } from "./blocklist";
+import { lookupContact } from "./google/contacts";
+import { EMAIL_LINK_TTL_SECONDS, buildCallLink, hubCallUrl } from "./links";
 import { readLimitConfig } from "./limits";
 import type { InsightEvent } from "./summary";
 import { composeSummaryEmail } from "./summaryemail";
@@ -16,6 +18,7 @@ export type InsightOutcome = "emailed" | "duplicate" | "no-results";
 
 export async function handleInsight(
   env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET" | "ASSISTANT_NAME" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_LIMIT_CENTS" | "MONTHLY_LIMIT_CENTS"> &
+    Partial<Pick<Env, "HUB_URL">> &
     Parameters<typeof summaryExtras>[0],
   event: InsightEvent,
   /** This Worker's own origin, used for the "Block this number" link in the email. */
@@ -70,12 +73,16 @@ export async function handleInsight(
   const storedMatch: CallMatch = call ? { call, how: stored?.matched_by ?? "recent" } : null;
 
   const number = storedMatch?.call.from_number ?? null;
-  const blockUrl = number ? await buildLink(origin, env.LINK_SECRET, "block", number, EMAIL_LINK_TTL_SECONDS) : null;
+  const actions = await numberActions(origin, env.LINK_SECRET, number, await listState(db, number), EMAIL_LINK_TTL_SECONDS, env.ASSISTANT_NAME);
   const viewUrl = storedMatch ? await buildCallLink(origin, env.LINK_SECRET, "view", storedMatch.call.call_session_id, EMAIL_LINK_TTL_SECONDS) : null;
+  // Whose contact the number is (the cached Google contacts); the email matters more, so a failure is ignored.
+  const contact = number ? await lookupContact(db, number).catch(() => null) : null;
   const email = composeSummaryEmail(summary, {
     match: storedMatch,
-    blockUrl,
+    actions,
     viewUrl,
+    contactName: contact?.display_name ?? null,
+    historyUrl: hubCallUrl(env.HUB_URL, storedMatch?.call.call_session_id),
     centsPerMinute: readLimitConfig(env).centsPerMinute,
     assistantName: env.ASSISTANT_NAME,
     media: storedMatch ? await callMedia(db, storedMatch.call.call_session_id) : undefined,

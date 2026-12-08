@@ -6,7 +6,7 @@
 import type { Tone } from "../emailkit";
 import { resultPage } from "../pagekit";
 
-export { detailsPanel, kicker, note, outcome, ownerPage, postButton } from "../pagekit";
+export { detailsPanel, fieldsPanel, kicker, note, outcome, ownerPage, postButton } from "../pagekit";
 
 /**
  * A page with a heading and a sentence: a result, or why nothing happened. Errors (4xx, 5xx) are amber

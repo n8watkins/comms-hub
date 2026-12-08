@@ -37,7 +37,7 @@
     "MONTHLY_LIMIT_CENTS": "2500",
     // Human-first routing (see README, "Ringing the owner first"). `off` keeps today's behavior:
     // every call goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first.
-    "RING_MODE": "off",
+    "RING_MODE": "cell",
     // Voicemail transcripts with Workers AI (Whisper): `on` writes what the caller said under each
     // voicemail in the email and on the call page. It costs money once the daily free Workers AI
     // allowance is used up (see README, "Voicemail transcripts"). Switched on by the owner on 2026-12-08.

@@ -3,6 +3,7 @@
 
 import {
   ApiError,
+  type AppBuild,
   type BlockedNumber,
   type Booking,
   type CallDetail,
@@ -29,6 +30,10 @@ export interface Api {
   createDevice(name: string): Promise<{ device: Device; token: string }>;
   revokeDevice(id: string): Promise<void>;
   callingToken(): Promise<CallingToken>;
+  /** The newest Android app build, or null when none is published (or this server has no such route). */
+  latestBuild(): Promise<AppBuild | null>;
+  /** The address that downloads a build's APK; the browser's own sign-in covers it. */
+  appDownloadUrl(versionCode: number): string;
   // -- Planned endpoints. Until the Worker has them, reads answer `null` ("not available on this
   //    server") and the app hides what depends on them; writes fail with a plain sentence.
   /** Meetings: holds still waiting for the owner's decision and confirmed meetings still to come, soonest first. */
@@ -143,6 +148,8 @@ export const httpApi: Api = {
     await request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
   callingToken: () => request<CallingToken>("/api/calling/token", { method: "POST" }),
+  latestBuild: () => planned(() => request<AppBuild>("/api/app/latest")),
+  appDownloadUrl: (versionCode) => `/api/app/download/${versionCode}`,
   bookings: () => planned(async () => (await request<{ bookings: Booking[] }>("/api/bookings?upcoming=1")).bookings),
   decideBooking: (id, decision) =>
     plannedWrite(async () => (await request<{ booking: Booking }>(`/api/bookings/${encodeURIComponent(id)}/${decision}`, { method: "POST" })).booking),

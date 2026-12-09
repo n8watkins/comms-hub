@@ -27,6 +27,7 @@ const NAMES = [
   "0010_call_seen.sql",
   "0011_call_digests.sql",
   "0012_google_nonces.sql",
+  "0013_app_builds.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -82,7 +83,7 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0012, in order, with no gap", () => {
+  it("are exactly 0001 to 0013, in order, with no gap", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -90,6 +91,7 @@ describe("migrations", () => {
     for (const name of NAMES) await apply(name);
     expect(await tables()).toEqual(
       [
+        "app_builds",
         "blocked_numbers",
         "bookings",
         "call_digests",
@@ -160,6 +162,7 @@ describe("migrations", () => {
     await apply("0010_call_seen.sql");
     await apply("0011_call_digests.sql");
     await apply("0012_google_nonces.sql");
+    await apply("0013_app_builds.sql");
 
     const later = [
       "answered_by",

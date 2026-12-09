@@ -16,6 +16,7 @@ import { readContactSettings, readMeetingRules } from "../google/config";
 import { runSuggestion, suggestionForCall } from "../google/contactactions";
 import { lookupContact } from "../google/contacts";
 import type { GoogleFactory } from "../google/routes";
+import { handleAppBuilds } from "./appbuilds";
 import { block, cleanNote, listBlocked, listVoicemail, normalizeNumber, sendToVoicemail, unblock, unsendToVoicemail } from "./blocks";
 import type { ContactInfo } from "./history";
 import { callIdFor, toApiBooking, upcomingBookings } from "./meetings";
@@ -316,6 +317,8 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return await handleBookings(request, env, deps, rest);
       case "devices":
         return await handleDevices(request, env, caller, rest);
+      case "app":
+        return await handleAppBuilds(request, env, rest);
       case "calling":
         if (rest.length !== 1 || rest[0] !== "token") return notFound();
         if (request.method !== "POST") return methodNotAllowed("POST");

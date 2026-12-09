@@ -27,6 +27,7 @@ export const MIGRATION_PROBES = [
   "SELECT seen_at FROM calls LIMIT 1", // 0010
   "SELECT day_key, claimed_at, sent_at, window_start, window_end, call_count FROM call_digests LIMIT 1", // 0011
   "SELECT nonce_hash, expires_at FROM google_nonces LIMIT 1", // 0012
+  "SELECT version_code, r2_key FROM app_builds LIMIT 1", // 0013
 ] as const;
 
 /** Compares two strings in constant time by comparing their SHA-256 digests. */

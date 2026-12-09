@@ -20,7 +20,7 @@ const get = (path: string, method = "GET") => serveApp(new Request(`https://hub.
 
 describe("the app shell", () => {
   it("knows the app's routes", () => {
-    const app = ["/", "/voicemail", "/meetings", "/blocked", "/keypad", "/settings", "/settings/", "/settings/google", "/settings/devices", "/call/3f6c2a10-0d7a-11ef-abc1", "/call/abc/"];
+    const app = ["/", "/voicemail", "/meetings", "/blocked", "/keypad", "/settings", "/settings/", "/settings/google", "/settings/devices", "/settings/app", "/call/3f6c2a10-0d7a-11ef-abc1", "/call/abc/"];
     for (const p of app) expect(isAppRoute(p), p).toBe(true);
     for (const p of ["/calls/abc", "/call/", "/call/a/b", "/settings/nope", "/settings/line/x", "/nope"]) expect(isAppRoute(p), p).toBe(false);
   });

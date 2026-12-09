@@ -25,6 +25,7 @@ const NAMES = [
   "0008_voicemail_list_caller_checks.sql",
   "0009_voicemail_transcript.sql",
   "0010_call_seen.sql",
+  "0011_call_digests.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -80,7 +81,7 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0010, in order, with no gap", () => {
+  it("are exactly 0001 to 0011, in order, with no gap", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -90,6 +91,7 @@ describe("migrations", () => {
       [
         "blocked_numbers",
         "bookings",
+        "call_digests",
         "call_recordings",
         "call_tool_state",
         "calls",
@@ -114,6 +116,7 @@ describe("migrations", () => {
     expect(await columns("contact_suggestions")).toEqual(expect.arrayContaining(["job_title", "callback_phone"]));
     expect(await columns("calls")).toEqual(expect.arrayContaining(["voicemail_transcript", "voicemail_transcript_status", "voicemail_transcript_at"]));
     expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+    expect(await columns("call_digests")).toEqual(["day_key", "claimed_at", "sent_at", "window_start", "window_end", "call_count"]);
   });
 
   it("are each detected by the deep health check, which fails until the last one is applied", async () => {
@@ -153,6 +156,7 @@ describe("migrations", () => {
     await apply("0008_voicemail_list_caller_checks.sql");
     await apply("0009_voicemail_transcript.sql");
     await apply("0010_call_seen.sql");
+    await apply("0011_call_digests.sql");
 
     const later = [
       "answered_by",
@@ -198,5 +202,9 @@ describe("migrations", () => {
       await db.prepare("UPDATE calls SET voicemail_transcript_status = ?1 WHERE call_session_id = 's-human'").bind(status).run();
     }
     await expect(db.prepare("UPDATE calls SET voicemail_transcript_status = 'done' WHERE call_session_id = 's-human'").run()).rejects.toThrow(/CHECK/);
+    // 0011: the daily list starts empty, and a day can be claimed only once.
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM call_digests").first<number>("n")).toBe(0);
+    expect((await db.prepare("INSERT OR IGNORE INTO call_digests (day_key, claimed_at) VALUES ('2026-12-08', 'c')").run()).meta.changes).toBe(1);
+    expect((await db.prepare("INSERT OR IGNORE INTO call_digests (day_key, claimed_at) VALUES ('2026-12-08', 'c')").run()).meta.changes).toBe(0);
   });
 });

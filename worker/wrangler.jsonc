@@ -64,6 +64,13 @@
     // voicemail in the email and on the call page. It costs money once the daily free Workers AI
     // allowance is used up (see README, "Voicemail transcripts"). Switched on by the owner on 2026-12-08.
     "VOICEMAIL_TRANSCRIPTION": "on",
+    // How the owner hears about calls (see README, "Daily list of calls"). `each`: one email per
+    // assistant call and per voicemail, as before. `daily`: one "Today's calls" email a day at DIGEST_TIME;
+    // only flagged calls (block-worthy, crisis or official) still email at once. `both`: each email and
+    // the daily list. Anything else is `each`.
+    "CALL_EMAILS": "each",
+    // When the daily list goes out, America/Los_Angeles, 24-hour HH:MM (`daily` and `both` only).
+    "DIGEST_TIME": "18:00",
     // Seconds each phone rings (5 to 45).
     "RING_APP_SECS": "15",
     "RING_CELL_SECS": "20",
@@ -119,7 +126,8 @@
     "WORKER_URL": "https://comms-hub-calls.n8builds.workers.dev"
   },
   // Every 15 minutes, one run of every scheduled job (src/scheduled.ts): expire unanswered holds, and
-  // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS.
+  // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS, and send the daily list of calls
+  // once a day at DIGEST_TIME (CALL_EMAILS daily or both).
   "triggers": { "crons": ["*/15 * * * *"] },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
   // Optional secrets are not listed here (a listed one would make every deploy fail until it is set):

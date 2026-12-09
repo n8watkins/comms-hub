@@ -49,6 +49,8 @@ export function limitConfigValid(env: Pick<Env, "ASSISTANT_CENTS_PER_MINUTE" | "
 
 // -- Time zone --------------------------------------------------------------------------------
 
+const two = (n: number): string => String(n).padStart(2, "0");
+
 const formatter = new Intl.DateTimeFormat("en-US", {
   timeZone: TIME_ZONE,
   hourCycle: "h23",
@@ -60,7 +62,7 @@ const formatter = new Intl.DateTimeFormat("en-US", {
   second: "2-digit",
 });
 
-function localParts(ms: number): { year: number; month: number; day: number; asUtcMs: number } {
+function localParts(ms: number): { year: number; month: number; day: number; hour: number; minute: number; asUtcMs: number } {
   const get: Record<string, number> = {};
   for (const part of formatter.formatToParts(new Date(ms))) {
     if (part.type !== "literal") get[part.type] = Number(part.value);
@@ -68,7 +70,15 @@ function localParts(ms: number): { year: number; month: number; day: number; asU
   const year = get.year ?? 0;
   const month = get.month ?? 1;
   const day = get.day ?? 1;
-  return { year, month, day, asUtcMs: Date.UTC(year, month - 1, day, get.hour ?? 0, get.minute ?? 0, get.second ?? 0) };
+  const hour = get.hour ?? 0;
+  const minute = get.minute ?? 0;
+  return { year, month, day, hour, minute, asUtcMs: Date.UTC(year, month - 1, day, hour, minute, get.second ?? 0) };
+}
+
+/** The Los Angeles calendar day ("2026-12-08") and the minutes since its midnight on the wall clock. */
+export function localClock(now: Date): { dayKey: string; minutes: number } {
+  const { year, month, day, hour, minute } = localParts(now.getTime());
+  return { dayKey: `${year}-${two(month)}-${two(day)}`, minutes: hour * 60 + minute };
 }
 
 /** The UTC instant at which the given Los Angeles calendar day starts. */
@@ -88,8 +98,6 @@ export interface Periods {
   dayStartIso: string;
   monthStartIso: string;
 }
-
-const two = (n: number): string => String(n).padStart(2, "0");
 
 export function periodsAt(now: Date): Periods {
   const { year, month, day } = localParts(now.getTime());

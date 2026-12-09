@@ -10,8 +10,11 @@
 // What it does, in order:
 //   1. Creates or updates the Voice API (Call Control) application "N8 Builds Calls": webhook API version 2,
 //      every event sent to the Worker's /telnyx/events (Telnyx signs them; the Worker checks the signature),
-//      and, if a failover URL was given, the failover webhook.
+//      the carrier's SHAKEN/STIR data on inbound calls (inbound.shaken_stir_enabled), and, if a failover
+//      URL was given, the failover webhook.
 //   2. Creates or updates the insight "N8 Builds Call Summary" (a strict JSON schema for the owner's summary email and call page).
+//      Every field is written in English; spoken_language names the language the caller spoke, so the
+//      email and call page can say "Spoken in Spanish, translated".
 //   3. Creates or updates the insight group "N8 Builds Call Summaries" whose webhook is the Worker's /telnyx/insight,
 //      and puts the insight in it.
 //   4. Attaches the insight group to the assistant "N8 Builds Receptionist" (it must already exist).
@@ -95,6 +98,14 @@ const appBody = {
 };
 const apps = asList(await call("GET", "/call_control_applications?page[size]=250"));
 const existingApp = apps.find((a) => a.application_name === APP_NAME);
+// The carrier's STIR/SHAKEN verdict on each new inbound call (shaken_stir_attestation and
+// shaken_stir_validated on call.initiated), which the Worker stores and shows beside the caller's
+// number. The API reference (Update a call control application, CallControlApplicationInbound):
+// "shaken_stir_enabled: When enabled Telnyx will include Shaken/Stir data in the Webhook for new
+// inbound calls", default false. The other inbound settings already set are sent back unchanged.
+const currentApp = existingApp ? await call("GET", `/call_control_applications/${existingApp.id}`) : null;
+const keptInbound = Object.fromEntries(Object.entries(currentApp?.inbound ?? {}).filter(([, v]) => v !== null && v !== undefined));
+appBody.inbound = { ...keptInbound, shaken_stir_enabled: true };
 let appId;
 if (existingApp) {
   appId = existingApp.id;
@@ -111,6 +122,12 @@ const str = (description) => ({ type: "string", description });
 // Telnyx accepts only a strict schema: additionalProperties false and every property listed in required.
 const insightProperties = {
   caller_name: str('Who the caller said they are, or "not given".'),
+  caller_title: str(
+    'The caller\'s own job title, in English, as they said it (for example "Talent partner" or "Office manager"), or "not given". Not the job being discussed: that goes in role.',
+  ),
+  spoken_language: str(
+    'The language the caller mostly spoke, as its English name with a capital letter, for example "English", "Spanish" or "Vietnamese". "English" when the caller spoke English or said nothing.',
+  ),
   caller_type: {
     type: "string",
     enum: ["recruiter", "client", "meetup_contact", "collaborator", "personal", "sales", "robocall_or_scam", "other"],
@@ -174,9 +191,11 @@ const insightBody = {
     "Summarize this phone call for the owner, Nathan Watkins, who could not take it.",
     "The caller spoke with his AI receptionist.",
     "Describe the call factually and briefly, using only what the caller actually said.",
+    "Write every field in English, whatever language the caller spoke: translate what they said faithfully, and keep names, company names, phone numbers and email addresses exactly as given.",
+    "Set spoken_language to the language the caller mostly spoke, as its English name.",
     "Never judge whether the caller is legitimate or a good lead.",
     'If something was not said, write "not given" instead of guessing.',
-    "Never invent an organization, a company or a role.",
+    "Never invent an organization, a company, a role or a job title.",
     "Write the callback field exactly as the caller gave it (phone number, email, or both).",
     "Set is_spam to true only for automated robocalls, recorded messages and obvious scams.",
     "A human who is vague, brief or gives little detail is NOT spam.",
@@ -263,6 +282,7 @@ if (failoverUrl) {
 }
 check("Application webhook API version", String(appAfter.webhook_api_version) === "2", String(appAfter.webhook_api_version));
 check("Application active", appAfter.active !== false);
+check("Application inbound SHAKEN/STIR data", appAfter.inbound?.shaken_stir_enabled === true, String(appAfter.inbound?.shaken_stir_enabled ?? "missing"));
 
 const groupAfter = await call("GET", `/ai/conversations/insight-groups/${groupId}`);
 check("Insight group webhook", groupAfter.webhook === insightUrl, groupAfter.webhook ?? "missing");

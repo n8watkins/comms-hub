@@ -74,7 +74,8 @@ function seconds(value: string | undefined, fallback: number, name: string, log:
   return Math.min(MAX_RING_SECS, Math.max(MIN_RING_SECS, n));
 }
 
-function clock(value: string | undefined, fallback: string, name: string, log: Log): number {
+/** A 24-hour "HH:MM" setting as minutes after midnight; an unusable one is logged and gives the fallback. */
+export function clock(value: string | undefined, fallback: string, name: string, log: Log): number {
   const raw = value === undefined || value.trim() === "" ? fallback : value.trim();
   const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(raw);
   if (match) return Number(match[1]) * 60 + Number(match[2]);

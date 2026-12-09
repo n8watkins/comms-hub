@@ -42,6 +42,7 @@ import { detectSpamFlag, payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 import { transcribeVoicemail, type SpeechToText } from "./transcribe";
 import { MIN_VOICEMAIL_SECONDS, emailVoicemail } from "./voicemail";
+import type { CallEmails } from "./digest";
 
 export const VOICEMAIL_GREETING =
   "You've reached Nathan Watkins. Please leave a message after the tone.";
@@ -111,6 +112,8 @@ export interface EventDeps {
   assistantName?: string;
   /** The HUB_URL var as set, for "Open in call history" in the voicemail email. */
   hubUrl?: string;
+  /** CALL_EMAILS: in "daily", a voicemail waits for the daily list instead of its own email. Default "each". */
+  callEmails?: CallEmails;
   /** Human-first routing settings (RING_MODE and friends). */
   ring: RingConfig;
   /**
@@ -493,6 +496,7 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
             linkSecret: deps.linkSecret,
             assistantName: deps.assistantName,
             hubUrl: deps.hubUrl,
+            callEmails: deps.callEmails,
             log: deps.log,
             transcriptWaitMs: deps.transcription?.waitMs,
           },

@@ -2,6 +2,7 @@ import { authenticateTelnyx } from "./auth";
 import { handleBlocklistRoute, handleListsRoute } from "./blocklist";
 import { handleAudio, handleCallPage } from "./callpage";
 import { handleCallEvent, parseCallEvent } from "./events";
+import { readCallEmails, runDailyDigest } from "./digest";
 import { handleDeepHealth } from "./health";
 import { GOOGLE_WEBHOOK_PATHS, defaultGoogle, googleJobs, handleGoogleRoute, handleGoogleWebhook, type GoogleFactory } from "./google/routes";
 import { handleInsight } from "./insights";
@@ -37,8 +38,31 @@ export interface Deps {
 }
 
 /** Every job the cron trigger runs, each on its own (see scheduled.ts). */
-export function scheduledJobs(env: Env, makeGoogle: GoogleFactory): ScheduledJob[] {
-  return [...googleJobs(env, { makeGoogle, log })];
+export function scheduledJobs(env: Env, makeGoogle: GoogleFactory, now: () => Date = () => new Date()): ScheduledJob[] {
+  return [
+    ...googleJobs(env, { makeGoogle, log }),
+    {
+      name: "daily_digest",
+      run: () =>
+        runDailyDigest(
+          {
+            db: env.DB,
+            send: async (email) => {
+              await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text, html: email.html });
+            },
+            callEmails: env.CALL_EMAILS,
+            digestTime: env.DIGEST_TIME,
+            linkSecret: env.LINK_SECRET,
+            workerUrl: env.WORKER_URL,
+            hubUrl: env.HUB_URL,
+            assistantName: env.ASSISTANT_NAME,
+            centsPerMinute: readLimitConfig(env).centsPerMinute,
+            log,
+          },
+          now(),
+        ),
+    },
+  ];
 }
 
 function log(event: string, data: Record<string, unknown> = {}): void {
@@ -99,6 +123,7 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
         linkSecret: env.LINK_SECRET,
         assistantName: env.ASSISTANT_NAME,
         hubUrl: env.HUB_URL,
+        callEmails: readCallEmails(env.CALL_EMAILS),
         ring: readRingConfig(env, log),
         // Voicemail transcripts cost money past the free allowance, so they run only when switched on.
         transcription: transcriptionOn(env.VOICEMAIL_TRANSCRIPTION) && env.AI ? { speechToText: whisper(env.AI), waitMs: deps.transcriptWaitMs } : null,

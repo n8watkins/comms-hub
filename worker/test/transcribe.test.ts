@@ -83,9 +83,9 @@ describe("the VOICEMAIL_TRANSCRIPTION switch", () => {
     for (const v of [undefined, "", "off", "yes", "true", "1", "onn"]) expect([v, transcriptionOn(v)]).toEqual([v, false]);
   });
 
-  it("is off in wrangler.jsonc, so nothing is transcribed and nothing is written", async () => {
-    const e = makeEnv(keys, sent, {}, { AI: ai.asBinding() });
-    expect(e.VOICEMAIL_TRANSCRIPTION).toBe("off");
+  // The value in wrangler.jsonc is the owner's choice (on since 2026-12-08), so the test sets its own.
+  it("when off, nothing is transcribed and nothing is written", async () => {
+    const e = envWith("off");
     await voicemailCall(e);
     expect((await send(e, saved())).status).toBe(200);
     expect(ai.runs).toHaveLength(0);

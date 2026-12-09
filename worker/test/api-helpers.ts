@@ -95,7 +95,7 @@ export async function makeHarness(vars: Record<string, string> = {}, opts: { goo
     ACCESS_AUD: AUD,
     OWNER_EMAIL: OWNER,
     ...vars,
-  } as Partial<Env>);
+  });
   const worker = createWorker({
     makeClient: (e) => createTelnyxClient({ apiKey: e.TELNYX_API_KEY, fetch: telnyx.fetch }),
     fetch: fakeFetch,

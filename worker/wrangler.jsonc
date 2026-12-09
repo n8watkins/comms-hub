@@ -59,11 +59,11 @@
     "MONTHLY_LIMIT_CENTS": "2500",
     // Human-first routing (see README, "Ringing the owner first"). `off` keeps today's behavior:
     // every call goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first.
-    "RING_MODE": "off",
+    "RING_MODE": "cell",
     // Voicemail transcripts with Workers AI (Whisper): `on` writes what the caller said under each
     // voicemail in the email and on the call page. It costs money once the daily free Workers AI
-    // allowance is used up (see README, "Voicemail transcripts"), so it stays `off` until switched on.
-    "VOICEMAIL_TRANSCRIPTION": "off",
+    // allowance is used up (see README, "Voicemail transcripts"). Switched on by the owner on 2026-12-08.
+    "VOICEMAIL_TRANSCRIPTION": "on",
     // Seconds each phone rings (5 to 45).
     "RING_APP_SECS": "15",
     "RING_CELL_SECS": "20",
@@ -116,7 +116,7 @@
     // This Worker's own address (https://...). Only the cron job needs it, because it has no request to
     // learn it from: the "Hold expired" email then shows the brand icon and links the call page. Empty
     // means that email has a text-only brand and links the call only through HUB_URL.
-    "WORKER_URL": ""
+    "WORKER_URL": "https://comms-hub-calls.n8builds.workers.dev"
   },
   // Every 15 minutes, one run of every scheduled job (src/scheduled.ts): expire unanswered holds, and
   // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS.

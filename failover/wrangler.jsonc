@@ -10,15 +10,14 @@
   "kv_namespaces": [
     {
       "binding": "STATE",
-      // PLACEHOLDER: replace with the id printed by `wrangler kv namespace create comms-hub-failover-state`.
-      "id": "REPLACE_WITH_KV_NAMESPACE_ID"
+      // The id printed by `wrangler kv namespace create comms-hub-failover-state`.
+      "id": "2352c64ef9d244e497f820a021fb02f5"
     }
   ],
   "send_email": [{ "name": "EMAIL" }],
   "vars": {
-    // PLACEHOLDER: the main Worker's base URL, https only, no trailing path
-    // (https://comms-hub-calls.<your-subdomain>.workers.dev).
-    "MAIN_URL": "https://comms-hub-calls.REPLACE_WITH_SUBDOMAIN.workers.dev"
+    // The main Worker's base URL, https only, no trailing path.
+    "MAIN_URL": "https://comms-hub-calls.n8builds.workers.dev"
   },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
   "secrets": {

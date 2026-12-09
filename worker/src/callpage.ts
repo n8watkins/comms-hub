@@ -35,7 +35,7 @@ import { DEFAULT_CENTS_PER_MINUTE } from "./limits";
 import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
 import { flagItems, isSilent, showMissing, typeWords, type CallMedia } from "./summaryemail";
-import { NAME_DIFFERS, carrierWords, contactDetails, contactMatch, factRows, nextStepFor, normalizeSummary, type SummaryFields } from "./summaryfields";
+import { NAME_DIFFERS, carrierWords, contactDetails, contactMatch, factRows, nextStepFor, normalizeSummary, translationNote, type SummaryFields } from "./summaryfields";
 import { SHARED_CSS, brandHtml, fieldIcon, nonce, numberActionsPage, tokenVars } from "./pagekit";
 import { svgIcon, verdictIcon } from "./icons";
 import { DARK, FONT_STACK, LIGHT, RADIUS, TAP } from "./tokens";
@@ -158,6 +158,8 @@ p,dd,li{margin:0;text-wrap:pretty}
 .flag.block{background:var(--danger);border-color:var(--danger);color:var(--on-danger)}
 .flag.care{background:var(--care);border-color:var(--care);color:var(--on-care)}
 .about{margin:14px 0 0}
+.lang{margin:4px 0 0;font-size:13px;line-height:18px;font-weight:600;color:var(--ink2)}
+.lang.tlang{margin:0 0 10px}
 .panel{margin:16px 0 0;padding:12px 14px 14px;border-radius:${RADIUS.control}px;background:var(--soft)}
 .panel h2{font-size:13px;line-height:18px;margin:0 0 4px}
 .panel.warn{background:var(--warn-soft);color:var(--warn-ink)}
@@ -309,7 +311,9 @@ export function renderCallPage(input: CallPageInput): string {
   const meta = isVoicemail
     ? [length ? `${length} message` : "", ...rang]
     : [length ? `${length} call` : "", call.route === "assistant" ? costShort(call.duration_secs, input.centsPerMinute) : "", ...rang];
-  const details = summary && !silent ? [[typeWords(summary), summary.organization !== name ? summary.organization : ""]] : [];
+  const details = summary && !silent ? [[typeWords(summary), summary.callerTitle, summary.organization !== name ? summary.organization : ""]] : [];
+  // The summary is always in English; when the caller spoke another language, the page says so.
+  const translation = silent ? "" : translationNote(summary);
   // The number is shown once: as the name when there is no name, otherwise as a labeled contact detail.
   // The carrier's verdict sits beside it either way.
   const numberIsHeading = name === number;
@@ -367,6 +371,7 @@ ${numberIsHeading && verification ? `<p class="vnote${vClass(verification)}">${v
 ${matchHtml}
 ${contactHtml}
 ${about ? `<p class="about">${escapeHtml(about)}</p>` : ""}
+${translation ? `<p class="lang">${escapeHtml(translation)}</p>` : ""}
 ${nextHtml}
 </article>`;
 
@@ -394,7 +399,9 @@ ${nextHtml}
   const transcriptHtml =
     (isVoicemail || call.route === "human") && input.messages.length === 0
       ? ""
-      : `<section class="card" id="transcript"><h2 class="ih">${DOC_ICON}Transcript</h2>${messagesHtml(call, input.messages, input.assistantName)}</section>`;
+      : `<section class="card" id="transcript"><h2 class="ih">${DOC_ICON}Transcript</h2>${
+          translation && summary && input.messages.some((m) => m.role !== "system" && m.role !== "tool") ? `<p class="lang tlang">As spoken, in ${escapeHtml(summary.spokenLanguage)}. The summary above is in English.</p>` : ""
+        }${messagesHtml(call, input.messages, input.assistantName)}</section>`;
 
   const footHtml = input.historyUrl ? `<p class="foot"><a class="textlink" href="${escapeHtml(input.historyUrl)}">Open in call history</a></p>` : "";
   const hasPlayer = Boolean(input.recording?.stored_at && input.audioUrl);

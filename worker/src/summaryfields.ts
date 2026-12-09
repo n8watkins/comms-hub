@@ -111,6 +111,11 @@ export interface SummaryFields {
   isSpam: boolean;
   flags: Flag[];
   endedBy: EndedBy | "";
+  /**
+   * The language the caller spoke when it was not English ("Spanish"), from `spoken_language`; "" for
+   * English, for a summary without the field and for anything unusable. Every other field is in English.
+   */
+  spokenLanguage: string;
 }
 
 function keyOf(value: unknown): string {
@@ -183,7 +188,31 @@ export function normalizeSummary(summary: Record<string, unknown>): SummaryField
     isSpam: summary.is_spam === true || String(summary.is_spam).trim().toLowerCase() === "true",
     flags: parseFlags(summary.flags),
     endedBy: parseEndedBy(summary.ended_by),
+    spokenLanguage: parseLanguage(summary.spoken_language),
   };
+}
+
+/** Words that mean English, in the forms a model may write it. */
+const ENGLISH = new Set(["english", "en", "en-us", "en_us", "american english", "us english"]);
+
+/**
+ * A language name, as the owner reads it ("Spanish"), or "" for English and anything unusable: only
+ * letters, spaces, hyphens, apostrophes, commas and "and", at most 40 characters, so a model's sentence
+ * or a link never ends up in "Spoken in ..., translated".
+ */
+export function parseLanguage(value: unknown): string {
+  const text = given(value, 60).replace(/[.!]+$/, "");
+  if (text === "" || text.length > 40 || ENGLISH.has(text.toLowerCase())) return "";
+  if (!/^[\p{L}][\p{L} ,'-]*$/u.test(text)) return "";
+  return text
+    .split(" ")
+    .map((w) => (w === "and" ? w : sentenceCase(w)))
+    .join(" ");
+}
+
+/** "Spoken in Spanish, translated" for a call in another language; "" for English. */
+export function translationNote(f: Pick<SummaryFields, "spokenLanguage"> | null): string {
+  return f?.spokenLanguage ? `Spoken in ${f.spokenLanguage}, translated` : "";
 }
 
 const E164 = /^\+[1-9]\d{6,14}$/;

@@ -7,18 +7,20 @@ import { lookupContact } from "./google/contacts";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, hubCallUrl } from "./links";
 import { readLimitConfig } from "./limits";
 import type { InsightEvent } from "./summary";
-import { composeSummaryEmail } from "./summaryemail";
+import { composeSummaryEmail, needsEmailNow } from "./summaryemail";
+import { emailsEachCall, readCallEmails } from "./digest";
 import { normalizeSummary } from "./summaryfields";
 import { summaryExtras } from "./google/routes";
 
 /** A claim older than this is assumed abandoned (the Worker died mid-send) and may be retaken. */
 export const CLAIM_TTL_MS = 2 * 60 * 1000;
 
-export type InsightOutcome = "emailed" | "duplicate" | "no-results";
+/** "deferred": stored, but in CALL_EMAILS "daily" this call waits for the daily list (digest.ts). */
+export type InsightOutcome = "emailed" | "duplicate" | "no-results" | "deferred";
 
 export async function handleInsight(
   env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET" | "ASSISTANT_NAME" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_LIMIT_CENTS" | "MONTHLY_LIMIT_CENTS"> &
-    Partial<Pick<Env, "HUB_URL">> &
+    Partial<Pick<Env, "HUB_URL" | "CALL_EMAILS">> &
     Parameters<typeof summaryExtras>[0],
   event: InsightEvent,
   /** This Worker's own origin, used for the "Block this number" link in the email. */
@@ -50,6 +52,10 @@ export async function handleInsight(
       db.prepare("INSERT OR IGNORE INTO insight_flags (conversation_id, flag) VALUES (?1, ?2)").bind(event.conversationId, flag),
     ),
   ]);
+
+  // With a daily list instead of an email per call, only a flagged call (block-worthy, crisis or
+  // official) is emailed now; the rest are on the list, read from what was just stored.
+  if (!emailsEachCall(readCallEmails(env.CALL_EMAILS), needsEmailNow(fields))) return "deferred";
 
   // Claim the email. Only one delivery can win; a repeat sees emailed_at set or a fresh claim.
   const stale = new Date(now.getTime() - CLAIM_TTL_MS).toISOString();

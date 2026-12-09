@@ -218,7 +218,8 @@ export interface CallRow {
   voicemail_transcript_at?: string | null;
 }
 
-const CALL_COLUMNS =
+/** The columns of a CallRow, for a query of the calls table. */
+export const CALL_COLUMNS =
   "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated, voicemail_transcript, voicemail_transcript_status, voicemail_transcript_at";
 
 export async function getCall(db: D1Database, callSessionId: string): Promise<CallRow | null> {

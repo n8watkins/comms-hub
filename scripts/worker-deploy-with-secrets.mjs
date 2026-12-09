@@ -29,8 +29,22 @@ const TARGETS = {
   calls: {
     folder: "../worker/",
     required: ["TELNYX_API_KEY", "TELNYX_PUBLIC_KEY", "ASSISTANT_ID", "EMAIL_TO", "EMAIL_FROM", "LINK_SECRET", "HEALTH_TOKEN"],
-    // Keep equal to worker/src/optional-secrets.d.ts.
-    optional: ["APP_SIP_URI", "OWNER_CELL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"],
+    // Must equal the names declared in worker/src/optional-secrets.d.ts (checked below).
+    optional: [
+      "APP_SIP_URI",
+      "OWNER_CELL",
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+      "GOOGLE_REFRESH_TOKEN",
+      "ACCESS_TEAM_DOMAIN",
+      "ACCESS_AUD",
+      "OWNER_EMAIL",
+      "WEBRTC_CREDENTIAL_ID",
+      "GOOGLE_SERVER_CLIENT_ID",
+      "GOOGLE_ANDROID_CLIENT_ID",
+      "BUSINESS_NUMBER",
+    ],
+    optionalDeclarations: "src/optional-secrets.d.ts",
   },
   failover: {
     folder: "../failover/",
@@ -55,6 +69,17 @@ const declared = block ? [...block[1].matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[
 if (!declared || declared.join(",") !== [...target.required].sort().join(",")) {
   console.error(`The required secrets here do not match secrets.required in ${target.folder}wrangler.jsonc. Update this script.`);
   process.exit(1);
+}
+
+// The optional list must match the Worker's own declaration of its optional secrets, so a secret added
+// there is never silently left out of a deploy.
+if (target.optionalDeclarations) {
+  const source = readFileSync(join(cwd, target.optionalDeclarations), "utf8");
+  const names = [...source.matchAll(/^\s*([A-Z][A-Z0-9_]*)\?:\s*string;/gm)].map((m) => m[1]).sort();
+  if (names.join(",") !== [...target.optional].sort().join(",")) {
+    console.error(`The optional secrets here do not match ${target.folder}${target.optionalDeclarations}. Update this script.`);
+    process.exit(1);
+  }
 }
 
 const set = (name) => typeof process.env[name] === "string" && process.env[name] !== "";

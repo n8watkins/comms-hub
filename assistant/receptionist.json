@@ -9,7 +9,7 @@
   },
   "transcription": {
     "model": "deepgram/flux",
-    "language": "en"
+    "language": "multi"
   },
   "telephony_settings": {
     "time_limit_secs": 360,

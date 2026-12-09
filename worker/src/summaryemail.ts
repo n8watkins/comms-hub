@@ -22,6 +22,7 @@ import {
   minorLines,
   nextStepPanel,
   noOrphan,
+  noteLine,
   numberActionsText,
   outcomeFor,
   panel,
@@ -55,6 +56,7 @@ import {
   isBlockFirst,
   nextStepFor,
   normalizeSummary,
+  translationNote,
   type ContactMatch,
   type Flag,
   type SummaryFields,
@@ -77,6 +79,15 @@ export function flagLevel(flag: Flag): FlagLevel {
 /** The flags of a summary as pills, most serious first. */
 export function flagItems(f: SummaryFields): FlagItem[] {
   return sortFlags(f.flags.map((x) => ({ label: FLAG_LABELS[x], level: flagLevel(x) })));
+}
+
+/**
+ * True for a call that should reach the owner at once even when he gets a daily list instead of an
+ * email per call (CALL_EMAILS "daily"): any red, block-worthy flag, or a crisis or official call. The
+ * amber notes (off topic, silent, wrong number, ...) wait for the list.
+ */
+export function needsEmailNow(f: SummaryFields): boolean {
+  return f.flags.some((x) => flagLevel(x) !== "info");
 }
 
 /** "Still missing" helps only when the owner may follow up: not for a pitch, a robocall, spam or a call to block. */
@@ -257,6 +268,8 @@ export interface CallEmailParts {
   match?: ContactMatch;
   contacts: ContactRow[];
   about: string;
+  /** Under `about` when the caller spoke another language: "Spoken in Spanish, translated". */
+  translation?: string;
   /** A titled panel before the next step (a voicemail's "What they said"). */
   said?: { title: string; html: string; text: string } | null;
   nextStep: string;
@@ -282,6 +295,7 @@ export function renderCallEmail(p: CallEmailParts, assetOrigin: string | null | 
     p.match ? contactMatchRows(p.match, NAME_DIFFERS, assetOrigin) : "",
     contactTable(p.contacts, assetOrigin),
     p.about ? paragraph(p.about) : "",
+    noteLine(p.translation ?? ""),
     // The transcript icon, as on the call page's section of the same name.
     p.said ? panel(p.said.title, p.said.html, "neutral", null, "", assetOrigin, "transcript") : "",
     nextStepPanel(p.nextStep, p.actions, p.nextTone, p.prominent, assetOrigin),
@@ -309,6 +323,7 @@ export function renderCallEmail(p: CallEmailParts, assetOrigin: string | null | 
     ...p.contacts.filter((c) => c.value !== "").map((c) => `${c.label}: ${c.value}${c.note ? ` (${c.note})` : ""}`),
     "",
     p.about,
+    p.translation ?? "",
     p.said ? `\n${p.said.title}:\n${p.said.text}` : "",
     p.nextStep ? `\nNext step: ${p.nextStep}` : "",
     ...p.extraPanels.map((x) => `\n${extraPanelText(x)}`),
@@ -429,9 +444,10 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
         extraIsMain && extraPanels[0] ? `${extraPanels[0].title}: ${extraPanels[0].lines.slice(0, 2).join(", ")}` : nextStep ? `Next step: ${nextStep}` : f.gist,
       ),
       flags,
-      details: [[typeWords(f), f.organization !== displayName ? f.organization : ""]],
+      details: [[typeWords(f), f.callerTitle, f.organization !== displayName ? f.organization : ""]],
       contacts,
       about: f.gist,
+      translation: translationNote(f),
       nextStep,
       nextTone: "neutral",
       prominent: actionsProminent(actions, flags.length > 0 || f.isSpam),

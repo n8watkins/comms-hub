@@ -64,6 +64,13 @@
     // voicemail in the email and on the call page. It costs money once the daily free Workers AI
     // allowance is used up (see README, "Voicemail transcripts"), so it stays `off` until switched on.
     "VOICEMAIL_TRANSCRIPTION": "off",
+    // How the owner hears about calls (see README, "Daily list of calls"). `each`: one email per
+    // assistant call and per voicemail, as before. `daily`: one "Today's calls" email a day at DIGEST_TIME;
+    // only flagged calls (block-worthy, crisis or official) still email at once. `both`: each email and
+    // the daily list. Anything else is `each`.
+    "CALL_EMAILS": "each",
+    // When the daily list goes out, America/Los_Angeles, 24-hour HH:MM (`daily` and `both` only).
+    "DIGEST_TIME": "18:00",
     // Seconds each phone rings (5 to 45).
     "RING_APP_SECS": "15",
     "RING_CELL_SECS": "20",

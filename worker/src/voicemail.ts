@@ -13,6 +13,7 @@ import { actionsProminent, blockOnly, fitWords, mediaButtons, renderCallEmail, t
 import { carrierWords, contactDetails, contactMatch } from "./summaryfields";
 import { lookupContact } from "./google/contacts";
 import { TRANSCRIPT_WAIT_MS, transcriptWithin } from "./transcribe";
+import { emailsEachCall, type CallEmails } from "./digest";
 
 /** A recording shorter than this is silence or a hang-up: no email. */
 export const MIN_VOICEMAIL_SECONDS = 2;
@@ -144,6 +145,11 @@ export interface VoicemailDeps {
   assistantName?: string;
   /** The HUB_URL var as set (may be missing or empty). */
   hubUrl?: string;
+  /**
+   * CALL_EMAILS (digest.ts). In "daily" a voicemail gets no email of its own: it is on the daily list.
+   * A voicemail carries no flags, so none of them goes out at once. Default "each".
+   */
+  callEmails?: CallEmails;
   /** Pause between the two send attempts; tests pass an instant one. */
   sleep?: (ms: number) => Promise<void>;
   /** How long to wait for the transcript before sending without it (default TRANSCRIPT_WAIT_MS). */
@@ -166,8 +172,9 @@ export async function emailVoicemail(
   sessionId: string,
   recordingSecs: number | null,
   transcript?: Promise<VoicemailTranscript | null>,
-): Promise<"emailed" | "skipped" | "duplicate" | "failed"> {
+): Promise<"emailed" | "skipped" | "duplicate" | "failed" | "deferred"> {
   if (recordingSecs !== null && recordingSecs < MIN_VOICEMAIL_SECONDS) return "skipped";
+  if (!emailsEachCall(deps.callEmails ?? "each", false)) return "deferred";
   let claimed = false;
   try {
     claimed = await claimVoicemailEmail(deps.db, sessionId);

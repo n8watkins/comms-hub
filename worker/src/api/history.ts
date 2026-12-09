@@ -105,6 +105,8 @@ export interface CallDetail extends CallListItem {
     facts: Array<{ label: string; value: string }>;
     missing: string[];
     blockFirst: boolean;
+    /** The language the caller spoke when it was not English ("Spanish"): the summary is then a translation. Null for English. */
+    spokenLanguage: string | null;
   } | null;
   transcript: Array<{ role: "assistant" | "caller" | "other"; text: string; at: string | null }>;
   blocked: boolean;
@@ -340,6 +342,7 @@ export async function getCallDetail(db: D1Database, id: string): Promise<CallDet
           facts: [...givenContactFacts(summary, row.from_number), ...factRows(summary).map(([label, value]) => ({ label, value }))],
           missing: summary.missing,
           blockFirst: isBlockFirst(summary),
+          spokenLanguage: orNull(summary.spokenLanguage),
         }
       : null,
     transcript: messages

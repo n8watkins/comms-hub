@@ -247,13 +247,18 @@ export interface StripInput {
   flags?: FlagItem[];
 }
 
+/** Every flag as a pill, most serious first: filled for block and care flags, outlined for notes. */
+export function flagPills(items: FlagItem[]): string {
+  return sortFlags(items)
+    .map((p) => `<span style="display:inline-block;margin:0 6px 6px 0;padding:3px 10px;border-radius:999px;${FLAG_STYLE[p.level]};font-size:${TYPE.meta}px;font-weight:700;line-height:18px;white-space:nowrap">${escapeHtml(p.label)}</span>`)
+    .join("");
+}
+
 /** "Flagged" as the heading of its own block, then every flag as a pill on the same footing. */
 export function flagBlock(items: FlagItem[]): string {
   if (items.length === 0) return "";
   const c = PANEL[flagTone(items)];
-  const pills = sortFlags(items)
-    .map((p) => `<span style="display:inline-block;margin:0 6px 6px 0;padding:3px 10px;border-radius:999px;${FLAG_STYLE[p.level]};font-size:${TYPE.meta}px;font-weight:700;line-height:18px;white-space:nowrap">${escapeHtml(p.label)}</span>`)
-    .join("");
+  const pills = flagPills(items);
   return `<tr><td style="padding:14px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${c.bg}" style="background:${c.bg};border-radius:${RADIUS.control}px;padding:12px 14px 8px;font-family:${FONT}"><div style="font-size:18px;line-height:24px;font-weight:800;color:${c.ink}">Flagged</div><div style="margin-top:8px;line-height:0;font-size:0">${pills}</div></td></tr></table></td></tr>`;
 }
 
@@ -404,6 +409,12 @@ export function contactTable(rows: ContactRow[], assetOrigin?: string | null): s
 
 export function paragraph(text: string): string {
   return `<tr><td style="padding:14px ${PAD}px 0;font-family:${FONT};font-size:${TYPE.body}px;line-height:24px;color:${C.ink}">${noOrphan(escapeHtml(text))}</td></tr>`;
+}
+
+/** A short quiet note right under a paragraph: "Spoken in Spanish, translated". Nothing for "". */
+export function noteLine(text: string): string {
+  if (!text) return "";
+  return `<tr><td style="padding:4px ${PAD}px 0;font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;font-weight:600;color:${C.ink2}">${noOrphan(escapeHtml(text))}</td></tr>`;
 }
 
 export interface Button {

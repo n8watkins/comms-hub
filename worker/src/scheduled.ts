@@ -6,6 +6,7 @@
 //   contacts_refresh  refresh the Google contacts cache when it is older than CONTACTS_REFRESH_HOURS
 //   hold_expiry       delete calendar holds nobody decided on in time, and email the owner once
 //   daily_digest      send "Today's calls" once a day at DIGEST_TIME (CALL_EMAILS daily or both; digest.ts)
+//   db_backup         write the nightly database backup to R2 once a day at BACKUP_TIME (backup.ts)
 // To add one, list it in scheduledJobs (index.ts) and in worker/README.md, "Cron".
 
 export interface ScheduledJob {

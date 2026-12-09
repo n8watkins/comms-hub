@@ -108,9 +108,77 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0011 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0014 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
+The `migrations` check includes `0014` (`db_backups`), so apply migration 0014 before deploying the Worker that carries it, or the check fails and the failover Worker sees an unhealthy main Worker.
+
+### Nightly database backup
+
+The call history, block and voicemail lists, contacts cache, bookings and app-build records all live in the one D1 database.
+Without this job nothing outside D1 holds a copy.
+
+**What D1 already gives, and what it does not (Cloudflare docs, read 2026-12-09):**
+- D1 Time Travel restores the database to any minute within the last 7 days on the Workers Free plan and 30 days on Workers Paid, at no cost (`developers.cloudflare.com/d1/reference/time-travel/` and `/d1/platform/limits/`).
+  It covers a bad migration or a bad `DELETE`.
+  It does not outlive those windows, it cannot be browsed (only restored over the live database, at most 10 restores per 10 minutes), and it does not bring back a deleted database.
+  The same page points to exporting into R2 "if you wish to store a state of your D1 database for longer than 30 days".
+- A Worker cannot export a whole database through its binding.
+  The binding's `dump()` "only works on databases created during D1's alpha period" (`/d1/worker-api/d1-database/`), and this database is a current one.
+  The documented export is the REST API and `wrangler d1 export`, which need a Cloudflare API token.
+  What a Worker can do is read tables one by one through the binding, and `batch()` runs its statements "in one SQLite transaction", so every table in a batch is from the same instant.
+
+**What the job does.**
+The cron job `db_backup` runs every 15 minutes like the others, and acts on the first run at or after `BACKUP_TIME` (default `03:00`, America/Los_Angeles) once per Los Angeles day:
+1. It claims the day in D1 (`db_backups`, migration 0014), the same pattern as the daily list of calls, so two runs write one copy.
+2. It reads the schema from `sqlite_master`, then reads every table in one batch together with a second look at the schema (if a migration landed in between, the run fails as `schema_changed` and the next run tries again).
+   The tables come from the database itself, so a table a later migration adds is backed up with no list to update.
+   SQLite's own (`sqlite_*`) and Cloudflare's (`_cf_*`) tables are skipped; wrangler's `d1_migrations` is kept, so a restored database knows which migrations it has.
+3. It writes one SQL file (`PRAGMA defer_foreign_keys`, the CREATE statements, one `INSERT` per row on one line, then the indexes, triggers and views), gzip-compressed, to the `comms-hub-db-backups` bucket as `daily/<day>.sql.gz`, and checks the stored size.
+4. It deletes the copies beyond the newest `BACKUP_KEEP_COPIES` (default 14).
+
+**Why this design.**
+It needs nothing the account does not already have: the cron, D1 and R2 bindings are in place, it costs nothing, and no key exists that could be stolen.
+The alternatives were rejected:
+- A GitHub Action running `wrangler d1 export` needs a Cloudflare API token in the secrets of a public repository, which the owner has not approved.
+- A Workflow that calls the D1 export REST API (the Cloudflare example) needs the same kind of token stored in the Worker, and a second moving part.
+- Relying on Time Travel alone leaves nothing after 7 days (free) or 30 days (paid) and nothing outside Cloudflare's D1.
+The price is a size ceiling: one run holds the database in memory (128 MB per Worker run), so the job refuses a database over 20 MB (`too_large`, the step word logged and emailed).
+The live database was about 0.4 MB on 2026-12-09, so that is far away; if it ever fails that way, switch to the REST export in a Workflow.
+On the Workers Free plan a cron run has only 10 ms of CPU time (Workers limits page), and compressing and encoding a large dump takes CPU; on Workers Paid the limit is 30 seconds by default.
+If the job fails on a plan with the free limit, the failure shows up as a failed day and an email, not as a problem for calls.
+
+**Only its own files can be deleted.**
+The job is bound to a bucket of its own and is never given the recordings or app-build buckets.
+Within that bucket it only ever lists the prefix `daily/` and only deletes a key that matches exactly `daily/YYYY-MM-DD.sql.gz`; any other object (a note someone saved there, a `.bak`) is left alone.
+`test/backup.test.ts` proves that with unrelated keys in the same bucket.
+
+**Cost.**
+14 copies of the 0.4 MB database compress to well under 1 MB each, so the bucket holds a few megabytes.
+R2's free allowance is 10 GB-month, shared with call recordings and app builds, and 1 million write and 10 million read operations a month; the job makes about 4 operations a day (a list, a put, a head, a delete).
+So it costs $0.00.
+At R2's published standard price ($0.015 per GB-month, rising to $0.0185 for new subscriptions from 2027-01-01) even 100 MB of copies would be about 2 cents a month.
+Call recordings are out of scope: they are in R2 already and have their own 90-day rule.
+
+**When it fails.**
+A failed run never touches calls: it is its own cron job, and one failing job cannot stop the others.
+It logs one line, `db_backup_failed`, with the day, the attempt and a fixed step word (`schema`, `too_large`, `schema_changed`, `read`, `encode`, `upload`, `verify`), never a message, a number or a row, and stores the same word in `db_backups.error_code`.
+A failed day is tried again by the next cron runs, four times in all.
+After `BACKUP_ALERT_AFTER_DAYS` (default 2) failed days in a row the owner gets one email through the same email path as the other alerts; no more until a day succeeds and a later streak fails again.
+If the email itself cannot be sent, the next cron run of that day tries again.
+Look at the days with `npx wrangler d1 execute comms-hub-calls --remote --command "SELECT day_key, status, attempts, bytes, error_code FROM db_backups ORDER BY day_key DESC LIMIT 10"`.
+
+**Restore (only ever into a new local database).**
+1. Download one copy (read-only). Pick the day from the `db_backups` query above (its `object_key` column is the key):
+   `npx wrangler r2 object get comms-hub-db-backups/daily/2026-12-09.sql.gz --remote --file backup.sql.gz`
+2. Load it into a folder that does not exist yet, from the `worker` folder:
+   `node scripts/restore-backup.mjs backup.sql.gz ./restored-db`
+   The script gunzips the file, runs it with `wrangler d1 execute --local --persist-to ./restored-db`, and compares each table's row count with the count written at the end of the backup.
+   It refuses a folder that is not empty and has no way to reach the live database.
+3. Look at the data: `npx wrangler d1 execute comms-hub-calls --local --persist-to ./restored-db --command "SELECT COUNT(*) FROM calls"`.
+Putting restored data back into the live database is a separate decision: copy the rows you need with `INSERT` statements, or create a new D1 database from the file (`wrangler d1 execute <new db> --remote --file`), and point the binding at it deliberately.
+The copy includes the `db_backups` row of the day it was taken (it shows as `running`); that is expected.
+`test/backup.test.ts` loads a dump into a fresh database and compares every row of every table, with awkward text (quotes, line breaks, `;`, `--`, emoji) included.
 
 ### Safety net
 
@@ -853,6 +921,7 @@ A job that throws is logged as `scheduled_job_failed` with its name and never st
 | `contacts_refresh` | When Google is connected and the contacts cache is older than `CONTACTS_REFRESH_HOURS`, refreshes it. |
 | `hold_expiry` | Deletes calendar holds nobody decided on within `HOLD_EXPIRY_HOURS`, and sends one "Hold expired" email. |
 | `daily_digest` | With `CALL_EMAILS` `daily` or `both`, sends "Today's calls" once a day at or after `DIGEST_TIME` (see "Daily list of calls"). Does nothing with `each`. |
+| `db_backup` | Once a day at or after `BACKUP_TIME`, writes a compressed SQL dump of every table to the `comms-hub-db-backups` bucket and removes copies beyond `BACKUP_KEEP_COPIES` (see "Nightly database backup"). |
 
 ## Authentication
 
@@ -893,6 +962,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0011_call_digests.sql` | `call_digests` (one row per Los Angeles day: the claim, when the daily list was sent, its window and how many calls it held); changes nothing else. |
 | `0012_google_nonces.sql` | Adds `google_nonces` (hash and expiry of the one-time nonces for the app's Google sign-in). |
 | `0013_app_builds.sql` | Adds `app_builds` (one row per published Android build: versionCode, versionName, size, SHA-256, notes, time, R2 key). |
+| `0014_db_backups.sql` | Adds `db_backups` (one row per Los Angeles day: the claim, its result, the copy's key and size, and when the failing-backup email went out). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -930,6 +1000,9 @@ A missing or unusable value falls back to its default and is logged.
 | `FIND_TIMES_MAX_PER_CALL`, `HOLD_MAX_PER_CALL`, `HOLD_MAX_PER_NUMBER`, `HOLD_MAX_PENDING` | `2`, `1`, `2`, `5` | The tool limits. |
 | `HOLD_EXPIRY_HOURS` | `24` | A hold nobody decided on is deleted after this. |
 | `GOOGLE_CALENDAR_ID` | `primary` | |
+| `BACKUP_TIME` | `03:00` | When the nightly backup is written, America/Los_Angeles, 24-hour. |
+| `BACKUP_KEEP_COPIES` | `14` | How many daily copies are kept, 1 to 90. |
+| `BACKUP_ALERT_AFTER_DAYS` | `2` | Failed days in a row before the owner gets one email, 1 to 30. |
 | `HUB_URL` | empty | The Hub web app's address (`https://...`). When set, every email and the call page link "Open in call history" to `<HUB_URL>/call/<session id>`, and the lists link goes to `<HUB_URL>/blocked`; empty means the emails link the signed call page. |
 | `WORKER_URL` | empty | This Worker's own address (`https://...`), for the cron job's "Hold expired" email only: its brand icon and the call page link. Empty means a text-only brand there. |
 
@@ -978,6 +1051,7 @@ To remove a secret, use `npx wrangler secret delete <NAME>`.
 | `DB` | D1 database `comms-hub-calls`. |
 | `RECORDINGS` | R2 bucket `comms-hub-recordings` (90-day lifecycle rule on `recordings/`). |
 | `APP_BUILDS` | R2 bucket `comms-hub-app-builds`: the Android app's APKs (`builds/<versionCode>.apk`). See "App builds". |
+| `DB_BACKUPS` | R2 bucket `comms-hub-db-backups`: the nightly database copies (`daily/<day>.sql.gz`). A bucket of its own, so the job cannot reach recordings or app builds. See "Nightly database backup". |
 | `EMAIL` | Cloudflare Email Sending. |
 | `AI` | Workers AI, for voicemail transcripts. Used only while `VOICEMAIL_TRANSCRIPTION` is `on`; marked `remote` because Workers AI always runs on Cloudflare. |
 | `ASSETS` | The built Hub web app (`web/dist`). No setup. |

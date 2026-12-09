@@ -46,6 +46,8 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     ...(env as unknown as Env),
     DB: env.DB,
     RECORDINGS: env.RECORDINGS,
+    ASSETS: env.ASSETS,
+    CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     EMAIL: EMAIL as unknown as SendEmail,
     TELNYX_PUBLIC_KEY: keys.publicKeyBase64,
     TELNYX_API_KEY: "test-api-key",
@@ -66,6 +68,8 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     DND: "off",
     CELL_CALLER_ID: "caller",
     RING_PROMPT_VOICE: "",
+    // Lets every request through; the sign-in tests pass a counting one.
+    AUTH_LIMITER: { limit: () => Promise.resolve({ success: true }) },
     ...vars,
   };
 }

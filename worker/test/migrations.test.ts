@@ -21,7 +21,7 @@ const NAMES = [
   "0004_ring_human_first.sql",
   "0005_contacts_calendar.sql",
   "0006_call_flags.sql",
-  // 0007 is the Hub web app's (device tokens), on its own branch.
+  "0007_device_tokens.sql",
   "0008_voicemail_list_caller_checks.sql",
   "0009_voicemail_transcript.sql",
 ];
@@ -79,7 +79,7 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0006, 0008 and 0009, in order", () => {
+  it("are exactly 0001 to 0009, in order, with no gap", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -94,6 +94,7 @@ describe("migrations", () => {
         "calls",
         "contact_suggestions",
         "contacts_cache",
+        "device_tokens",
         "events",
         "google_state",
         "insight_flags",
@@ -147,6 +148,7 @@ describe("migrations", () => {
     await apply("0004_ring_human_first.sql");
     await apply("0005_contacts_calendar.sql");
     await apply("0006_call_flags.sql");
+    await apply("0007_device_tokens.sql");
     await apply("0008_voicemail_list_caller_checks.sql");
     await apply("0009_voicemail_transcript.sql");
 

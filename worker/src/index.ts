@@ -13,6 +13,9 @@ import { runJobs, type ScheduledJob } from "./scheduled";
 import { parseInsightEvent } from "./summary";
 import { createTelnyxClient, type TelnyxClient } from "./telnyx";
 import { transcriptionOn, whisper } from "./transcribe";
+import { API_PREFIX, handleApi } from "./api/router";
+import { serveApp } from "./api/shell";
+import type { JWTVerifyGetKey } from "jose";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -25,6 +28,12 @@ export interface Deps {
   oauthFetch?: typeof fetch;
   /** How long the voicemail email waits for its transcript (default TRANSCRIPT_WAIT_MS); tests shorten it. */
   transcriptWaitMs?: number;
+  /** fetch for the owner API's Telnyx request (the calling token); tests inject a fake. */
+  fetch?: typeof fetch;
+  /** Cloudflare Access signing keys; tests inject their own, the Worker fetches the team's. */
+  accessKeys?: JWTVerifyGetKey;
+  /** Google's signing keys for the Android app's sign-in; tests inject their own. */
+  googleKeys?: JWTVerifyGetKey;
 }
 
 /** Every job the cron trigger runs, each on its own (see scheduled.ts). */
@@ -166,8 +175,28 @@ export function createWorker(deps: Deps): {
         return response;
       }
       if (pathname.startsWith(`${GOOGLE_PATH}/`)) return handleGoogleRoute(request, env, makeGoogle, log, deps.oauthFetch);
+      // The owner API and the Hub web app (see src/api). The Worker's own routes above keep priority.
+      if (pathname.startsWith(API_PREFIX) || pathname === "/api") {
+        const pending: Promise<unknown>[] = [];
+        const response = await handleApi(request, env, {
+          makeClient: deps.makeClient,
+          fetch: deps.fetch ?? ((input, init) => fetch(input, init)),
+          accessKeys: deps.accessKeys,
+          googleKeys: deps.googleKeys,
+          background: (work) => {
+            const safe = work.catch((error: unknown) => log("background_error", { route: "api", message: String(error) }));
+            if (ctx) ctx.waitUntil(safe);
+            else pending.push(safe);
+          },
+          log,
+        });
+        await Promise.all(pending);
+        return response;
+      }
       const isGoogleWebhook = GOOGLE_WEBHOOK_PATHS.includes(pathname);
-      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight" && !isGoogleWebhook) return text(404, "not found");
+      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight" && !isGoogleWebhook) {
+        return env.ASSETS ? serveApp(request, env.ASSETS) : text(404, "not found");
+      }
       if (request.method !== "POST") return text(405, "method not allowed");
 
       const raw = await readBody(request);

@@ -34,6 +34,7 @@ export default defineConfig(async () => {
         },
       }),
     ],
-    test: { setupFiles: ["./test/apply-migrations.ts"] },
+    // The web app (web/) has its own tests and runner.
+    test: { setupFiles: ["./test/apply-migrations.ts"], include: ["test/**/*.test.ts"] },
   };
 });

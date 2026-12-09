@@ -35,6 +35,7 @@ import dev.n8builds.commshub.system.RequirementState
 import dev.n8builds.commshub.ui.call.CallActivity
 import dev.n8builds.commshub.ui.home.HomeScreen
 import dev.n8builds.commshub.ui.home.HomeStatusResolver
+import dev.n8builds.commshub.ui.history.CallHistoryRoute
 import dev.n8builds.commshub.ui.home.rememberSnackbarHostState
 import dev.n8builds.commshub.ui.setup.SetupScreen
 import dev.n8builds.commshub.ui.signin.SignInScreen
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
         val handedNumber by pendingDial.collectAsStateWithLifecycle()
         var showSetup by rememberSaveable { mutableStateOf(false) }
         var dialed by rememberSaveable { mutableStateOf("") }
+        var showCalls by rememberSaveable { mutableStateOf(false) }
         var requirements by remember { mutableStateOf(readiness.check()) }
         val snackbar = rememberSnackbarHostState()
         val scope = rememberCoroutineScope()
@@ -137,7 +139,17 @@ class MainActivity : ComponentActivity() {
 
         BackHandler(enabled = showSetup) { showSetup = false }
 
-        if (showSetup) {
+        if (showCalls) {
+            CallHistoryRoute(
+                graph = graph,
+                onClose = { showCalls = false },
+                // "Call back" puts the number on the dial pad; the owner taps Call there.
+                onCallBack = { number ->
+                    dialed = number
+                    showCalls = false
+                },
+            )
+        } else if (showSetup) {
             SetupScreen(
                 requirements = requirements,
                 pushConfigured = BuildConfig.PUSH_CONFIGURED,
@@ -177,6 +189,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onRetry = graph::reconnect,
                 onOpenSetup = { showSetup = true },
+                onOpenCalls = { showCalls = true },
                 onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
                 snackbarHostState = snackbar,
                 updateRow = { UpdateRow(graph.updates) },

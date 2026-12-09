@@ -1,0 +1,95 @@
+package dev.n8builds.commshub.data
+
+import com.google.gson.Gson
+import com.google.gson.JsonParseException
+import java.util.Base64
+
+/**
+ * The first page of the call list, kept on the phone so the list still shows when there is no
+ * connection. The server stays the only history: this is a copy of what was last on screen, and
+ * it is replaced by every successful refresh.
+ *
+ * Caller names and numbers are private, so the copy is encrypted like the session ([SecretCipher]),
+ * is tied to the session that loaded it, and is deleted on sign-out. Nothing is cached for a
+ * call's detail, its summary text or its audio.
+ */
+class CallListCache(
+    private val cipher: SecretCipher,
+    private val store: KeyValueStore,
+) {
+    private val gson = Gson()
+
+    /** The cached calls of [deviceId]'s session, or null when there are none or they cannot be read. */
+    fun load(deviceId: String): List<CallItem>? {
+        val encoded = store.getString(KEY) ?: return null
+        val stored = try {
+            val plain = cipher.decrypt(Base64.getDecoder().decode(encoded))
+            gson.fromJson(String(plain, Charsets.UTF_8), Stored::class.java)
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: JsonParseException) {
+            null
+        } catch (_: java.security.GeneralSecurityException) {
+            null
+        }
+        if (stored == null || stored.version != VERSION || stored.deviceId != deviceId) {
+            clear()
+            return null
+        }
+        return stored.calls
+            .orEmpty()
+            .filter { it.id != null && it.startedAt != null }
+            .map { it.toItem() }
+    }
+
+    fun save(deviceId: String, calls: List<CallItem>) {
+        val stored = Stored(VERSION, deviceId, calls.take(MAX_ITEMS).map(StoredCall::from))
+        val cipherText = cipher.encrypt(gson.toJson(stored).toByteArray(Charsets.UTF_8))
+        store.putString(KEY, Base64.getEncoder().encodeToString(cipherText))
+    }
+
+    fun clear() {
+        store.remove(KEY)
+    }
+
+    /** The on-disk shape, versioned and tolerant of missing fields. */
+    private data class Stored(val version: Int? = null, val deviceId: String? = null, val calls: List<StoredCall>? = null)
+
+    private data class StoredCall(
+        val id: String? = null,
+        val from: String? = null,
+        val name: String? = null,
+        val kind: String? = null,
+        val startedAt: String? = null,
+        val durationSecs: Int? = null,
+        val audio: String? = null,
+        val gist: String? = null,
+        val isSpam: Boolean? = null,
+        val seen: Boolean? = null,
+    ) {
+        fun toItem() = CallItem(
+            id = id.orEmpty(),
+            from = from,
+            name = name,
+            kind = kind?.let { runCatching { CallKind.valueOf(it) }.getOrNull() } ?: CallKind.OTHER,
+            startedAt = startedAt.orEmpty(),
+            durationSecs = durationSecs,
+            audio = audio?.let { runCatching { AudioStatus.valueOf(it) }.getOrNull() } ?: AudioStatus.NONE,
+            gist = gist,
+            isSpam = isSpam ?: false,
+            seen = seen ?: true,
+        )
+
+        companion object {
+            fun from(c: CallItem) = StoredCall(
+                c.id, c.from, c.name, c.kind.name, c.startedAt, c.durationSecs, c.audio.name, c.gist, c.isSpam, c.seen,
+            )
+        }
+    }
+
+    private companion object {
+        const val VERSION = 1
+        const val KEY = "call_list.v1"
+        const val MAX_ITEMS = 100
+    }
+}

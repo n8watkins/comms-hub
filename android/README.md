@@ -6,7 +6,17 @@ The owner signs in with his Google account, as in the Hub; the Comms Hub Worker 
 It is built on the official Telnyx Android WebRTC SDK (MIT), version 3.8.3, and its call handling started from the SDK's `samples/connection_service_app` (see `NOTICE`).
 
 Version 1 does only this: Google sign-in, registration status, incoming calls, the in-call screen, a dial pad, and the permission and battery checks.
-Texting, call history and chat are for later lanes.
+Texting and chat are for later lanes.
+
+## Call history
+
+The clock icon on the home screen opens Recent calls, newest first, and a tap opens one call: the receptionist's summary and conversation, the voicemail words, and the recording or voicemail to play.
+The app uses the Worker's existing owner API with its device token, so the server needs no change: `GET /api/calls` (paged by `nextCursor`), `GET /api/calls/:id`, `GET /api/calls/:id/audio` (streamed with the token in the `Authorization` header, range requests) and `POST /api/calls/:id/seen`.
+The server stays the only history.
+The one thing kept on the phone is the first page of the list, encrypted like the session and deleted on sign-out, so the list still opens without a connection.
+Details and audio are never stored; the player is released when the call screen closes, pauses when the app leaves the screen, and does not start while a call rings or is on.
+"Call back" puts the number on the dial pad; the owner taps Call there.
+Nothing from the history is written to the log.
 
 ## Build environment
 

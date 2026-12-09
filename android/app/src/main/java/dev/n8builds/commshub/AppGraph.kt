@@ -16,8 +16,11 @@ import dev.n8builds.commshub.connection.ConnectionPolicy
 import dev.n8builds.commshub.connection.ReconnectBackoff
 import dev.n8builds.commshub.connection.StayConnectedService
 import dev.n8builds.commshub.data.AppSettings
+import dev.n8builds.commshub.data.CallHistoryApi
+import dev.n8builds.commshub.data.CallListCache
 import dev.n8builds.commshub.data.KeystoreSecretCipher
 import dev.n8builds.commshub.data.SessionStore
+import dev.n8builds.commshub.data.HttpCallHistoryApi
 import dev.n8builds.commshub.data.SharedPreferencesStore
 import dev.n8builds.commshub.hub.CallingTokens
 import dev.n8builds.commshub.hub.HttpHubApi
@@ -71,6 +74,10 @@ class AppGraph(private val context: Context) {
     private val api: HubApi = HttpHubApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     private val google = GoogleSignIn(BuildConfig.GOOGLE_SERVER_CLIENT_ID)
     val callingTokens = CallingTokens(sessionStore, api, onSessionRevoked = { onMain { onSessionRevoked() } })
+
+    /** The call history routes, and the encrypted copy of the last list. Opened screens use them; nothing here loads by itself. */
+    val callHistoryApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val callListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE))
 
     private val pushTokens = FirebasePushTokens(sessionStore)
     val session = TelnyxSession(
@@ -290,9 +297,15 @@ class AppGraph(private val context: Context) {
         }
     }
 
+    /** The server answered "not signed in" to a request made outside this class, such as the call history. */
+    fun sessionRevokedByServer() {
+        onMain { onSessionRevoked() }
+    }
+
     /** Signs out here and ends the session on the server (now, or as soon as it can be reached). */
     fun signOut() {
         val current = sessionStore.load()
+        callListCache.clear()
         cancelRetry()
         session.disconnect()
         sessionStore.clear()
@@ -372,6 +385,7 @@ class AppGraph(private val context: Context) {
         cancelRetry()
         session.disconnect()
         sessionStore.clear()
+        callListCache.clear()
         _signedOutNotice.value = SignInProblem.SignedOutRemotely
         _signedIn.value = false
         syncBackgroundConnection()
@@ -393,6 +407,9 @@ class AppGraph(private val context: Context) {
 
         /** Settings live in their own file, apart from the encrypted session. */
         const val SETTINGS_FILE = "commshub_settings"
+
+        /** The encrypted copy of the call list, apart from the session. */
+        const val CALL_CACHE_FILE = "commshub_call_cache"
 
         /** Retries are spread by up to a fifth of the wait. */
         const val JITTER_DIVISOR = 5L

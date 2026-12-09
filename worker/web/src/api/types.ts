@@ -27,8 +27,8 @@ export interface CallListItem {
   isSpam: boolean;
   audio: AudioStatus;
   recordingSecs: number | null;
-  // -- Planned fields, shaped after the contacts and bookings tables (migration 0005). Optional: the
-  //    Worker does not send them yet, and the app shows nothing for them until it does.
+  // -- Fields from the contacts, bookings and seen state (migrations 0005 to 0010). Optional: a Worker
+  //    from before them does not send them, and the app then shows nothing for them.
   /** The caller's Google contact, matched by number (contacts_cache). */
   contact?: ContactInfo | null;
   /** The meeting the assistant proposed or held on this call (bookings). */
@@ -116,7 +116,7 @@ export interface CallDetail extends CallListItem {
   } | null;
   transcript: Array<{ role: "assistant" | "caller" | "other"; text: string; at: string | null }>;
   blocked: boolean;
-  /** Planned: the open contact suggestion for this call, if any. */
+  /** The contact suggestion for this call, if any. Missing on an older Worker. */
   contactSuggestion?: ContactSuggestion | null;
 }
 
@@ -154,7 +154,7 @@ export interface LineStatus {
   } | null;
   ringing: { mode: string | null; quietStart: string | null; quietEnd: string | null; doNotDisturb: boolean | null };
   calling: { configured: boolean };
-  /** Planned: Google contacts and calendar. Missing on a Worker that does not report it yet. */
+  /** Google contacts and calendar. Missing on an older Worker that does not report it. */
   google?: GoogleStatus;
 }
 

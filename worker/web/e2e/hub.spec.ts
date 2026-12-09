@@ -36,10 +36,12 @@ test("lists the calls from the server and opens one", async ({ page }) => {
 });
 
 test("plays a voicemail through the authenticated audio route", async ({ page }) => {
+  // The player preloads the metadata, so the first audio request may come before the tap or after it:
+  // the wait starts before the page loads, so either way it is caught.
+  const audio = page.waitForResponse((r) => r.url().includes("/api/calls/demo-0002-voicemail/audio"));
   await page.goto("/voicemail");
   const play = page.getByRole("button", { name: "Play voicemail from Dana Fictive" });
   await expect(play).toBeVisible();
-  const audio = page.waitForResponse((r) => r.url().includes("/api/calls/demo-0002-voicemail/audio"));
   await play.click();
   const response = await audio;
   expect([200, 206]).toContain(response.status());
@@ -82,24 +84,56 @@ test("shows the line's status on the Settings page, also from an old settings li
   await expect(page.getByRole("region", { name: "Line" }).getByText(/of \$3\.00/)).toBeVisible();
 });
 
-test("on a Worker without the planned endpoints, contacts, holds and new marks stay out of the way", async ({ page }) => {
+test("contacts, the meeting hold, the carrier's verdict and the voicemail's words come from the server", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /^Priya Sample, Hazel answered/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /^Meetings/ })).toHaveCount(0);
-  await expect(page.locator(".unseen-dot")).toHaveCount(0);
-  // No carrier verification sent by this Worker: no verification words, rather than a wrong "No verification sent".
+  await expect(page.getByRole("link", { name: /^Marco Example, in your contacts, / })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Meetings/ }).filter({ visible: true }).first()).toBeVisible();
   await page.goto("/call/demo-0001-recruiter");
   await expect(page.locator("#call-title")).toBeVisible();
-  await expect(page.locator(".verify")).toHaveCount(0);
+  await expect(page.locator(".verify").filter({ visible: true }).first()).toContainText("Number verified by carrier");
   await page.goto("/meetings");
-  await expect(page.getByText("This server does not report meetings yet.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Priya Sample").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Confirm/ }).first()).toBeVisible();
+  await page.goto("/voicemail");
+  await expect(page.getByText("Call me back about the website when you can.", { exact: false })).toBeVisible();
+});
+
+test("without Google, Settings says so and Save contact and Confirm change nothing", async ({ page, request }) => {
   await page.goto("/settings/google");
-  await expect(page.getByText("This server does not report its Google connection yet.", { exact: false })).toBeVisible();
-  // No voicemail list on this Worker: the screen is the block list alone.
+  await expect(page.getByRole("region", { name: "Contacts and calendar" }).getByText("Not connected", { exact: true })).toBeVisible();
+
+  await page.goto("/call/demo-0008-meetup");
+  await page.getByRole("button", { name: "Save contact" }).filter({ visible: true }).first().click();
+  const save = page.getByRole("group", { name: "Save to Google Contacts" });
+  await expect(save).toBeVisible();
+  await save.getByRole("button", { name: /^Save/ }).click();
+  await expect(page.getByText("Google is not connected, so nothing was saved.", { exact: false })).toBeVisible();
+
+  const confirm = await request.post("/api/bookings/bk-e2e-1/confirm", { headers: { "sec-fetch-site": "same-origin" } });
+  expect(confirm.status()).toBe(503);
+  const { bookings } = (await (await request.get("/api/bookings?upcoming=1")).json()) as { bookings: Array<{ id: string; status: string }> };
+  expect(bookings.find((b) => b.id === "bk-e2e-1")?.status).toBe("pending");
+});
+
+test("marks a call seen on the server", async ({ request }) => {
+  const seen = await request.post("/api/calls/demo-0004-missed/seen", { headers: { "sec-fetch-site": "same-origin" } });
+  expect(seen.status()).toBe(204);
+  const { call } = (await (await request.get("/api/calls/demo-0004-missed")).json()) as { call: { seen: boolean } };
+  expect(call.seen).toBe(true);
+});
+
+test("sends a number straight to voicemail and back, and the server's list follows", async ({ page, request }) => {
   await page.goto("/blocked?list=voicemail");
-  await expect(page.getByRole("heading", { name: "Blocked numbers", level: 1 })).toBeAttached();
-  await expect(page.getByRole("heading", { name: /^\d+ numbers?$/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Voicemail only" })).toHaveCount(0);
+  // The voicemail list's own form, once the server has answered with the list.
+  await expect(page.getByRole("button", { name: "Send to voicemail" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Number" }).fill("(555) 555-0179");
+  await page.getByRole("button", { name: "Send to voicemail" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "(555) 555-0179" });
+  await expect(row).toBeVisible();
+  const listed = (await (await request.get("/api/voicemail-list")).json()) as { numbers: Array<{ number: string }> };
+  expect(listed.numbers.some((n) => n.number === "+15555550179")).toBe(true);
+  await row.getByRole("button", { name: /^Let .+ answer/ }).click();
+  await expect.poll(async () => ((await (await request.get("/api/voicemail-list")).json()) as { numbers: Array<{ number: string }> }).numbers.some((n) => n.number === "+15555550179")).toBe(false);
 });
 
 test("switching screens shows each screen at once from what is kept", async ({ page }) => {

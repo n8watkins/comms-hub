@@ -504,8 +504,7 @@ A run that stops part way (the Worker is cut off) leaves `pending`; after 5 minu
 The text is untrusted (it is what a caller said) and is escaped wherever it is shown.
 The model page on Cloudflare lists the model as zero data retention.
 
-The owner API's call detail should expose it as `voicemail_transcript`, the value of `voicemailTranscriptOf(row)` from `src/transcribe.ts`: `{ "status": "ready", "text": "..." }`, `{ "status": "pending" }` or `null`.
-The owner API lives on the Hub web app branch (`src/api/history.ts`); when the branches meet, add `c.voicemail_transcript, c.voicemail_transcript_status, c.voicemail_transcript_at` to its `SELECT` and that field to `CallDetail`.
+The owner API sends it on every call record as `voicemailTranscript`: the text once `voicemailTranscriptOf(row)` from `src/transcribe.ts` says it is ready, otherwise `null` (`src/api/history.ts`).
 
 #### What it costs
 
@@ -619,7 +618,7 @@ Every API response has `Cache-Control: no-store`, no CORS headers, `X-Content-Ty
 The app's HTML has its own strict policy (`src/api/shell.ts`): scripts and styles only from the Worker itself, connections only to itself and Telnyx's signaling hosts (`wss://*.telnyx.com`), no frames.
 
 Errors are JSON: `{"error": {"code": "...", "message": "..."}}`, with a stable code and one plain sentence.
-Codes include `unauthorized`, `session_expired`, `cross_site`, `not_found`, `bad_filter`, `bad_cursor`, `bad_number`, `calling_not_configured`, `calling_unavailable`, `web_session_required`, `too_many_devices` and `server_error`.
+Codes include `unauthorized`, `session_expired`, `cross_site`, `not_found`, `bad_filter`, `bad_cursor`, `bad_number`, `calling_not_configured`, `calling_unavailable`, `web_session_required`, `too_many_devices`, `no_suggestion`, `in_progress`, `no_booking`, `already_decided`, `cannot_confirm`, `google_not_connected`, `google_refused`, `hold_not_deleted`, `bad_query` and `server_error`.
 The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, `google_token_invalid`, `google_token_expired`, `not_allowed` and `unavailable`.
 
 ### Routes
@@ -639,16 +638,25 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/devices` | `{devices: [{id, name, prefix, createdAt, lastUsedAt, current}]}`. |
 | `POST /api/devices` | Body `{name}`. 201 `{device, token}`; the token is never shown again. Browser session only. |
 | `DELETE /api/devices/<id>` | 204. |
+| `POST /api/calls/<id>/seen` | 204. Marks the call seen; only the first time counts. 404 for an unknown call. |
+| `POST /api/calls/<id>/contact` | Saves the call's "Save contact" (or "Add this email") suggestion to Google, as the email's link does. 200 `{contact: {name, organization, personal}}`, also when it was saved before. 409 `no_suggestion` or `in_progress`, 503 `google_not_connected`, 502 `google_refused`. |
+| `GET /api/bookings?upcoming=1` | `{bookings: Booking[]}`: holds waiting for a decision and confirmed meetings still to come, soonest first. Interview requests are left out. 400 without `upcoming=1`. |
+| `POST /api/bookings/<id>/confirm`, `/decline` | 200 `{booking}`, also when the same decision was made before. The same steps as the email's Confirm and Decline links (`decideBooking` in `src/google/bookings.ts`). 404 `no_booking`, 409 `already_decided` or `cannot_confirm`, 503 `google_not_connected`, 502 `google_refused` or `hold_not_deleted` (declined, but the hold is still on the calendar). |
+| `GET /api/voicemail-list` | `{numbers: [{number, note, createdAt, lastCallAt, calls}]}`: numbers sent straight to voicemail. |
+| `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
+| `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
 
 Filters: `all`, `missed` (the voicemail route, with or without a message), `voicemail` (with a recording), `assistant`, `human` (answered by the owner, once the human-first routing is deployed), `blocked`, `flagged` (any flag in `insight_flags`).
 The cursor is opaque; it encodes the last row's time and id, so pages never repeat or skip a call.
 
-A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed` or `blocked`), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`) and `recordingSecs`.
-A `CallDetail` adds `to`, `answeredAt`, `screening`, `endedBy`, `summary` (`{gist, nextStep, facts: [{label, value}], missing, blockFirst}` or null), `transcript` (`[{role: "assistant" | "caller" | "other", text, at}]`, without system and tool messages) and `blocked` (whether the number is blocked now).
+A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed` or `blocked`), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`), `recordingSecs`, `contact` (the Google contact for the number from `contacts_cache`, `{name, organization, personal}`, or null), `booking` (the meeting the assistant proposed or held on the call, matched by call control id, or null), `seen` (false until the owner opens the call; a call he answered himself is seen), `callerAttestation` (`A`, `B`, `C` or null) with `callerAttestationValidated`, and `voicemailTranscript` (the voicemail's words, or null).
+A `CallDetail` adds `to`, `answeredAt`, `screening`, `endedBy`, `summary` (`{gist, nextStep, facts: [{label, value}], missing, blockFirst}` or null; a callback number and email the caller gave come first in `facts`), `transcript` (`[{role: "assistant" | "caller" | "other", text, at}]`, without system and tool messages), `blocked` (whether the number is blocked now) and `contactSuggestion` (`{kind: "new" | "email", name, organization, hasEmail, status: "open" | "done"}` or null: the suggestion made for the number within three hours after the call, since a suggestion stores the number, not the call).
+A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
+The guest's and the caller's email addresses never leave the server.
 Every text field is the caller's or a model's words, cleaned as in the emails; clients must show it as text, never as HTML.
 When a detail is opened for a call whose recording copy failed, the copy is retried in the background, as the call page does.
 
-`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting) and `calling.configured`.
+`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting), `calling.configured`, and `google`: `connected` (the three Google secrets are set), `contacts` (`{count, refreshedAt}` from the contacts cache, or null before the first refresh), `calendar` (`{name}`, where holds go) and `meetings` (`{timeZone, days, callWindow, inPersonWindow, holdExpiryHours}`, the meeting rules). Nothing in it asks Google.
 
 ### How the Android app should use it
 
@@ -851,6 +859,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0007_device_tokens.sql` | `device_tokens` (the Android app's revocable tokens, stored as hashes); changes nothing else. |
 | `0008_voicemail_list_caller_checks.sql` | `voicemail_numbers` (the voicemail list); adds `calls.caller_attestation` and `caller_attestation_validated` (the carrier's verdict), and `contact_suggestions.job_title` and `callback_phone`. |
 | `0009_voicemail_transcript.sql` | Adds `calls.voicemail_transcript`, `voicemail_transcript_status` (`pending`, `ready`, `empty` or `failed`) and `voicemail_transcript_at`, all NULL while voicemail transcripts are off. |
+| `0010_call_seen.sql` | Adds `calls.seen_at` (when the owner first opened the call in the Hub) and sets it to `received_at` for every call already stored, so the history does not open as all new. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.

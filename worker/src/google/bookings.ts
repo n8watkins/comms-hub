@@ -222,27 +222,70 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
       body: `${kicker(PAGE_LABEL)}<h1>${escapeHtml(verb)} this time?</h1>${detailsPanel(bookingLines(b))}${note(detail)}${postButton(path, verb)}`,
     });
   }
-  if (!deps.google) return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, PAGE_LABEL);
+  const decision = await decideBooking(deps, action, id);
+  switch (decision.outcome) {
+    case "not_found":
+      return simplePage(404, "Not found", "This proposal does not exist. Nothing was changed.");
+    case "no_google":
+      return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, PAGE_LABEL);
+    case "already":
+      return alreadyPage(decision.booking, action) ?? simplePage(200, "Nothing to do", "Nothing was changed.", undefined, PAGE_LABEL);
+    case "cannot_confirm":
+      return simplePage(409, "Cannot confirm", "This hold has no email address or calendar event, so no invitation can be sent. Nothing was changed.", undefined, PAGE_LABEL);
+    case "hold_not_deleted":
+      return bookingPage(200, "Declined, but the hold is still on your calendar", "warn", b, `Google did not let the hold be deleted. Delete the event called "HOLD: ${b.guest_name}" yourself.`);
+    case "google_failed":
+      return bookingPage(502, "Not confirmed", "warn", b, "Google did not accept the confirmation, so it is still a hold and no invitation was sent. Try the link again in a minute.");
+    case "done":
+      return action === "decline"
+        ? bookingPage(200, "Declined", "ok", b, "The hold was deleted from your calendar. The caller was not told.")
+        : bookingPage(200, "Confirmed", "ok", b, `Google sent the invitation${b.kind === "call" ? " with a Meet link" : ""}.`);
+  }
+}
+
+/**
+ * What deciding on a booking came to. The signed links (handleBookingLink) and the owner API
+ * (api/owner.ts) both decide through decideBooking and only word the outcome differently.
+ *   done              the decision was made now
+ *   already           it was decided before (or is being confirmed right now); `booking` says how
+ *   not_found         no such booking, or an interview request (nothing to decide)
+ *   no_google         Google is not connected; nothing was changed
+ *   cannot_confirm    the hold has no guest email or calendar event, so no invitation can be sent
+ *   hold_not_deleted  declined, but Google did not delete the hold from the calendar
+ *   google_failed     Google refused the confirmation; it is still a hold
+ */
+export type BookingDecision =
+  | { outcome: "done"; booking: Booking }
+  | { outcome: "already"; booking: Booking }
+  | { outcome: "not_found" }
+  | { outcome: "no_google" }
+  | { outcome: "cannot_confirm"; booking: Booking }
+  | { outcome: "hold_not_deleted"; booking: Booking }
+  | { outcome: "google_failed"; booking: Booking };
+
+/** Confirms or declines one booking. Every transition is one atomic UPDATE, so a repeat acts once. */
+export async function decideBooking(deps: BookingDeps, action: "confirm" | "decline", id: string): Promise<BookingDecision> {
+  const b = await getBooking(deps.db, id);
+  if (!b || b.status === "interview") return { outcome: "not_found" };
+  if (!deps.google) return { outcome: "no_google" };
+  const latest = async (): Promise<Booking> => (await getBooking(deps.db, id)) ?? b;
 
   if (action === "decline") {
-    const claim = await deps.db
-      .prepare("UPDATE bookings SET status = 'declined', decided_at = ?2 WHERE id = ?1 AND status = 'pending'")
-      .bind(id, new Date().toISOString())
-      .run();
-    if (claim.meta.changes !== 1) return alreadyPage((await getBooking(deps.db, id)) ?? b, "decline") ?? simplePage(200, "Nothing to do", "Nothing was changed.", undefined, PAGE_LABEL);
+    const decidedAt = new Date().toISOString();
+    const claim = await deps.db.prepare("UPDATE bookings SET status = 'declined', decided_at = ?2 WHERE id = ?1 AND status = 'pending'").bind(id, decidedAt).run();
+    if (claim.meta.changes !== 1) return { outcome: "already", booking: await latest() };
+    const declined: Booking = { ...b, status: "declined", decided_at: decidedAt };
     try {
       if (b.event_id) await deleteEvent(deps.google, deps.rules, b.event_id);
     } catch (error) {
       deps.log("hold_delete_failed", { id, message: String(error) });
-      return bookingPage(200, "Declined, but the hold is still on your calendar", "warn", b, `Google did not let the hold be deleted. Delete the event called "HOLD: ${b.guest_name}" yourself.`);
+      return { outcome: "hold_not_deleted", booking: declined };
     }
-    return bookingPage(200, "Declined", "ok", b, "The hold was deleted from your calendar. The caller was not told.");
+    return { outcome: "done", booking: declined };
   }
 
   // Confirm.
-  if (!b.guest_email || !b.event_id || !b.starts_at || !b.ends_at) {
-    return simplePage(409, "Cannot confirm", "This hold has no email address or calendar event, so no invitation can be sent. Nothing was changed.", undefined, PAGE_LABEL);
-  }
+  if (!b.guest_email || !b.event_id || !b.starts_at || !b.ends_at) return { outcome: "cannot_confirm", booking: b };
   const nowIso = new Date().toISOString();
   const stale = new Date(Date.now() - CONFIRM_CLAIM_TTL_MS).toISOString();
   const claim = await deps.db
@@ -252,7 +295,7 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
     )
     .bind(id, nowIso, stale)
     .run();
-  if (claim.meta.changes !== 1) return alreadyPage((await getBooking(deps.db, id)) ?? b, "confirm") ?? simplePage(200, "Nothing to do", "Nothing was changed.", undefined, PAGE_LABEL);
+  if (claim.meta.changes !== 1) return { outcome: "already", booking: await latest() };
   try {
     await confirmEvent(deps.google, deps.rules, {
       bookingId: b.id,
@@ -268,10 +311,11 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
   } catch (error) {
     await deps.db.prepare("UPDATE bookings SET status = 'pending', decided_at = NULL WHERE id = ?1 AND status = 'confirming'").bind(id).run();
     deps.log("confirm_failed", { id, message: error instanceof GoogleError ? error.message : String(error) });
-    return bookingPage(502, "Not confirmed", "warn", b, "Google did not accept the confirmation, so it is still a hold and no invitation was sent. Try the link again in a minute.");
+    return { outcome: "google_failed", booking: b };
   }
-  await deps.db.prepare("UPDATE bookings SET status = 'confirmed', decided_at = ?2 WHERE id = ?1").bind(id, new Date().toISOString()).run();
-  return bookingPage(200, "Confirmed", "ok", b, `Google sent the invitation${b.kind === "call" ? " with a Meet link" : ""}.`);
+  const confirmedAt = new Date().toISOString();
+  await deps.db.prepare("UPDATE bookings SET status = 'confirmed', decided_at = ?2 WHERE id = ?1").bind(id, confirmedAt).run();
+  return { outcome: "done", booking: { ...b, status: "confirmed", decided_at: confirmedAt } };
 }
 
 // -- Expiry (run by the cron trigger) -----------------------------------------------------------------------

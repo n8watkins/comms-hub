@@ -62,6 +62,11 @@ describe("httpApi", () => {
     await expect(httpApi.saveContact("call1")).rejects.toMatchObject({ code: "not_supported" });
   });
 
+  it("shows the Worker's own sentence when the route exists but the thing does not", async () => {
+    stub(new Response(JSON.stringify({ error: { code: "no_booking", message: "This meeting does not exist. Nothing was changed." } }), { status: 404 }));
+    await expect(httpApi.decideBooking("bk1", "confirm")).rejects.toMatchObject({ code: "no_booking", message: "This meeting does not exist. Nothing was changed." });
+  });
+
   it("calls the planned endpoints at their paths", async () => {
     const f = stub(new Response(JSON.stringify({ booking: { id: "bk1" } }), { status: 200 }));
     await httpApi.decideBooking("bk1", "decline");

@@ -6,7 +6,10 @@
 // clients must show it as text, never as HTML.
 
 import { getTranscript } from "../calls";
+import { suggestionForCall } from "../google/contactactions";
 import { formatPhone } from "../phone";
+import { MAX_TRANSCRIPT_CHARS, voicemailTranscriptOf } from "../transcribe";
+import { bookingsByCall, type Booking } from "./meetings";
 import { clean } from "../summary";
 import {
   FLAG_LABELS,
@@ -58,6 +61,37 @@ export interface CallListItem {
   isSpam: boolean;
   audio: AudioStatus;
   recordingSecs: number | null;
+  /** The caller's Google contact, matched by number (contacts_cache); null when they are not one. */
+  contact: ContactInfo | null;
+  /** The meeting the assistant proposed or held on this call (bookings), or null. */
+  booking: Booking | null;
+  /** False until the owner opens the call in the Hub. A call he answered himself counts as seen. */
+  seen: boolean;
+  /** The carrier's STIR/SHAKEN verdict on the caller's number: "A", "B" or "C", or null when none was sent. */
+  callerAttestation: string | null;
+  /** True when the carrier validated the signature, false when it did not, null when unknown. */
+  callerAttestationValidated: boolean | null;
+  /** The words of the voicemail (speech to text), or null until there are some. */
+  voicemailTranscript: string | null;
+}
+
+/** A Google contact as the clients show it. The email address stays on the server. */
+export interface ContactInfo {
+  name: string;
+  organization: string | null;
+  /** In the owner's personal contact label, not a business contact. */
+  personal: boolean;
+}
+
+/** "Save contact" (kind new) or "Add this email" (kind email) for one call (contact_suggestions). */
+export interface ContactSuggestion {
+  kind: "new" | "email";
+  name: string;
+  organization: string | null;
+  /** True when the caller gave an email address on the call; the address itself stays on the server. */
+  hasEmail: boolean;
+  /** "open" until it is saved ("claimed", a save in flight, also reads "open"). */
+  status: "open" | "done";
 }
 
 export interface CallDetail extends CallListItem {
@@ -74,10 +108,23 @@ export interface CallDetail extends CallListItem {
   } | null;
   transcript: Array<{ role: "assistant" | "caller" | "other"; text: string; at: string | null }>;
   blocked: boolean;
+  /** The open (or done) contact suggestion for this call, or null. */
+  contactSuggestion: ContactSuggestion | null;
 }
 
 interface Row {
   call_session_id: string;
+  call_control_id: string | null;
+  answered_by: string | null;
+  caller_attestation: string | null;
+  caller_attestation_validated: number | null;
+  voicemail_transcript: string | null;
+  voicemail_transcript_status: string | null;
+  voicemail_transcript_at: string | null;
+  seen_at: string | null;
+  contact_name: string | null;
+  contact_organization: string | null;
+  contact_personal: number | null;
   from_number: string | null;
   to_number: string | null;
   caller_name: string | null;
@@ -97,10 +144,14 @@ interface Row {
 const SELECT = `
 SELECT c.call_session_id, c.from_number, c.to_number, c.caller_name, c.received_at, c.started_at, c.answered_at,
        c.duration_secs, c.recording_secs, c.screening, c.route, c.fallback_reason,
+       c.call_control_id, c.answered_by, c.caller_attestation, c.caller_attestation_validated,
+       c.voicemail_transcript, c.voicemail_transcript_status, c.voicemail_transcript_at, c.seen_at,
        (SELECT i.summary_json FROM insights i WHERE i.call_session_id = c.call_session_id ORDER BY i.received_at DESC LIMIT 1) AS summary_json,
-       r.call_session_id AS rec_row, r.stored_at AS rec_stored_at
+       r.call_session_id AS rec_row, r.stored_at AS rec_stored_at,
+       cc.display_name AS contact_name, cc.organization AS contact_organization, cc.is_personal AS contact_personal
 FROM calls c
-LEFT JOIN call_recordings r ON r.call_session_id = c.call_session_id`;
+LEFT JOIN call_recordings r ON r.call_session_id = c.call_session_id
+LEFT JOIN contacts_cache cc ON cc.phone = c.from_number`;
 
 const FILTER_SQL: Record<CallFilter, string> = {
   all: "1 = 1",
@@ -148,7 +199,20 @@ function kindOf(route: CallListItem["route"], hasRecording: boolean): CallKind {
 
 const orNull = (value: string): string | null => (value === "" ? null : value);
 
-function toItem(row: Row, summary: SummaryFields | null): CallListItem {
+const ATTESTATIONS = new Set(["A", "B", "C"]);
+
+/** The voicemail's words once they are ready (voicemailTranscriptOf, as the emails and call page read them). */
+function transcriptText(row: Row): string | null {
+  const transcript = voicemailTranscriptOf(row);
+  return transcript?.status === "ready" ? orNull(clean(transcript.text, MAX_TRANSCRIPT_CHARS)) : null;
+}
+
+function contactOf(row: Row): ContactInfo | null {
+  const name = orNull(clean(row.contact_name, 100));
+  return name ? { name, organization: orNull(clean(row.contact_organization, 100)), personal: row.contact_personal === 1 } : null;
+}
+
+function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null): CallListItem {
   const route = routeOf(row.route);
   const hasRecording = row.rec_row !== null;
   const callerIdName = orNull(clean(row.caller_name, 100));
@@ -170,6 +234,12 @@ function toItem(row: Row, summary: SummaryFields | null): CallListItem {
     isSpam: summary?.isSpam ?? false,
     audio: row.rec_stored_at ? "ready" : hasRecording ? "saving" : "none",
     recordingSecs: row.recording_secs,
+    contact: contactOf(row),
+    booking,
+    seen: row.seen_at !== null || row.answered_by !== null,
+    callerAttestation: row.caller_attestation !== null && ATTESTATIONS.has(row.caller_attestation) ? row.caller_attestation : null,
+    callerAttestationValidated: row.caller_attestation_validated === null ? null : row.caller_attestation_validated === 1,
+    voicemailTranscript: transcriptText(row),
   };
 }
 
@@ -224,8 +294,12 @@ export async function listCalls(
     .all<Row>();
   const page = results.slice(0, limit);
   const last = page[page.length - 1];
+  const bookings = await bookingsByCall(
+    db,
+    page.map((row) => ({ id: row.call_session_id, controlId: row.call_control_id })),
+  );
   return {
-    calls: page.map((row) => toItem(row, parseSummary(row.summary_json))),
+    calls: page.map((row) => toItem(row, parseSummary(row.summary_json), bookings.get(row.call_session_id) ?? null)),
     nextCursor: results.length > limit && last ? encodeCursor(last.received_at, last.call_session_id) : null,
   };
 }
@@ -241,7 +315,7 @@ export async function getCallDetail(db: D1Database, id: string): Promise<CallDet
   const row = await db.prepare(`${SELECT} WHERE c.call_session_id = ?1`).bind(id).first<Row>();
   if (!row) return null;
   const summary = parseSummary(row.summary_json);
-  const [messages, blocked] = await Promise.all([
+  const [messages, blocked, bookings, suggestion] = await Promise.all([
     getTranscript(db, id),
     row.from_number
       ? db
@@ -250,9 +324,11 @@ export async function getCallDetail(db: D1Database, id: string): Promise<CallDet
           .first()
           .then((r) => r !== null)
       : Promise.resolve(false),
+    bookingsByCall(db, [{ id, controlId: row.call_control_id }]),
+    suggestionForCall(db, row.from_number, row.received_at),
   ]);
   return {
-    ...toItem(row, summary),
+    ...toItem(row, summary, bookings.get(id) ?? null),
     to: row.to_number,
     answeredAt: row.answered_at,
     screening: row.screening,
@@ -270,5 +346,14 @@ export async function getCallDetail(db: D1Database, id: string): Promise<CallDet
       .filter((m) => m.role !== "system" && m.role !== "tool")
       .map((m) => ({ role: roleOf(m.role), text: m.content, at: m.sentAt })),
     blocked,
+    contactSuggestion: suggestion
+      ? {
+          kind: suggestion.kind,
+          name: clean(suggestion.name, 100),
+          organization: orNull(clean(suggestion.organization, 100)),
+          hasEmail: suggestion.email !== null && suggestion.email !== "",
+          status: suggestion.status === "done" ? "done" : "open",
+        }
+      : null,
   };
 }

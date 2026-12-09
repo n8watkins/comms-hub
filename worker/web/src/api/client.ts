@@ -49,22 +49,30 @@ export interface Api {
 
 const NOT_YET = "This server does not support that yet. Nothing was changed.";
 
-/** A read of a planned endpoint: a 404 means the Worker does not have it yet. */
+/**
+ * True when the Worker does not have the route at all: its generic 404 or 405. A route that exists
+ * answers a missing thing with its own code (such as "no_booking"), which is shown as the Worker words it.
+ */
+function routeMissing(error: unknown): error is ApiError {
+  return error instanceof ApiError && (error.status === 404 || error.status === 405) && ["not_found", "method_not_allowed", "http_error"].includes(error.code);
+}
+
+/** A read of a planned endpoint: a missing route means the Worker does not have it yet. */
 async function planned<T>(read: () => Promise<T>): Promise<T | null> {
   try {
     return await read();
   } catch (error) {
-    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return null;
+    if (routeMissing(error)) return null;
     throw error;
   }
 }
 
-/** A write to a planned endpoint: a 404 becomes a sentence the owner can act on. */
+/** A write to a planned endpoint: a missing route becomes a sentence the owner can act on. */
 async function plannedWrite<T>(write: () => Promise<T>): Promise<T> {
   try {
     return await write();
   } catch (error) {
-    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) throw new ApiError(error.status, "not_supported", NOT_YET);
+    if (routeMissing(error)) throw new ApiError(error.status, "not_supported", NOT_YET);
     throw error;
   }
 }

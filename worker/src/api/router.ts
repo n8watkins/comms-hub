@@ -11,7 +11,14 @@ import { isSessionId } from "../links";
 import { copyRecording, getRecording, needsRetry } from "../recordings";
 import type { TelnyxClient } from "../telnyx";
 import { authenticate, type Caller } from "./auth";
-import { block, cleanNote, listBlocked, normalizeNumber, unblock } from "./blocks";
+import { decideBooking } from "../google/bookings";
+import { readContactSettings, readMeetingRules } from "../google/config";
+import { runSuggestion, suggestionForCall } from "../google/contactactions";
+import { lookupContact } from "../google/contacts";
+import type { GoogleFactory } from "../google/routes";
+import { block, cleanNote, listBlocked, listVoicemail, normalizeNumber, sendToVoicemail, unblock, unsendToVoicemail } from "./blocks";
+import type { ContactInfo } from "./history";
+import { callIdFor, toApiBooking, upcomingBookings } from "./meetings";
 import { handleCallingToken } from "./calling";
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
@@ -33,6 +40,8 @@ export interface ApiDeps {
   accessKeys?: JWTVerifyGetKey;
   /** Google's signing keys for the app's sign-in; tests inject their own, the Worker fetches Google's. */
   googleKeys?: JWTVerifyGetKey;
+  /** Builds the Google client (null while Google is not connected); tests inject one backed by a fake fetch. */
+  makeGoogle: GoogleFactory;
   background: (work: Promise<unknown>) => void;
   log: (event: string, data?: Record<string, unknown>) => void;
 }
@@ -80,6 +89,112 @@ async function handleCalls(request: Request, env: ApiEnv, deps: ApiDeps, parts: 
   }
   // /api/calls/:id/audio
   if (parts.length === 2 && parts[1] === "audio") return serveAudio(request, env, id);
+  // /api/calls/:id/seen
+  if (parts.length === 2 && parts[1] === "seen") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    // Only the first opening counts; a second one changes nothing.
+    const result = await env.DB.prepare("UPDATE calls SET seen_at = COALESCE(seen_at, ?2) WHERE call_session_id = ?1").bind(id, new Date().toISOString()).run();
+    return result.meta.changes === 1 ? noContent() : notFound();
+  }
+  // /api/calls/:id/contact
+  if (parts.length === 2 && parts[1] === "contact") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    return saveContact(env, deps, id);
+  }
+  return notFound();
+}
+
+const noContent = (): Response => new Response(null, { status: 204, headers: API_SECURITY_HEADERS });
+
+/** Saves the caller of a call to Google Contacts from that call's suggestion, as "Save contact" in the email does. */
+async function saveContact(env: ApiEnv, deps: ApiDeps, id: string): Promise<Response> {
+  const call = await env.DB.prepare("SELECT from_number, received_at FROM calls WHERE call_session_id = ?1").bind(id).first<{ from_number: string | null; received_at: string }>();
+  if (!call) return notFound();
+  const suggestion = await suggestionForCall(env.DB, call.from_number, call.received_at);
+  if (!suggestion) return apiError(409, "no_suggestion", "There is nothing to save for this call. Nothing was changed.");
+  const labelName = readContactSettings(env).labelN8Builds;
+  const outcome = await runSuggestion({ db: env.DB, google: deps.makeGoogle(env), labelName, log: deps.log }, suggestion);
+  switch (outcome) {
+    case "no_google":
+      return apiError(503, "google_not_connected", "Google is not connected, so nothing was saved. Connect it first (Settings, Contacts and calendar).");
+    case "in_progress":
+      return apiError(409, "in_progress", "This contact is already being saved. Check your contacts in a minute.");
+    case "failed":
+      return apiError(502, "google_refused", "Google did not accept the change, so nothing was saved. Try again in a minute.");
+    case "done":
+    case "already": {
+      const cached = call.from_number ? await lookupContact(env.DB, call.from_number) : null;
+      const contact: ContactInfo = cached
+        ? { name: cached.display_name, organization: cached.organization || null, personal: cached.is_personal === 1 }
+        : { name: suggestion.name, organization: suggestion.organization, personal: false };
+      return json(200, { contact });
+    }
+  }
+}
+
+/** /api/bookings?upcoming=1 and /api/bookings/:id/confirm or /decline. */
+async function handleBookings(request: Request, env: ApiEnv, deps: ApiDeps, parts: string[]): Promise<Response> {
+  if (parts.length === 0) {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    if (new URL(request.url).searchParams.get("upcoming") !== "1") return apiError(400, "bad_query", "Ask for upcoming meetings with upcoming=1.");
+    return json(200, { bookings: await upcomingBookings(env.DB) });
+  }
+  const id = decodeURIComponent(parts[0] ?? "");
+  const action = parts[1];
+  if (parts.length !== 2 || (action !== "confirm" && action !== "decline") || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return notFound();
+  if (request.method !== "POST") return methodNotAllowed("POST");
+  const decision = await decideBooking({ db: env.DB, google: deps.makeGoogle(env), rules: readMeetingRules(env), linkSecret: env.LINK_SECRET, log: deps.log }, action, id);
+  switch (decision.outcome) {
+    case "not_found":
+      return apiError(404, "no_booking", "This meeting does not exist. Nothing was changed.");
+    case "no_google":
+      return apiError(503, "google_not_connected", "Google is not connected, so nothing was changed. Connect it first (Settings, Contacts and calendar).");
+    case "cannot_confirm":
+      return apiError(409, "cannot_confirm", "This hold has no email address or calendar event, so no invitation can be sent. Nothing was changed.");
+    case "google_failed":
+      return apiError(502, "google_refused", "Google did not accept the confirmation, so it is still a hold and no invitation was sent. Try again in a minute.");
+    case "hold_not_deleted":
+      return apiError(502, "hold_not_deleted", `Declined, but Google did not delete the hold. Delete the event called "HOLD: ${decision.booking.guest_name}" from your calendar yourself.`);
+    case "already": {
+      // Asking again for what already happened is not an error; anything else is a conflict.
+      const status = decision.booking.status;
+      if ((action === "confirm" && status === "confirmed") || (action === "decline" && status === "declined")) {
+        return json(200, { booking: toApiBooking(decision.booking, await callIdFor(env.DB, decision.booking.call_control_id)) });
+      }
+      const words: Partial<Record<string, string>> = {
+        confirmed: "It was already confirmed and the invitation was sent. Nothing was changed.",
+        declined: "It was already declined. Nothing was changed.",
+        expired: "It was not decided in time, so the hold was removed. Nothing was changed.",
+        confirming: "This is being confirmed right now. Check your calendar in a minute.",
+      };
+      return apiError(409, "already_decided", words[status] ?? "Nothing was changed.");
+    }
+    case "done":
+      return json(200, { booking: toApiBooking(decision.booking, await callIdFor(env.DB, decision.booking.call_control_id)) });
+  }
+}
+
+/** /api/voicemail-list: numbers sent straight to voicemail. Adding one takes it off the block list. */
+async function handleVoicemailList(request: Request, env: ApiEnv, parts: string[]): Promise<Response> {
+  if (parts.length === 0) {
+    if (request.method === "GET") return json(200, { numbers: await listVoicemail(env.DB) });
+    if (request.method !== "POST") return methodNotAllowed("GET, POST");
+    const body = await readJsonObject(request);
+    if (!body) return apiError(400, "bad_body", "Send a JSON object with the number to send to voicemail.");
+    const number = normalizeNumber(body.number);
+    if (!number) return apiError(400, "bad_number", "Enter the number in international form, such as +1 555 555 0100.");
+    const { created } = await sendToVoicemail(env.DB, number, cleanNote(body.note));
+    const entry = (await listVoicemail(env.DB)).find((b) => b.number === number) ?? null;
+    return json(created ? 201 : 200, { number: entry, created });
+  }
+  if (parts.length === 1) {
+    if (request.method !== "DELETE") return methodNotAllowed("DELETE");
+    const number = normalizeNumber(decodeURIComponent(parts[0] ?? ""));
+    if (!number) return apiError(400, "bad_number", "That is not a phone number in international form.");
+    // Taking a number off a list it is not on leaves the same result, so it is not an error here.
+    await unsendToVoicemail(env.DB, number);
+    return noContent();
+  }
   return notFound();
 }
 
@@ -195,6 +310,10 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return await handleCalls(request, env, deps, rest);
       case "blocked":
         return await handleBlocked(request, env, rest);
+      case "voicemail-list":
+        return await handleVoicemailList(request, env, rest);
+      case "bookings":
+        return await handleBookings(request, env, deps, rest);
       case "devices":
         return await handleDevices(request, env, caller, rest);
       case "calling":

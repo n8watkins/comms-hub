@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Comms Hub</string>
+    <string name="unknown_caller">Unknown caller</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+
+    <!-- Sign-in -->
+    <string name="sign_in_intro">Your business line, on this phone.</string>
+    <string name="sign_in_button">Sign in with Google</string>
+    <string name="sign_in_working">Signing in…</string>
+    <string name="sign_in_note">Use the Google account you use for the Hub. Calling is set up for you.</string>
+    <string name="sign_in_cancelled_title">Sign-in cancelled</string>
+    <string name="sign_in_cancelled_body">Tap the button when you are ready.</string>
+    <string name="sign_in_revoked_title">Signed out from the Hub</string>
+    <string name="sign_in_revoked_body">This phone was removed in the Hub. Sign in again to take business calls here.</string>
+    <string name="sign_in_not_allowed_title">This account cannot use Comms Hub</string>
+    <string name="sign_in_not_allowed_body">Choose the Google account you use for the Hub.</string>
+    <string name="sign_in_offline_title">No internet connection</string>
+    <string name="sign_in_offline_body">Connect to Wi-Fi or mobile data, then try again.</string>
+    <string name="sign_in_unreachable_title">Cannot reach the Comms Hub server</string>
+    <string name="sign_in_unreachable_body">The server did not answer. Try again in a minute.</string>
+    <string name="sign_in_no_account_title">No Google account on this phone</string>
+    <string name="sign_in_no_account_body">Add your Google account in Android Settings, then try again.</string>
+    <string name="sign_in_rate_limited_title">Too many tries</string>
+    <string name="sign_in_rate_limited_body">Wait a minute, then try again.</string>
+    <string name="sign_in_not_set_up_title">Sign-in is not set up yet</string>
+    <string name="sign_in_error_build_not_set_up">This build has no server address or Google client id. See the app README, \"Server and Google sign-in\".</string>
+    <string name="sign_in_other_title">Sign-in did not finish</string>
+
+    <!-- Status line -->
+    <string name="status_connected">Ready for calls on %1$s</string>
+    <string name="status_connected_no_number">Ready for incoming calls. No business number is set for calling out.</string>
+    <string name="status_connecting">Connecting to Telnyx…</string>
+    <string name="status_offline">Offline: %1$s</string>
+    <string name="status_idle">Not connected</string>
+    <string name="status_retry">Retry</string>
+
+    <!-- Home -->
+    <string name="home_dial_hint">Enter a number</string>
+    <string name="home_backspace">Delete digit</string>
+    <string name="home_call">Call</string>
+    <string name="home_return_to_call">Return to call with %1$s</string>
+    <string name="home_setup_fix">Fix</string>
+    <plurals name="home_setup_needed">
+        <item quantity="one">Calls may not ring: %d setting needs your OK.</item>
+        <item quantity="other">Calls may not ring: %d settings need your OK.</item>
+    </plurals>
+
+    <!-- Setup -->
+    <string name="setup_title">Settings</string>
+    <string name="setup_section_calls">Ringing and calls</string>
+    <string name="setup_section_account">Account</string>
+    <string name="setup_intro">Your business calls ring here first. Android must allow each of these, or a call can be missed and go to the receptionist.</string>
+    <string name="setup_allow">Allow</string>
+    <string name="setup_open_settings">Open settings</string>
+    <string name="setup_done">Allowed</string>
+    <string name="setup_optional">Optional</string>
+    <string name="setup_notifications_title">Notifications</string>
+    <string name="setup_notifications_body">Incoming calls ring through a notification. Without it the phone stays silent.</string>
+    <string name="setup_microphone_title">Microphone</string>
+    <string name="setup_microphone_body">So the caller can hear you. Used only during a call.</string>
+    <string name="setup_full_screen_title">Full-screen calls</string>
+    <string name="setup_full_screen_body">Lets an incoming call fill the screen when the phone is locked, like a normal phone call.</string>
+    <string name="setup_bluetooth_title">Bluetooth headsets</string>
+    <string name="setup_bluetooth_body">Shows your headset or car by name and lets you move a call to it.</string>
+    <string name="setup_battery_title">Battery</string>
+    <string name="setup_battery_body">Battery optimization can delay the message that makes the phone ring. Let Comms Hub run without restrictions.</string>
+    <string name="setup_battery_action">Remove restriction</string>
+    <string name="setup_push_title">Calls only ring while the app is open</string>
+    <string name="setup_push_body">This build was made without the Firebase configuration, so Telnyx cannot wake the phone for a call. Install a build made with the real configuration.</string>
+    <string name="setup_account_google">Google account</string>
+    <string name="setup_account_caller_id">Caller ID</string>
+    <string name="setup_account_no_number">Not set on the server</string>
+    <string name="setup_sign_out">Sign out</string>
+    <string name="setup_sign_out_title">Sign out?</string>
+    <string name="setup_sign_out_body">Business calls will stop ringing on this phone until you sign in again.</string>
+
+    <!-- Call screen -->
+    <string name="call_status_incoming">Incoming call</string>
+    <string name="call_status_calling">Calling…</string>
+    <string name="call_status_ringing">Ringing…</string>
+    <string name="call_status_connecting">Connecting…</string>
+    <string name="call_status_active">Connected</string>
+    <string name="call_status_reconnecting">Reconnecting…</string>
+    <string name="call_status_ended">Call ended</string>
+    <string name="call_status_declined">Declined</string>
+    <string name="call_status_missed">Missed call</string>
+    <string name="call_status_answered_elsewhere">Answered on another device</string>
+    <string name="call_status_busy">Phone is busy with another call</string>
+    <string name="call_status_failed">Call failed</string>
+    <string name="call_via_business_line">Business line</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_hang_up">Hang up</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_keypad">Keypad</string>
+    <string name="call_hide_keypad">Hide keypad</string>
+    <string name="call_speaker">Speaker</string>
+    <string name="call_audio">Audio</string>
+    <string name="call_route_phone">Phone</string>
+    <string name="call_route_headset">Wired headset</string>
+    <string name="call_route_bluetooth">Bluetooth</string>
+    <string name="call_route_selected">Selected</string>
+
+    <!-- Notifications -->
+    <string name="channel_incoming_name">Incoming calls</string>
+    <string name="channel_incoming_description">Rings for calls to your business number.</string>
+    <string name="channel_ongoing_name">Ongoing calls</string>
+    <string name="channel_ongoing_description">Shows the call in progress.</string>
+    <string name="channel_missed_name">Missed calls</string>
+    <string name="channel_missed_description">Calls to your business number that you did not answer.</string>
+    <string name="notification_incoming_text">Business line</string>
+    <string name="notification_missed_title">Missed call</string>
+    <string name="action_call_back">Call back</string>
+</resources>

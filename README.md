@@ -183,15 +183,23 @@ Check the Telnyx portal for real spending.
 - [ ] A rollback and recovery procedure has been tested.
 - [ ] The owner approves public use of the number on the resume and profiles.
 
-## Run the tests
+## Checks
 
-Each Worker has its own checks.
-They run in the Workers runtime against a fake Telnyx API, so they need no network and no secrets.
+Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub-hosted runners.
+Each job runs only when its own folder changed (or the workflow file changed).
+The Worker tests run in the Workers runtime against a fake Telnyx API, so no job needs network access to a live service or any secret.
+`CI gate` always runs and fails if any other job failed, so it is the one check to require.
 
-```sh
-cd worker && npm ci && npm test && npm run typecheck && npm run lint
-cd ../failover && npm ci && npm test && npm run typecheck && npm run lint
-```
+| Job | Folder | What it runs, and how to reproduce it locally |
+|---|---|---|
+| Worker | `worker/` | `cd worker && npm ci && npm test && npm run typecheck && npm run lint` |
+| Hub web | `worker/web/` | `cd worker/web && npm ci && npm test && npm run typecheck && npm run lint && npm run build` |
+| Failover | `failover/` | `cd failover && npm ci && npm test && npm run typecheck && npm run lint` |
+| Hub pass-through | `hub/` | `cd hub && npm ci && npm run typecheck` |
+| Android | `android/` | `cd android && ./gradlew test lint assembleDebug` (JDK 17 and the Android SDK) |
+
+The Android job needs no Firebase file: without `android/app/google-services.json` the build uses the committed `google-services.example.json`.
+It sets placeholder values for `COMMS_HUB_URL` and `COMMS_HUB_GOOGLE_SERVER_CLIENT_ID`, so the build is not a real signed-in build.
 
 ## Credits and licenses
 

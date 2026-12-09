@@ -159,8 +159,8 @@ android {
     }
 
     /**
-     * How the app reaches the phone. Both flavors keep the same application id and signing, so a
-     * `direct` build installs over the debug build the owner already has.
+     * How the app reaches the phone. Both flavors keep the same application id and are signed
+     * alike: debug builds with this PC's debug key, release builds with the release key.
      *
      * - `direct`: installed from an APK file. Has the in-app updater (`src/direct`) and the
      *   REQUEST_INSTALL_PACKAGES permission.

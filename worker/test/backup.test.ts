@@ -454,6 +454,7 @@ describe("a failed backup", () => {
       ["hold_expiry", true],
       ["daily_digest", true],
       ["db_backup", true],
+      ["balance_check", true],
     ]);
     // The job logs through the Worker's own logger; its record in D1 shows it failed.
     expect((await env.DB.prepare("SELECT status, error_code FROM db_backups").first())).toMatchObject({ status: "failed", error_code: "upload" });

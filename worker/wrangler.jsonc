@@ -90,6 +90,12 @@
     "BACKUP_TIME": "03:00",
     "BACKUP_KEEP_COPIES": "14",
     "BACKUP_ALERT_AFTER_DAYS": "2",
+    // Low-balance alert (see README, "Low-balance alert"). Telnyx is prepaid: once a day, at or after
+    // BALANCE_CHECK_TIME (America/Los_Angeles, 24-hour HH:MM), the Worker reads the balance and emails the
+    // owner when it is below LOW_BALANCE_DOLLARS (whole dollars or dollars and cents; "0" switches it off).
+    // Automatic top-up adds money when the balance falls below $5, so $4 only fires when that did not work.
+    "LOW_BALANCE_DOLLARS": "4",
+    "BALANCE_CHECK_TIME": "09:00",
     // Seconds each phone rings (5 to 45).
     "RING_APP_SECS": "15",
     "RING_CELL_SECS": "20",

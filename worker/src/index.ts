@@ -1,4 +1,5 @@
 import { authenticateTelnyx } from "./auth";
+import { runBalanceCheck } from "./balance";
 import { runDatabaseBackup } from "./backup";
 import { handleBlocklistRoute, handleListsRoute } from "./blocklist";
 import { handleAudio, handleCallPage } from "./callpage";
@@ -39,7 +40,7 @@ export interface Deps {
 }
 
 /** Every job the cron trigger runs, each on its own (see scheduled.ts). */
-export function scheduledJobs(env: Env, makeGoogle: GoogleFactory, now: () => Date = () => new Date()): ScheduledJob[] {
+export function scheduledJobs(env: Env, makeGoogle: GoogleFactory, now: () => Date = () => new Date(), fetchImpl?: typeof fetch): ScheduledJob[] {
   return [
     ...googleJobs(env, { makeGoogle, log }),
     {
@@ -76,6 +77,25 @@ export function scheduledJobs(env: Env, makeGoogle: GoogleFactory, now: () => Da
             backupTime: env.BACKUP_TIME,
             keepCopies: env.BACKUP_KEEP_COPIES,
             alertAfterDays: env.BACKUP_ALERT_AFTER_DAYS,
+            log,
+          },
+          now(),
+        ),
+    },
+    {
+      name: "balance_check",
+      run: () =>
+        runBalanceCheck(
+          {
+            db: env.DB,
+            apiKey: env.TELNYX_API_KEY,
+            fetch: fetchImpl,
+            send: async (email) => {
+              await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text, ...(email.html ? { html: email.html } : {}) });
+            },
+            lowBalanceDollars: env.LOW_BALANCE_DOLLARS,
+            checkTime: env.BALANCE_CHECK_TIME,
+            dailyLimitCents: readLimitConfig(env).dailyCents,
             log,
           },
           now(),
@@ -186,7 +206,7 @@ export function createWorker(deps: Deps): {
   return {
     // Cron trigger: every scheduled job runs, each on its own (see scheduled.ts).
     async scheduled(_controller: unknown, env: Env): Promise<void> {
-      await runJobs(scheduledJobs(env, makeGoogle), log);
+      await runJobs(scheduledJobs(env, makeGoogle, undefined, deps.fetch), log);
     },
     async fetch(request: Request, env: Env, ctx?: Background): Promise<Response> {
       const { pathname, origin } = new URL(request.url);

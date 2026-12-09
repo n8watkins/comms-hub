@@ -2,6 +2,7 @@ package dev.n8builds.commshub.data
 
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
+import com.google.gson.annotations.SerializedName
 import java.util.Base64
 
 /**
@@ -147,13 +148,19 @@ class SessionStore(
         store.putString(key, Base64.getEncoder().encodeToString(ciphertext))
     }
 
-    /** The on-disk shape, versioned so a later version can migrate it. */
+    /**
+     * The on-disk shape, versioned so a later version can migrate it.
+     *
+     * Gson fills these fields by reflection. `@SerializedName` fixes each JSON name, so R8 may
+     * rename the fields in a release build without changing what is stored, and Gson's own
+     * shipped R8 rules keep every field so annotated (and the no-argument constructor) in place.
+     */
     private data class StoredSession(
-        val version: Int? = null,
-        val token: String? = null,
-        val deviceId: String? = null,
-        val email: String? = null,
-        val businessNumber: String? = null,
+        @field:SerializedName("version") val version: Int? = null,
+        @field:SerializedName("token") val token: String? = null,
+        @field:SerializedName("deviceId") val deviceId: String? = null,
+        @field:SerializedName("email") val email: String? = null,
+        @field:SerializedName("businessNumber") val businessNumber: String? = null,
     ) {
         fun toSession(): AppSession? {
             if (version != VERSION) return null
@@ -172,10 +179,11 @@ class SessionStore(
         }
     }
 
+    /** Stored like [StoredSession], with the same `@SerializedName` reason. */
     private data class StoredCallingToken(
-        val version: Int? = null,
-        val token: String? = null,
-        val expiresAtMillis: Long? = null,
+        @field:SerializedName("version") val version: Int? = null,
+        @field:SerializedName("token") val token: String? = null,
+        @field:SerializedName("expiresAtMillis") val expiresAtMillis: Long? = null,
     ) {
         fun toToken(): CallingToken? {
             if (version != VERSION) return null

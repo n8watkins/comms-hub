@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The in-app updater's text. The direct flavor only: a store build has none of it. -->
+<resources>
+    <string name="update_ready_title">Version %1$s is ready</string>
+    <string name="update_action">Update</string>
+    <string name="update_resume">Resume</string>
+    <string name="update_size_partial">%1$s of %2$s</string>
+    <string name="update_downloading_title">Downloading version %1$s</string>
+    <string name="update_permission_title">Allow Comms Hub to install updates</string>
+    <string name="update_permission_body">Android asks once. Turn on \"Allow from this source\", then come back here.</string>
+    <string name="update_open_settings">Open settings</string>
+    <string name="update_downloaded_title">Version %1$s is downloaded</string>
+    <string name="update_downloaded_body">Install it when you are ready.</string>
+    <string name="update_install">Install</string>
+    <string name="update_installing_title">Installing version %1$s</string>
+    <string name="update_installing_waiting">Waiting for you to confirm on Android\'s install screen.</string>
+    <string name="update_failed_title">Version %1$s did not install</string>
+    <string name="update_try_again">Try again</string>
+
+    <string name="update_problem_network">The download stopped. Check the connection and try again; it picks up where it stopped.</string>
+    <string name="update_problem_server">The server did not send the update. Try again later.</string>
+    <string name="update_problem_signed_out">Sign in again to update.</string>
+    <string name="update_problem_damaged">The download was damaged, so it was deleted. Try again.</string>
+    <string name="update_problem_in_call">Finish the call first.</string>
+    <string name="update_problem_not_set_up">This build has no server address.</string>
+    <string name="update_problem_signature">Android refused it: this update was built on a different PC than the app on this phone.</string>
+    <string name="update_problem_no_space">Not enough free space on this phone.</string>
+    <string name="update_problem_install">Android did not install the update.</string>
+
+    <string name="update_channel_name">App updates</string>
+    <string name="update_channel_description">A quiet notice, once per new version, that an update is ready.</string>
+    <string name="update_notification_title">Comms Hub %1$s is ready</string>
+    <string name="update_notification_text">%1$s. Open the app to update.</string>
+</resources>

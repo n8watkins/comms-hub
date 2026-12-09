@@ -39,6 +39,7 @@ import dev.n8builds.commshub.ui.home.rememberSnackbarHostState
 import dev.n8builds.commshub.ui.setup.SetupScreen
 import dev.n8builds.commshub.ui.signin.SignInScreen
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
+import dev.n8builds.commshub.update.UpdateRow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -178,6 +179,7 @@ class MainActivity : ComponentActivity() {
                 onOpenSetup = { showSetup = true },
                 onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
                 snackbarHostState = snackbar,
+                updateRow = { UpdateRow(graph.updates) },
             )
         }
     }

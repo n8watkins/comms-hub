@@ -27,6 +27,7 @@ import dev.n8builds.commshub.push.FirebasePushTokens
 import dev.n8builds.commshub.system.NetworkMonitor
 import dev.n8builds.commshub.telnyx.RegistrationStatus
 import dev.n8builds.commshub.telnyx.TelnyxSession
+import dev.n8builds.commshub.update.AppUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -119,6 +120,16 @@ class AppGraph(private val context: Context) {
     private var retryAttempt = 0
     private var retryJob: Job? = null
 
+    /** The in-app updater in `direct` builds; a no-op in `store` builds (see android/README.md, "In-app updates"). */
+    val updates = AppUpdates(
+        context = context,
+        scope = scope,
+        sessionStore = sessionStore,
+        inCall = { callController.state.value != null },
+        online = { network.online.value },
+        backgroundConnection = backgroundConnection,
+    )
+
     fun start() {
         notifications.createChannels()
         network.start()
@@ -158,6 +169,7 @@ class AppGraph(private val context: Context) {
         // Covers a process started by a push or by Android restarting it; boot and app updates
         // come through StartAtBootReceiver.
         syncBackgroundConnection()
+        updates.start()
     }
 
     // region Background connection

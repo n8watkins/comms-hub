@@ -72,6 +72,8 @@ fun HomeScreen(
     onOpenSetup: () -> Unit,
     onReturnToCall: () -> Unit,
     snackbarHostState: SnackbarHostState,
+    /** The update card under the status line; empty in store builds and when there is no update. */
+    updateRow: @Composable () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -104,6 +106,7 @@ fun HomeScreen(
             if (setupItemsMissing > 0) {
                 SetupNeededCard(count = setupItemsMissing, onOpen = onOpenSetup)
             }
+            updateRow()
 
             Spacer(Modifier.weight(1f))
             NumberDisplay(dialed = dialed, onBackspace = {

@@ -126,6 +126,27 @@ android {
         resValue("string", "google_storage_bucket", firebase.storageBucket)
     }
 
+    /**
+     * How the app reaches the phone. Both flavors keep the same application id and signing, so a
+     * `direct` build installs over the debug build the owner already has.
+     *
+     * - `direct`: installed from an APK file. Has the in-app updater (`src/direct`) and the
+     *   REQUEST_INSTALL_PACKAGES permission.
+     * - `store`: for Google Play, which forbids an app updating itself. The updater code and the
+     *   permission are absent: `src/store` holds a no-op with the same names.
+     *
+     * See android/README.md, "In-app updates".
+     */
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+        }
+        create("store") {
+            dimension = "distribution"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

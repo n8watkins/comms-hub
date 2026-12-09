@@ -12,7 +12,13 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   reporter: [["list"]],
-  timeout: 30_000,
+  // These run against a real local Worker (workerd, local D1 and R2) on a shared machine. When the machine
+  // is saturated, workerd can stall every request for several seconds at once, static files included (seen
+  // in a trace on 2026-12-08: headers after 2 s, bodies still not in after 5 s, while two builds ran). That
+  // is the machine, not the app, so each check waits up to 15 s instead of Playwright's default 5 s.
+  // Nothing here is retried: a check that is wrong still fails.
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   use: {
     baseURL: `http://127.0.0.1:${WORKER_PORT}`,
     headless: true,

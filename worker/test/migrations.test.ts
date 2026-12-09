@@ -25,6 +25,8 @@ const NAMES = [
   "0008_voicemail_list_caller_checks.sql",
   "0009_voicemail_transcript.sql",
   "0010_call_seen.sql",
+  // 0011 is another change's; it lands separately, and its name goes between these two when it merges.
+  "0012_google_nonces.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -80,7 +82,7 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0010, in order, with no gap", () => {
+  it("are exactly 0001 to 0010 and 0012, in order (0011 lands separately)", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -97,6 +99,7 @@ describe("migrations", () => {
         "contacts_cache",
         "device_tokens",
         "events",
+        "google_nonces",
         "google_state",
         "insight_flags",
         "insights",
@@ -153,6 +156,7 @@ describe("migrations", () => {
     await apply("0008_voicemail_list_caller_checks.sql");
     await apply("0009_voicemail_transcript.sql");
     await apply("0010_call_seen.sql");
+    await apply("0012_google_nonces.sql");
 
     const later = [
       "answered_by",

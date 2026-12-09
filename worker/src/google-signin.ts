@@ -14,6 +14,10 @@
 //   - the authorized party (`azp`), which must be GOOGLE_ANDROID_CLIENT_ID: the Android client that
 //     Google ties to the app's package name and signing certificate;
 //   - the expiry and issued-at times, with one minute of clock tolerance;
+//   - the nonce: the app first asks for a one-time nonce (issueNonce) and gives it to Google, which copies it
+//     into the token's `nonce` claim. The token is accepted only when that claim is present and the nonce is
+//     known, unexpired and unused (consumeNonce deletes it in the same statement), so a captured ID token
+//     cannot be replayed. Only the SHA-256 of a nonce is stored;
 //   - `email_verified`, which must be true, and the email, which must be the owner's (access.ts,
 //     readOwnerEmail and isOwnerEmail: the same rule as the browser's Access check).
 //
@@ -43,8 +47,8 @@ export interface GoogleConfig {
 }
 
 export type GoogleResult =
-  | { ok: true; email: string }
-  | { ok: false; reason: "not_configured" | "invalid" | "expired" | "wrong_client" | "wrong_user" | "unverified_email" | "keys_unavailable" };
+  | { ok: true; email: string; nonce: string }
+  | { ok: false; reason: "not_configured" | "nonce_missing" | "invalid" | "expired" | "wrong_client" | "wrong_user" | "unverified_email" | "keys_unavailable" };
 
 let remoteKeySet: JWTVerifyGetKey | null = null;
 
@@ -88,7 +92,9 @@ export async function verifyGoogleIdToken(token: string, config: GoogleConfig | 
     if (!isOwnerEmail(config.email, payload.email)) return { ok: false, reason: "wrong_user" };
     // Google sends a boolean; older tokens were documented with the string "true".
     if (payload.email_verified !== true && payload.email_verified !== "true") return { ok: false, reason: "unverified_email" };
-    return { ok: true, email: config.email };
+    // The nonce claim is checked last in the token and consumed by the caller, only once everything else holds.
+    if (typeof payload.nonce !== "string" || !NONCE_FORMAT.test(payload.nonce)) return { ok: false, reason: "nonce_missing" };
+    return { ok: true, email: config.email, nonce: payload.nonce };
   } catch (error) {
     if (error instanceof errors.JWTExpired) return { ok: false, reason: "expired" };
     if (error instanceof errors.JWKSTimeout || error instanceof errors.JWKSInvalid || !(error instanceof errors.JOSEError)) {
@@ -97,4 +103,40 @@ export async function verifyGoogleIdToken(token: string, config: GoogleConfig | 
     }
     return { ok: false, reason: "invalid" };
   }
+}
+
+// One-time nonces (table google_nonces, migration 0012).
+
+export const NONCE_TTL_MS = 5 * 60_000;
+/** Most unexpired nonces at once; the rate limit makes this a backstop that keeps the table small. */
+export const MAX_LIVE_NONCES = 200;
+const NONCE_FORMAT = /^[A-Za-z0-9_-]{43}$/;
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export type NonceIssue = { ok: true; nonce: string; expiresAt: string } | { ok: false; reason: "busy" };
+
+/** Issues a nonce: 32 random bytes, stored hashed, valid for five minutes, once. Also sweeps expired ones. */
+export async function issueNonce(db: D1Database, now: Date = new Date()): Promise<NonceIssue> {
+  await db.prepare("DELETE FROM google_nonces WHERE expires_at <= ?1").bind(now.toISOString()).run();
+  const live = await db.prepare("SELECT COUNT(*) AS n FROM google_nonces").first<{ n: number }>();
+  if ((live?.n ?? 0) >= MAX_LIVE_NONCES) return { ok: false, reason: "busy" };
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const nonce = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const expiresAt = new Date(now.getTime() + NONCE_TTL_MS).toISOString();
+  await db.prepare("INSERT INTO google_nonces (nonce_hash, expires_at) VALUES (?1, ?2)").bind(await sha256Hex(nonce), expiresAt).run();
+  return { ok: true, nonce, expiresAt };
+}
+
+/** Uses a nonce up. One statement deletes it, so two requests with the same nonce cannot both succeed. */
+export async function consumeNonce(db: D1Database, nonce: string, now: Date = new Date()): Promise<"ok" | "unknown" | "expired"> {
+  const row = await db
+    .prepare("DELETE FROM google_nonces WHERE nonce_hash = ?1 RETURNING expires_at")
+    .bind(await sha256Hex(nonce))
+    .first<{ expires_at: string }>();
+  if (!row) return "unknown";
+  return row.expires_at > now.toISOString() ? "ok" : "expired";
 }

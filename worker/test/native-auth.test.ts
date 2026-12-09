@@ -36,6 +36,23 @@ function signIn(idToken: unknown, extra: { deviceName?: unknown; headers?: Recor
   });
 }
 
+/** Asks for a nonce as the app does, then signs a Google token that carries it (or the given one). */
+async function signed(
+  harness: ApiHarness,
+  claims: Record<string, unknown> = {},
+  opts: Parameters<ApiHarness["google"]["sign"]>[1] = {},
+): Promise<string> {
+  if ("nonce" in claims) return harness.google.sign(claims, opts);
+  const res = await harness.raw("/api/auth/google", { headers: { "cf-connecting-ip": "203.0.113.7" } });
+  expect(res.status).toBe(200);
+  const { nonce } = await res.json<{ nonce: string }>();
+  return harness.google.sign({ ...claims, nonce }, opts);
+}
+
+async function nonceCount(): Promise<number> {
+  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM google_nonces").first<{ n: number }>())?.n ?? 0;
+}
+
 async function deviceCount(): Promise<number> {
   return (await env.DB.prepare("SELECT COUNT(*) AS n FROM device_tokens").first<{ n: number }>())?.n ?? 0;
 }
@@ -46,14 +63,14 @@ async function errorCode(res: Response): Promise<string> {
 
 /** Signs in as the owner and returns the answer. */
 async function signedIn(harness: ApiHarness = h): Promise<SignInBody> {
-  const res = await signIn(await harness.google.sign(), { harness });
+  const res = await signIn(await signed(harness, ), { harness });
   expect(res.status).toBe(201);
   return res.json<SignInBody>();
 }
 
 describe("app sign-in with Google", () => {
   it("accepts the owner's token from the app and returns a session, the business number and nothing else", async () => {
-    const res = await signIn(await h.google.sign());
+    const res = await signIn(await signed(h, ));
     expect(res.status).toBe(201);
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -80,17 +97,17 @@ describe("app sign-in with Google", () => {
   });
 
   it("accepts the issuer without https and a string email_verified, and cleans the device name", async () => {
-    const res = await signIn(await h.google.sign({ email: "  Owner@Example.TEST ", email_verified: "true" }, { issuer: "accounts.google.com" }), { deviceName: "  Pixel\n9  Pro " });
+    const res = await signIn(await signed(h, { email: "  Owner@Example.TEST ", email_verified: "true" }, { issuer: "accounts.google.com" }), { deviceName: "  Pixel\n9  Pro " });
     expect(res.status).toBe(201);
     expect((await res.json<SignInBody>()).session.device.name).toBe("Pixel 9 Pro");
-    const unnamed = await signIn(await h.google.sign(), { deviceName: 42 });
+    const unnamed = await signIn(await signed(h, ), { deviceName: 42 });
     expect((await unnamed.json<SignInBody>()).session.device.name).toBe("Android phone");
   });
 
   it("refuses a token for another audience, such as one Google issued to another site or the Access token", async () => {
     for (const token of [
-      await h.google.sign({}, { audience: "someone-else.apps.googleusercontent.com" }),
-      await h.google.sign({}, { audience: GOOGLE_ANDROID_CLIENT }),
+      await signed(h, {}, { audience: "someone-else.apps.googleusercontent.com" }),
+      await signed(h, {}, { audience: GOOGLE_ANDROID_CLIENT }),
       await h.access.sign(),
     ]) {
       const res = await signIn(token);
@@ -103,9 +120,9 @@ describe("app sign-in with Google", () => {
   it("refuses a token from another Android client, another issuer or another signing key", async () => {
     const stranger = await makeGoogleKeys();
     for (const token of [
-      await h.google.sign({ azp: "other-android.apps.googleusercontent.com" }),
-      await h.google.sign({ azp: undefined }),
-      await h.google.sign({}, { issuer: "https://evil.example.test" }),
+      await signed(h, { azp: "other-android.apps.googleusercontent.com" }),
+      await signed(h, { azp: undefined }),
+      await signed(h, {}, { issuer: "https://evil.example.test" }),
       await stranger.sign(),
       "not-a-jwt",
     ]) {
@@ -118,7 +135,7 @@ describe("app sign-in with Google", () => {
 
   it("refuses another Google account, and the owner's address when Google has not verified it", async () => {
     for (const claims of [{ email: "someone@example.test" }, { email: undefined }, { email_verified: false }, { email_verified: undefined }]) {
-      const res = await signIn(await h.google.sign(claims));
+      const res = await signIn(await signed(h, claims));
       expect(res.status).toBe(403);
       expect(await errorCode(res)).toBe("not_allowed");
     }
@@ -127,21 +144,22 @@ describe("app sign-in with Google", () => {
 
   it("refuses an expired token", async () => {
     const now = Math.floor(Date.now() / 1000);
-    const res = await signIn(await h.google.sign({}, { issuedAt: now - 7200, expiresIn: now - 3600 }));
+    const res = await signIn(await signed(h, {}, { issuedAt: now - 7200, expiresIn: now - 3600 }));
     expect(res.status).toBe(401);
     expect(await errorCode(res)).toBe("google_token_expired");
     expect(await deviceCount()).toBe(0);
   });
 
   it("is native only: refuses browsers, cookies and Access tokens, and every method but POST", async () => {
-    const token = await h.google.sign();
+    const token = await signed(h, );
     const browserish: Array<Record<string, string>> = [{ origin: "https://hub.example.test" }, { cookie: "CF_Authorization=x" }, { "cf-access-jwt-assertion": await h.access.sign() }];
     for (const headers of browserish) {
       const res = await signIn(token, { headers });
       expect(res.status).toBe(403);
       expect(await errorCode(res)).toBe("native_only");
     }
-    expect((await h.raw("/api/auth/google")).status).toBe(405);
+    expect((await h.raw("/api/auth/google", { method: "DELETE" })).status).toBe(405);
+    expect((await h.raw("/api/auth/google", { headers: { origin: "https://hub.example.test" } })).status).toBe(403);
     expect(await deviceCount()).toBe(0);
   });
 
@@ -160,7 +178,7 @@ describe("app sign-in with Google", () => {
       { ...NATIVE_VARS, GOOGLE_ANDROID_CLIENT_ID: GOOGLE_SERVER_CLIENT },
     ]) {
       const harness = await makeHarness(vars);
-      const res = await signIn(await harness.google.sign({}, { audience: GOOGLE_SERVER_CLIENT }), { harness });
+      const res = await signIn(await harness.google.sign({ nonce: "A".repeat(43) }, { audience: GOOGLE_SERVER_CLIENT }), { harness });
       expect(res.status).toBe(503);
       expect(await errorCode(res)).toBe("sign_in_not_configured");
     }
@@ -177,20 +195,123 @@ describe("app sign-in with Google", () => {
     };
     expect((await signIn("garbage", { harness })).status).toBe(401);
     expect((await signIn("garbage", { harness })).status).toBe(401);
-    const limited = await signIn(await harness.google.sign(), { harness });
+    const limited = await signIn(await harness.google.sign({ nonce: "A".repeat(43) }), { harness });
     expect(limited.status).toBe(429);
     expect(limited.headers.get("retry-after")).toBe("60");
     expect(await errorCode(limited)).toBe("rate_limited");
     // Another address has its own budget.
-    expect((await signIn(await harness.google.sign(), { harness, headers: { "cf-connecting-ip": "198.51.100.9" } })).status).toBe(201);
-    expect(seen).toEqual(["google-sign-in:203.0.113.7", "google-sign-in:203.0.113.7", "google-sign-in:203.0.113.7", "google-sign-in:198.51.100.9"]);
+    const nonce = (await (await harness.raw("/api/auth/google", { headers: { "cf-connecting-ip": "198.51.100.9" } })).json<{ nonce: string }>()).nonce;
+    expect((await signIn(await harness.google.sign({ nonce }), { harness, headers: { "cf-connecting-ip": "198.51.100.9" } })).status).toBe(201);
+    expect(seen).toEqual(["google-sign-in:203.0.113.7", "google-sign-in:203.0.113.7", "google-sign-in:203.0.113.7", "google-sign-in:198.51.100.9", "google-sign-in:198.51.100.9"]);
   });
 
   it("stops at twenty signed-in devices", async () => {
-    for (let i = 0; i < 20; i++) expect((await signIn(await h.google.sign())).status).toBe(201);
-    const res = await signIn(await h.google.sign());
+    for (let i = 0; i < 20; i++) expect((await signIn(await signed(h, ))).status).toBe(201);
+    const res = await signIn(await signed(h, ));
     expect(res.status).toBe(409);
     expect(await errorCode(res)).toBe("too_many_devices");
+  });
+});
+
+describe("the one-time nonce", () => {
+  const nonceRequest = (harness: ApiHarness = h): Promise<Response> =>
+    harness.raw("/api/auth/google", { headers: { "cf-connecting-ip": "203.0.113.7" } });
+
+  it("hands out a random nonce that is stored only as a hash and expires in five minutes", async () => {
+    const res = await nonceRequest();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    const body = await res.json<{ nonce: string; expiresAt: string }>();
+    expect(body.nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const ttl = Date.parse(body.expiresAt) - Date.now();
+    expect(ttl).toBeGreaterThan(4 * 60_000);
+    expect(ttl).toBeLessThanOrEqual(5 * 60_000);
+    const rows = await env.DB.prepare("SELECT nonce_hash FROM google_nonces").all<{ nonce_hash: string }>();
+    expect(rows.results).toHaveLength(1);
+    expect(rows.results[0]?.nonce_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(rows.results)).not.toContain(body.nonce);
+    expect((await (await nonceRequest()).json<{ nonce: string }>()).nonce).not.toBe(body.nonce);
+  });
+
+  it("signs in once with the nonce, and the same token cannot be sent again", async () => {
+    const token = await signed(h);
+    expect(await nonceCount()).toBe(1);
+    expect((await signIn(token)).status).toBe(201);
+    expect(await nonceCount()).toBe(0);
+    const replay = await signIn(token);
+    expect(replay.status).toBe(401);
+    expect(await errorCode(replay)).toBe("google_nonce_invalid");
+    expect(await deviceCount()).toBe(1);
+  });
+
+  it("refuses a token with no nonce claim", async () => {
+    const res = await signIn(await h.google.sign());
+    expect(res.status).toBe(401);
+    expect(await errorCode(res)).toBe("google_nonce_invalid");
+    expect(await deviceCount()).toBe(0);
+  });
+
+  it("refuses a nonce the server never issued, and a malformed or non-string one", async () => {
+    await nonceRequest();
+    for (const nonce of ["A".repeat(43), "short", 42, ""]) {
+      const res = await signIn(await h.google.sign({ nonce }));
+      expect(res.status).toBe(401);
+      expect(await errorCode(res)).toBe("google_nonce_invalid");
+    }
+    expect(await deviceCount()).toBe(0);
+    expect(await nonceCount()).toBe(1);
+  });
+
+  it("refuses an expired nonce and removes it", async () => {
+    const token = await signed(h);
+    await env.DB.prepare("UPDATE google_nonces SET expires_at = ?1").bind(new Date(Date.now() - 1000).toISOString()).run();
+    const res = await signIn(token);
+    expect(res.status).toBe(401);
+    expect(await errorCode(res)).toBe("google_nonce_expired");
+    expect(await nonceCount()).toBe(0);
+    expect(await deviceCount()).toBe(0);
+  });
+
+  it("lets only one of two simultaneous requests with the same token in", async () => {
+    const token = await signed(h);
+    const [a, b] = await Promise.all([signIn(token), signIn(token)]);
+    expect([a.status, b.status].sort()).toEqual([201, 401]);
+    expect(await deviceCount()).toBe(1);
+  });
+
+  it("does not use a nonce up for a token that fails another check", async () => {
+    const wrongUser = await signed(h, { email: "someone@example.test" });
+    expect((await signIn(wrongUser)).status).toBe(403);
+    expect(await nonceCount()).toBe(1);
+  });
+
+  it("sweeps expired nonces when it issues a new one, and stops at the cap", async () => {
+    await env.DB.prepare("INSERT INTO google_nonces (nonce_hash, expires_at) VALUES ('old', '2000-01-01T00:00:00.000Z')").run();
+    await nonceRequest();
+    expect(await nonceCount()).toBe(1);
+    const insert = env.DB.prepare("INSERT INTO google_nonces (nonce_hash, expires_at) VALUES (?1, '2999-01-01T00:00:00.000Z')");
+    await env.DB.batch(Array.from({ length: 199 }, (_, i) => insert.bind(`live-${i}`)));
+    const busy = await nonceRequest();
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("retry-after")).toBe("60");
+  });
+
+  it("is refused until configured, and rate limited like the sign-in", async () => {
+    const unset = await makeHarness({ ...NATIVE_VARS, GOOGLE_SERVER_CLIENT_ID: "" });
+    expect((await nonceRequest(unset)).status).toBe(503);
+    const seen: string[] = [];
+    const harness = await makeHarness({ ...NATIVE_VARS });
+    harness.testEnv.AUTH_LIMITER = {
+      limit: ({ key }) => {
+        seen.push(key);
+        return Promise.resolve({ success: seen.length <= 1 });
+      },
+    };
+    expect((await nonceRequest(harness)).status).toBe(200);
+    const limited = await nonceRequest(harness);
+    expect(limited.status).toBe(429);
+    expect(seen).toEqual(["google-sign-in:203.0.113.7", "google-sign-in:203.0.113.7"]);
   });
 });
 

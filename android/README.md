@@ -33,14 +33,32 @@ sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "platform-too
 
 ## Build, lint and test
 
+The app has two flavors (see "In-app updates"):
+
+- `direct`: the build the owner installs from an APK file, with the in-app updater.
+  This is the one to build for the phone.
+- `store`: for Google Play later, without the updater and without the install permission.
+
+Both have the same application id (`dev.n8builds.commshub`) and are signed with the same debug key, so a `direct` build installs over the debug build made before the flavors existed.
+
 From this folder:
 
 ```sh
-./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew lint                 # report in app/build/reports/lint-results-debug.html
-./gradlew testDebugUnitTest    # JVM unit tests, no device needed
-./gradlew --stop               # stop the Gradle daemon when done
+./gradlew assembleDirectDebug        # app/build/outputs/apk/direct/debug/app-direct-debug.apk (the phone's build)
+./gradlew assembleStoreDebug         # app/build/outputs/apk/store/debug/app-store-debug.apk
+./gradlew lintDirectDebug lintStoreDebug                  # reports in app/build/reports/lint-results-directDebug.html and -storeDebug.html
+./gradlew testDirectDebugUnitTest testStoreDebugUnitTest  # JVM unit tests, no device needed
+./gradlew --stop                     # stop the Gradle daemon when done
 ```
+
+The full check, both flavors, as one command:
+
+```sh
+devguard slot -- ./gradlew testDirectDebugUnitTest testStoreDebugUnitTest lintDirectDebug lintStoreDebug assembleDirectDebug assembleStoreDebug
+```
+
+The updater's unit tests live in `app/src/testDirect`, so they run only with `testDirectDebugUnitTest`.
+The unqualified `./gradlew assembleDebug` builds both flavors.
 
 Gradle is capped at a 2 GB heap and 4 workers in `gradle.properties`, because the build PC is shared.
 On the owner's PC, run heavy builds through `devguard slot -- ./gradlew ...`.
@@ -59,6 +77,7 @@ This repository is public, so the real file is never committed: `app/google-serv
 
 The build reads the file in `app/build.gradle.kts` and turns the five values Firebase needs into string resources, which is what the google-services Gradle plugin would generate.
 The build fails with a clear message if the real file has no Android app with the package name `dev.n8builds.commshub`.
+The one file at `app/google-services.json` serves both flavors: they share the package name, so no per-flavor copy is needed.
 
 ## Server and Google sign-in
 
@@ -112,6 +131,7 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | `phone` | `PhoneNumbers`: E.164 conversion and US display form. |
 | `system` | `DeviceReadiness` (permissions, full-screen intent, battery) and `NetworkMonitor`. |
 | `ui` | Compose screens: sign-in (one "Sign in with Google" button), home (status line and dial pad), settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
+| `update` | The in-app updater, `direct` flavor only (`src/direct`): `UpdatePolicy` (every decision, pure and unit tested), `UpdateServer` (the two server routes), `UpdateInstaller` and `UpdateInstallReceiver` (Android's PackageInstaller), `AppUpdates` (wires them together) and `UpdateRow` (the home screen card). `src/store` has a no-op `AppUpdates` and an empty `UpdateRow` with the same names. |
 
 Connection policy (`ConnectionPolicy`):
 
@@ -191,6 +211,51 @@ Changed:
 - Audio routing (earpiece, speaker, Bluetooth, wired headset) goes through Core-Telecom endpoints only, so Android moves the call when a headset connects or disconnects.
 - The app logs in with a Telnyx login token from the Worker (`TokenConfig`), never with a SIP password; the session and the token are encrypted with a Keystore key, and the SDK log level is `NONE`, because SDK logs print the login message.
 - Removed: Hilt, data binding, the XML screens, the websocket message viewer, credential (SIP password) login, sample credentials and placeholder numbers (`"00000"`), sample custom headers, timber, and the sample branding.
+
+## In-app updates
+
+The owner installs the app from an APK file, not from a store, and asked for updates inside the app.
+Google Play forbids an app updating itself, so the updater exists only in the `direct` flavor:
+
+- `direct` (`src/direct`): the updater code, the `REQUEST_INSTALL_PACKAGES` permission and the installer's result receiver (`src/direct/AndroidManifest.xml`).
+- `store` (`src/store`): a no-op `AppUpdates` and an empty `UpdateRow` with the same names, so the shared code compiles unchanged; neither the permission nor any updater class is in the merged manifest or the APK.
+  Check it after a build: `aapt2 dump permissions app/build/outputs/apk/store/debug/app-store-debug.apk | grep -c REQUEST_INSTALL_PACKAGES` prints 0.
+
+Server routes (both with the app's session, `Authorization: Bearer <device token>`, like `POST /api/calling/token`):
+
+1. `GET /api/app/latest`: `{"versionCode", "versionName", "sizeBytes", "sha256", "notes", "publishedAt"}`, or 404 `{"error":"no_build"}` when nothing is published.
+2. `GET /api/app/download/<versionCode>`: the APK bytes, with `Content-Length`.
+
+How it behaves:
+
+1. **When it checks.** When the app opens (not again within 5 minutes), and at most once a day while the background connection runs.
+   Never during a call, signed out or offline.
+   The daily check is a coroutine delay in the process the background connection already keeps alive: no new service, alarm or worker.
+2. **What it offers.** Only a versionCode higher than the installed one; never a downgrade or the same version.
+   An answer with a bad versionCode, versionName, size or SHA-256 is ignored.
+3. **How it shows it.** A quiet card under the status line: "Version X is ready", the size in MB and the notes, with an Update button.
+   No dialog at launch.
+   If the background check finds it while the app is closed, one silent notification ("App updates" channel, low importance), once per version.
+4. **Downloading.** Only when the owner taps Update, on Wi-Fi or mobile data alike (the card shows the size first).
+   Only from the build's server address over https; redirects are never followed, so the file cannot come from another host.
+   The file goes to app-private storage (`files/updates/commshub-<versionCode>.apk.part`).
+   A partial file resumes with a `Range` request; a server that ignores it sends the whole file and the app starts over cleanly.
+   The card shows progress; Cancel keeps the partial file, and a call that starts stops the download.
+5. **Verifying.** The finished file must have exactly the announced size and SHA-256; otherwise it is deleted and the card says the download was damaged.
+   A file kept from an earlier run is checked again before it is installed.
+6. **Installing.** Through a `PackageInstaller` session (see below).
+   If Android does not yet allow Comms Hub to install apps, the card says so in one line and opens the "Install unknown apps" screen for Comms Hub; when the owner comes back with it allowed, the install continues by itself.
+   Android then shows its own install screen.
+7. **Cleaning up.** On every app start, any APK that is not newer than the installed version is deleted, so the file of a finished update goes on the first start after it.
+   When the offer changes to a newer version, files for other versions are deleted.
+
+Why a `PackageInstaller` session and not an `ACTION_VIEW` intent with a `FileProvider`:
+
+- The APK never leaves app-private storage: there is no content provider and no file another app can read.
+- Android reports the result back (installed, cancelled, signed with another key, no space), so the card can say what happened.
+- `ACTION_INSTALL_PACKAGE`, the intent route's action, is deprecated since Android 10.
+
+All decisions (is there an update, should it check now, how to read a download answer, does the file match, which files to delete, what an installer status means) are pure functions in `UpdatePolicy`, tested in `app/src/testDirect` together with `UpdateServer` against a fake server on a local socket.
 
 ## How push works end to end
 
@@ -296,13 +361,13 @@ The only running costs are the ones the professional number already has at Telny
    ```
 
    These two are not secrets, but they are never committed because this repository is public.
-   Then build the app: in `~/projects/apps/comms-hub/android` run `./gradlew assembleDebug` (set up the build tools first as described under "Build environment").
-   The app is `app/build/outputs/apk/debug/app-debug.apk`.
+   Then build the app: in `~/projects/apps/comms-hub/android` run `./gradlew assembleDirectDebug` (set up the build tools first as described under "Build environment").
+   The app is `app/build/outputs/apk/direct/debug/app-direct-debug.apk`.
 
 ### Getting the app onto the phone (steps 9 to 11)
 
-9. Copy the app to a place the phone can reach: `cp ~/projects/apps/comms-hub/android/app/build/outputs/apk/debug/app-debug.apk /mnt/c/Users/natha/Downloads/`, then upload it to Google Drive from Windows (drive.google.com, "New", "File upload").
-10. On the phone open the Google Drive app, tap `app-debug.apk`, and tap "Open" or "Download" and then open the downloaded file.
+9. Copy the app to a place the phone can reach: `cp ~/projects/apps/comms-hub/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk /mnt/c/Users/natha/Downloads/`, then upload it to Google Drive from Windows (drive.google.com, "New", "File upload").
+10. On the phone open the Google Drive app, tap `app-direct-debug.apk`, and tap "Open" or "Download" and then open the downloaded file.
     Android asks to allow installing from this source: tap "Settings", switch on "Allow from this source", go back, and tap "Install".
     If "Play Protect" warns that the app is unknown, tap "More details" and "Install anyway"; it is your own build.
     Prefer a cable or Wi-Fi install?
@@ -341,12 +406,12 @@ The PC runs WSL2 on Windows; `adb` from `$ANDROID_HOME/platform-tools` runs insi
 1. On the phone, enable Developer options (tap Build number seven times), then Wireless debugging, then "Pair device with pairing code".
 2. In WSL: `adb pair <phone ip>:<pairing port>` and enter the six-digit code.
 3. Still on the Wireless debugging screen, note the IP and port under "IP address and port", then `adb connect <phone ip>:<port>`.
-4. `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+4. `adb install -r app/build/outputs/apk/direct/debug/app-direct-debug.apk`.
 5. If WSL cannot reach the phone (some VPN or firewall setups), run the same commands with the Windows platform-tools from PowerShell, using the APK path under `\\wsl$\`.
 
 **Copy the APK:**
 
-1. Copy `app/build/outputs/apk/debug/app-debug.apk` to `/mnt/c/Users/natha/Downloads/`.
+1. Copy `app/build/outputs/apk/direct/debug/app-direct-debug.apk` to `/mnt/c/Users/natha/Downloads/`.
 2. Move it to the phone (Google Drive, Quick Share, or a USB cable).
 3. Open it on the phone and allow "Install unknown apps" for the app that opens it.
 
@@ -381,6 +446,13 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Background connection: restart the phone, unlock it, do not open the app, call: it rings.
 - [ ] Background connection: turn the switch off in Settings: the notice goes away, the line under Ready says calls ring even when the app is closed, and a call to the closed app still rings by push.
 - [ ] Background connection: a full day closed and unplugged: note the battery use for Comms Hub in Android's battery screen, and that it still rings.
+- [ ] Update, first time: publish a build with a higher versionCode, open the app: a card under the status line says "Version X is ready" with the size and the notes, and no dialog opens.
+- [ ] Update: tap Update: the card shows progress in MB; when it finishes, Android asks to allow installs from Comms Hub (the card says so and opens the screen), then shows its own install screen; after Install the app restarts on the new version and still rings.
+- [ ] Update: turn on airplane mode halfway, then off, tap Resume: it continues from where it stopped (the server log shows a `Range` request) or starts over cleanly.
+- [ ] Update: start a download, then take a call: the download stops, the card says to finish the call, and Try again after the call resumes.
+- [ ] Update: tap Cancel on Android's install screen: the card offers Install again.
+- [ ] Update: leave the app closed with the background connection on for a day after publishing: one quiet "Comms Hub X is ready" notification, no sound, and never a second one for the same version.
+- [ ] Update: after an update, `adb shell run-as dev.n8builds.commshub ls files/updates` is empty.
 
 ## Not settled yet
 
@@ -392,3 +464,9 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - The Worker change in "Then: make the Worker ring the app first" is described, not built: it belongs to the `worker/` lane.
 - Push and decline-push with a login token instead of a SIP password: SDK 3.8.3 accepts `TokenConfig` for both (`connect` and `connectWithDeclinePush`) and sends the FCM token the same way, but only a device test with the real credential shows that Telnyx stores the push token for a token login.
 - Google's ID token for this app is expected to carry the server client id in `aud` and the Android client id in `azp`; the first real sign-in confirms it (the Worker logs `wrong_client` otherwise).
+- In-app updates and the signing key: Android installs an update only when it is signed with the same key as the installed app.
+  Builds are signed with this PC's debug key (`~/.android/debug.keystore`), so every update must be built on this PC; a build from another machine fails with "built on a different PC" and needs an uninstall first.
+  Losing that key file means the next build cannot update the app at all.
+  A real release key, kept outside the repository, settles this, and is needed for Google Play anyway (where Play App Signing holds the key).
+- Whether the server answers a `Range` request for `GET /api/app/download/<versionCode>`: the app resumes when it does and starts over when it does not; the first real download shows which.
+- Whether Android 12+ ever skips its install confirm screen for this app: `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` only works when Comms Hub itself installed the current version, so the first in-app update always asks, and later ones may not.

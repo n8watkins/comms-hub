@@ -273,6 +273,8 @@ class AppUpdates(
         val current = _state.value
         if (current is UpdateState.NeedsPermission && installer.allowed()) {
             val apk = File(folder, UpdatePolicy.apkName(current.build.versionCode))
+            // Set at once: the app coming to the foreground and the screen resuming both call this.
+            _state.value = UpdateState.Installing(current.build)
             scope.launch {
                 if (withContext(Dispatchers.IO) { UpdateServer.verify(apk, current.build) } == null) {
                     install(current.build, apk)

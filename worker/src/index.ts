@@ -1,18 +1,68 @@
 import { authenticateTelnyx } from "./auth";
-import { handleBlocklistRoute } from "./blocklist";
+import { handleBlocklistRoute, handleListsRoute } from "./blocklist";
+import { handleAudio, handleCallPage } from "./callpage";
 import { handleCallEvent, parseCallEvent } from "./events";
+import { readCallEmails, runDailyDigest } from "./digest";
 import { handleDeepHealth } from "./health";
+import { GOOGLE_WEBHOOK_PATHS, defaultGoogle, googleJobs, handleGoogleRoute, handleGoogleWebhook, type GoogleFactory } from "./google/routes";
 import { handleInsight } from "./insights";
-import { LINK_PATH } from "./links";
+import { BRAND_PATH, handleBrandAsset } from "./lines";
+import { AUDIO_PATH, CALL_PAGE_PATH, GOOGLE_PATH, LINK_PATH, LISTS_PATH } from "./links";
 import { readLimitConfig } from "./limits";
+import { readRingConfig } from "./ring";
+import { runJobs, type ScheduledJob } from "./scheduled";
 import { parseInsightEvent } from "./summary";
 import { createTelnyxClient, type TelnyxClient } from "./telnyx";
+import { transcriptionOn, whisper } from "./transcribe";
+import { API_PREFIX, handleApi } from "./api/router";
+import { serveApp } from "./api/shell";
+import type { JWTVerifyGetKey } from "jose";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
 export interface Deps {
   /** Builds the Telnyx API client; tests inject one backed by a fake fetch. */
   makeClient: (env: Env) => TelnyxClient;
+  /** Builds the Google client (null while Google is not connected); tests inject one backed by a fake fetch. */
+  makeGoogle?: GoogleFactory;
+  /** The fetch used to exchange the consent code; tests inject a fake. */
+  oauthFetch?: typeof fetch;
+  /** How long the voicemail email waits for its transcript (default TRANSCRIPT_WAIT_MS); tests shorten it. */
+  transcriptWaitMs?: number;
+  /** fetch for the owner API's Telnyx request (the calling token); tests inject a fake. */
+  fetch?: typeof fetch;
+  /** Cloudflare Access signing keys; tests inject their own, the Worker fetches the team's. */
+  accessKeys?: JWTVerifyGetKey;
+  /** Google's signing keys for the Android app's sign-in; tests inject their own. */
+  googleKeys?: JWTVerifyGetKey;
+}
+
+/** Every job the cron trigger runs, each on its own (see scheduled.ts). */
+export function scheduledJobs(env: Env, makeGoogle: GoogleFactory, now: () => Date = () => new Date()): ScheduledJob[] {
+  return [
+    ...googleJobs(env, { makeGoogle, log }),
+    {
+      name: "daily_digest",
+      run: () =>
+        runDailyDigest(
+          {
+            db: env.DB,
+            send: async (email) => {
+              await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text, html: email.html });
+            },
+            callEmails: env.CALL_EMAILS,
+            digestTime: env.DIGEST_TIME,
+            linkSecret: env.LINK_SECRET,
+            workerUrl: env.WORKER_URL,
+            hubUrl: env.HUB_URL,
+            assistantName: env.ASSISTANT_NAME,
+            centsPerMinute: readLimitConfig(env).centsPerMinute,
+            log,
+          },
+          now(),
+        ),
+    },
+  ];
 }
 
 function log(event: string, data: Record<string, unknown> = {}): void {
@@ -38,9 +88,20 @@ function parseJson(raw: string): unknown {
   }
 }
 
-async function handleEventsRoute(env: Env, deps: Deps, raw: string): Promise<Response> {
+/** The part of the Workers execution context this Worker uses. */
+type Background = Pick<ExecutionContext, "waitUntil">;
+
+async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: string, ctx: Background | undefined): Promise<Response> {
   const event = parseCallEvent(parseJson(raw));
-  if (!event) return text(400, "unrecognised payload");
+  if (!event) return text(400, "unrecognized payload");
+  // Work that runs after the answer (the recording copy, the voicemail email). In a Worker it is handed
+  // to waitUntil; without a context (tests) it is awaited before the function returns.
+  const pending: Promise<unknown>[] = [];
+  const background = (work: Promise<unknown>): void => {
+    const safe = work.catch((error: unknown) => log("background_error", { type: event.type, message: String(error) }));
+    if (ctx) ctx.waitUntil(safe);
+    else pending.push(safe);
+  };
   try {
     const outcome = await handleCallEvent(
       {
@@ -49,13 +110,30 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string): Promise<Res
         assistantId: env.ASSISTANT_ID,
         limits: readLimitConfig(env),
         sendMail: async (email) => {
-          await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text });
+          await env.EMAIL.send({
+            to: env.EMAIL_TO,
+            from: { email: env.EMAIL_FROM, name: "Comms Hub" },
+            subject: email.subject,
+            text: email.text,
+            ...(email.html ? { html: email.html } : {}),
+          });
         },
+        bucket: env.RECORDINGS,
+        origin,
+        linkSecret: env.LINK_SECRET,
+        assistantName: env.ASSISTANT_NAME,
+        hubUrl: env.HUB_URL,
+        callEmails: readCallEmails(env.CALL_EMAILS),
+        ring: readRingConfig(env, log),
+        // Voicemail transcripts cost money past the free allowance, so they run only when switched on.
+        transcription: transcriptionOn(env.VOICEMAIL_TRANSCRIPTION) && env.AI ? { speechToText: whisper(env.AI), waitMs: deps.transcriptWaitMs } : null,
+        background,
         log,
       },
       event,
     );
     log("event", { type: event.type, id: event.id, outcome });
+    await Promise.all(pending);
     return text(200, outcome);
   } catch (error) {
     // 5xx makes Telnyx redeliver the event; command_id keeps the retry from repeating a command.
@@ -69,7 +147,7 @@ async function handleInsightRoute(env: Env, raw: string, origin: string): Promis
   if (body === undefined) return text(400, "invalid json");
   const event = parseInsightEvent(body);
   if (event === "ignore") return text(200, "ignored");
-  if (event === null) return text(400, "unrecognised payload");
+  if (event === null) return text(400, "unrecognized payload");
   try {
     const outcome = await handleInsight(env, event, origin);
     log("insight", { conversationId: event.conversationId, outcome });
@@ -81,9 +159,17 @@ async function handleInsightRoute(env: Env, raw: string, origin: string): Promis
   }
 }
 
-export function createWorker(deps: Deps): { fetch: (request: Request, env: Env) => Promise<Response> } {
+export function createWorker(deps: Deps): {
+  fetch: (request: Request, env: Env, ctx?: Background) => Promise<Response>;
+  scheduled: (controller: unknown, env: Env, ctx?: Background) => Promise<void>;
+} {
+  const makeGoogle = deps.makeGoogle ?? defaultGoogle;
   return {
-    async fetch(request: Request, env: Env): Promise<Response> {
+    // Cron trigger: every scheduled job runs, each on its own (see scheduled.ts).
+    async scheduled(_controller: unknown, env: Env): Promise<void> {
+      await runJobs(scheduledJobs(env, makeGoogle), log);
+    },
+    async fetch(request: Request, env: Env, ctx?: Background): Promise<Response> {
       const { pathname, origin } = new URL(request.url);
 
       if (pathname === "/health") {
@@ -91,7 +177,52 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env) 
       }
       if (pathname === "/health/deep") return handleDeepHealth(request, env);
       if (pathname === LINK_PATH) return handleBlocklistRoute(request, env);
-      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight") return text(404, "not found");
+      if (pathname.startsWith(`${LISTS_PATH}/`)) return handleListsRoute(request, env);
+      if (pathname.startsWith(`${BRAND_PATH}/`)) return handleBrandAsset(request);
+      if (pathname.startsWith(`${CALL_PAGE_PATH}/`) || pathname.startsWith(`${AUDIO_PATH}/`)) {
+        const pending: Promise<unknown>[] = [];
+        const pageDeps = {
+          db: env.DB,
+          bucket: env.RECORDINGS,
+          client: deps.makeClient(env),
+          linkSecret: env.LINK_SECRET,
+          assistantName: env.ASSISTANT_NAME,
+          hubUrl: env.HUB_URL,
+          centsPerMinute: readLimitConfig(env).centsPerMinute,
+          background: (work: Promise<unknown>) => {
+            if (ctx) ctx.waitUntil(work);
+            else pending.push(work);
+          },
+          log,
+        };
+        const response = pathname.startsWith(`${CALL_PAGE_PATH}/`) ? await handleCallPage(request, pageDeps) : await handleAudio(request, pageDeps);
+        await Promise.all(pending);
+        return response;
+      }
+      if (pathname.startsWith(`${GOOGLE_PATH}/`)) return handleGoogleRoute(request, env, makeGoogle, log, deps.oauthFetch);
+      // The owner API and the Hub web app (see src/api). The Worker's own routes above keep priority.
+      if (pathname.startsWith(API_PREFIX) || pathname === "/api") {
+        const pending: Promise<unknown>[] = [];
+        const response = await handleApi(request, env, {
+          makeClient: deps.makeClient,
+          fetch: deps.fetch ?? ((input, init) => fetch(input, init)),
+          accessKeys: deps.accessKeys,
+          googleKeys: deps.googleKeys,
+          background: (work) => {
+            const safe = work.catch((error: unknown) => log("background_error", { route: "api", message: String(error) }));
+            if (ctx) ctx.waitUntil(safe);
+            else pending.push(safe);
+          },
+          makeGoogle,
+          log,
+        });
+        await Promise.all(pending);
+        return response;
+      }
+      const isGoogleWebhook = GOOGLE_WEBHOOK_PATHS.includes(pathname);
+      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight" && !isGoogleWebhook) {
+        return env.ASSETS ? serveApp(request, env.ASSETS) : text(404, "not found");
+      }
       if (request.method !== "POST") return text(405, "method not allowed");
 
       const raw = await readBody(request);
@@ -102,7 +233,16 @@ export function createWorker(deps: Deps): { fetch: (request: Request, env: Env) 
         log("auth_failed", { route: pathname, reason: auth.reason });
         return text(401, "unauthorized");
       }
-      return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw) : handleInsightRoute(env, raw, origin);
+      if (isGoogleWebhook) {
+        const pending: Promise<unknown>[] = [];
+        const response = await handleGoogleWebhook(pathname, raw, env, makeGoogle, log, (work) => {
+          if (ctx) ctx.waitUntil(work);
+          else pending.push(work);
+        });
+        await Promise.all(pending);
+        return response;
+      }
+      return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw, origin, ctx) : handleInsightRoute(env, raw, origin);
     },
   };
 }

@@ -1,16 +1,27 @@
 // Insight storage and the at-most-once summary email.
 
+import { callMedia } from "./callpage";
 import { findCallForInsight, getCall, type CallMatch } from "./calls";
-import { EMAIL_LINK_TTL_SECONDS, buildLink } from "./links";
-import { composeSummaryEmail, type InsightEvent } from "./summary";
+import { listState, numberActions } from "./blocklist";
+import { lookupContact } from "./google/contacts";
+import { EMAIL_LINK_TTL_SECONDS, buildCallLink, hubCallUrl } from "./links";
+import { readLimitConfig } from "./limits";
+import type { InsightEvent } from "./summary";
+import { composeSummaryEmail, needsEmailNow } from "./summaryemail";
+import { emailsEachCall, readCallEmails } from "./digest";
+import { normalizeSummary } from "./summaryfields";
+import { summaryExtras } from "./google/routes";
 
 /** A claim older than this is assumed abandoned (the Worker died mid-send) and may be retaken. */
 export const CLAIM_TTL_MS = 2 * 60 * 1000;
 
-export type InsightOutcome = "emailed" | "duplicate" | "no-results";
+/** "deferred": stored, but in CALL_EMAILS "daily" this call waits for the daily list (digest.ts). */
+export type InsightOutcome = "emailed" | "duplicate" | "no-results" | "deferred";
 
 export async function handleInsight(
-  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET">,
+  env: Pick<Env, "DB" | "EMAIL" | "EMAIL_TO" | "EMAIL_FROM" | "LINK_SECRET" | "ASSISTANT_NAME" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_LIMIT_CENTS" | "MONTHLY_LIMIT_CENTS"> &
+    Partial<Pick<Env, "HUB_URL" | "CALL_EMAILS">> &
+    Parameters<typeof summaryExtras>[0],
   event: InsightEvent,
   /** This Worker's own origin, used for the "Block this number" link in the email. */
   origin: string,
@@ -20,20 +31,31 @@ export async function handleInsight(
   const now = new Date();
 
   const match = await findCallForInsight(db, event.callHints);
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO insights (conversation_id, call_session_id, matched_by, insight_group_id, summary_json, received_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-    )
-    .bind(
-      event.conversationId,
-      match?.call.call_session_id ?? null,
-      match?.how ?? null,
-      event.insightGroupId,
-      JSON.stringify(event.summary),
-      now.toISOString(),
-    )
-    .run();
+  // Flags and how the call ended are read from the (untrusted) summary: only known values are kept.
+  const fields = normalizeSummary(event.summary);
+  await db.batch([
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO insights (conversation_id, call_session_id, matched_by, insight_group_id, summary_json, received_at, ended_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+      )
+      .bind(
+        event.conversationId,
+        match?.call.call_session_id ?? null,
+        match?.how ?? null,
+        event.insightGroupId,
+        JSON.stringify(event.summary),
+        now.toISOString(),
+        fields.endedBy || null,
+      ),
+    ...fields.flags.map((flag) =>
+      db.prepare("INSERT OR IGNORE INTO insight_flags (conversation_id, flag) VALUES (?1, ?2)").bind(event.conversationId, flag),
+    ),
+  ]);
+
+  // With a daily list instead of an email per call, only a flagged call (block-worthy, crisis or
+  // official) is emailed now; the rest are on the list, read from what was just stored.
+  if (!emailsEachCall(readCallEmails(env.CALL_EMAILS), needsEmailNow(fields))) return "deferred";
 
   // Claim the email. Only one delivery can win; a repeat sees emailed_at set or a fresh claim.
   const stale = new Date(now.getTime() - CLAIM_TTL_MS).toISOString();
@@ -57,8 +79,22 @@ export async function handleInsight(
   const storedMatch: CallMatch = call ? { call, how: stored?.matched_by ?? "recent" } : null;
 
   const number = storedMatch?.call.from_number ?? null;
-  const blockUrl = number ? await buildLink(origin, env.LINK_SECRET, "block", number, EMAIL_LINK_TTL_SECONDS) : null;
-  const email = composeSummaryEmail(summary, storedMatch, blockUrl);
+  const actions = await numberActions(origin, env.LINK_SECRET, number, await listState(db, number), EMAIL_LINK_TTL_SECONDS, env.ASSISTANT_NAME);
+  const viewUrl = storedMatch ? await buildCallLink(origin, env.LINK_SECRET, "view", storedMatch.call.call_session_id, EMAIL_LINK_TTL_SECONDS) : null;
+  // Whose contact the number is (the cached Google contacts); the email matters more, so a failure is ignored.
+  const contact = number ? await lookupContact(db, number).catch(() => null) : null;
+  const email = composeSummaryEmail(summary, {
+    match: storedMatch,
+    actions,
+    viewUrl,
+    contactName: contact?.display_name ?? null,
+    historyUrl: hubCallUrl(env.HUB_URL, storedMatch?.call.call_session_id),
+    centsPerMinute: readLimitConfig(env).centsPerMinute,
+    assistantName: env.ASSISTANT_NAME,
+    media: storedMatch ? await callMedia(db, storedMatch.call.call_session_id) : undefined,
+    assetOrigin: origin,
+    extras: await summaryExtras(env, origin, storedMatch, summary),
+  });
   try {
     await env.EMAIL.send({
       to: env.EMAIL_TO,

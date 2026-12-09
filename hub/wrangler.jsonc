@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The Worker's name is its address: hub.<account subdomain>.workers.dev. Cloudflare Access is switched
+  // on for that address (Settings, Domains and Routes), so only the owner's account gets through.
+  "name": "hub",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "workers_dev": true,
+  // No per-version addresses: each would be a second way in that Access may not cover.
+  "preview_urls": false,
+  // Every request is handed to the call Worker, which serves the Hub and checks the Access token itself.
+  "services": [{ "binding": "CALLS", "service": "comms-hub-calls" }]
+}

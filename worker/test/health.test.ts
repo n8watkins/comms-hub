@@ -49,6 +49,18 @@ describe("GET /health/deep", () => {
     expect(((await down.json<{ checks: Record<string, boolean> }>())).checks).toMatchObject({ d1: false, migrations: false });
   });
 
+  it("fails ring_config when the ring mode names a phone without its secret, or a ring value is unusable", async () => {
+    const checks = async (e: Env) => (await (await deep(TEST_HEALTH_TOKEN, e)).json<{ checks: Record<string, boolean> }>()).checks;
+    expect((await checks(testEnv)).ring_config).toBe(true);
+    expect((await checks({ ...testEnv, RING_MODE: "app_then_cell" })).ring_config).toBe(false);
+    const both = { ...testEnv, RING_MODE: "app_then_cell", APP_SIP_URI: "sip:gencredtestuser@sip.telnyx.com", OWNER_CELL: "+15555550123" } as Env;
+    expect((await checks(both)).ring_config).toBe(true);
+    expect((await checks({ ...both, OWNER_CELL: "555-0123" })).ring_config).toBe(false);
+    expect((await checks({ ...testEnv, RING_MODE: "cell", OWNER_CELL: "+15555550123" })).ring_config).toBe(true);
+    expect((await checks({ ...testEnv, QUIET_START: "9pm" })).ring_config).toBe(false);
+    expect((await deep(TEST_HEALTH_TOKEN, { ...testEnv, RING_MODE: "app" })).status).toBe(503);
+  });
+
   it("keeps GET /health public and plain", async () => {
     const res = await worker.fetch(new Request("https://hub.example.test/health"), testEnv);
     expect(await res.text()).toBe("ok");

@@ -1,187 +1,954 @@
 # Call Worker
 
-A small Cloudflare Worker that sits between Telnyx and the AI receptionist.
-It is the first piece of the Comms Hub call-handling layer.
+A Cloudflare Worker that sits between Telnyx and the AI receptionist (Hazel).
+It decides what happens to every call on the professional number, rings the owner first when that is switched on, gives the assistant what it may know about the caller and the owner's calendar, and tells the owner afterwards by email and on a private call page.
+The safety-net Worker that answers when this one is down lives in `../failover` and has its own README.
 
-## What it does
+Nothing in this folder connects to Google, or rings the owner, until the owner switches it on.
+With the defaults (`RING_MODE` `off`, no Google secrets), every call behaves as it did before human-first routing and Google existed.
+
+## How a call is handled
 
 The professional number points at a Telnyx Voice API (Call Control) application.
-Telnyx sends every call event to this Worker as signed JSON, and the Worker answers by issuing Call Control commands.
-If Telnyx's spam screening flagged the call, the Worker answers, speaks a short voicemail greeting, records a message of at most two minutes with a beep, and hangs up.
-Every other call is answered with the AI assistant (Juno) attached.
-If the assistant cannot start, the call falls back to the same voicemail, so the caller is never left in silence.
-Each call is written to a D1 table with its caller, time, screening result, route, final status, duration, recording and end reason.
-After each assistant call, Telnyx posts a summary (an "insight"), and the Worker emails it to the owner once.
-Three guardrails sit around this flow: a manual block list, a daily and monthly spending limit, and a safety net for when this Worker is down.
-They are described in the next section.
+Telnyx sends every call event to `POST /telnyx/events` as signed JSON, and the Worker answers with Call Control commands.
+On `call.initiated` the Worker decides, in this order:
+
+1. Blocked number: the call is rejected without being answered (`reject`, SIP 603), so it costs nothing.
+   The call is stored with route `blocked`.
+2. Voicemail list: the caller gets voicemail straight away (`fallback_reason` `voicemail_list`), with no assistant and no ringing.
+   The block list is checked first, so a number on both lists is blocked.
+3. Spam flag: Telnyx's screening marked the call as likely spam, so the caller gets voicemail.
+4. Spending limit: the estimated assistant spend for today or this month is at its limit, so the caller gets voicemail (`fallback_reason` `daily_limit` or `monthly_limit`) and the owner gets one email per period.
+5. Ring the owner (only when `RING_MODE` is not `off`, outside quiet hours and with `DND` `off`): the caller's leg is left unanswered and keeps hearing ringback while the Worker dials the owner's phone app, then his cell with "press 1 to accept".
+   When the owner accepts, the two are bridged and the call gets route `human`.
+   Nothing else happens on that call: no assistant, no summary, no tools, no Google request, no email.
+6. The assistant: the caller is answered with the assistant attached (route `assistant`).
+   At its start Telnyx asks `POST /telnyx/variables` for the caller card (who this probably is, from the owner's Google contacts), and during the call the assistant may use the two calendar tools (`find_times`, `hold_time`).
+7. Voicemail fallback: if the assistant cannot be attached, or cannot start, the caller hears the voicemail greeting and may leave a message of up to two minutes (route `voicemail`).
+   The caller is never left in silence.
+
+After the call:
+
+- An assistant call: the transcript is stored, the Worker hangs up when the assistant stops (unless it handed the call on), the recording is copied to R2, Telnyx posts a summary (an "insight"), and the Worker emails it to the owner once.
+  The email can carry a proposed time to confirm and a Save contact link (see "Google contacts and calendar").
+- A voicemail: the recording is copied to R2 and the owner gets one voicemail email.
+- Every call has a private call page behind a signed link.
+
+If D1 cannot be read or written, a call is still handled: the block list, the voicemail list and the spending limit fail open, ringing the owner is skipped (the call goes straight to the assistant), and the call flow carries its state in `client_state`.
 
 ## Guardrails
-
-On `call.initiated` the Worker checks, in this order:
-
-1. Blocked number: the call is rejected without being answered.
-2. Spam flag: voicemail.
-3. Spending limit: voicemail, with `fallback_reason` `daily_limit` or `monthly_limit`.
-4. Otherwise: the assistant.
 
 ### Block list
 
 The table `blocked_numbers` holds E.164 numbers, an optional note and a UTC creation time.
-A call from a blocked number gets one command, `POST /calls/{call_control_id}/actions/reject` with `cause` `CALL_REJECTED` (SIP 603 Decline) and a `command_id`.
-The call is never answered, so it costs nothing.
-It is stored with route `blocked`.
-If the reject command fails, the Worker logs it and still answers 200.
-Answering 500 would send the event to the failover Worker, which would answer the call.
-If D1 cannot be read, the check fails open: the call is handled as if the number were not blocked, and the failure is logged.
+A call from a blocked number gets one command, `reject` with `cause` `CALL_REJECTED` and a `command_id`.
+If the reject command fails, the Worker logs it and still answers 200: a 5xx would send the event to the failover Worker, which would answer the call.
 
 Blocking and unblocking happen through signed links.
-Every call summary email ends with a "Block this number" link.
-The link has four fields: the action (`block` or `unblock`), the number, an expiry (30 days for email links, one day for the "Unblock" button on a result page) and a signature.
-The signature is an HMAC-SHA256 over the action, the number and the expiry, made with the secret `LINK_SECRET`.
-It is checked in constant time.
-Opening the link (GET) only shows a small confirmation page, such as "Block +1... ?" with a button.
-Only the button, which sends a POST with the same signed fields, changes the list.
-Email scanners that open links therefore cannot block a number.
-After a change, the page says plainly what happened and offers the opposite action.
-The pages are plain HTML for a phone screen, with no scripts and no outside resources.
-They send `Cache-Control: no-store`, a strict Content-Security-Policy (`default-src 'none'`, styles only with a per-response nonce, `form-action 'self'`, `frame-ancestors 'none'`) and `Referrer-Policy: no-referrer`.
+A link has four fields: the action (`block`, `unblock`, `voicemail` or `unvoicemail`), the number, an expiry (30 days for email links, one day for the button on a result page) and an HMAC-SHA256 signature made with `LINK_SECRET`, checked in constant time.
+Opening the link (GET) only shows a confirmation page with the number as the owner reads it ("Block (555) 555-0100?") and a button.
+Only the button, which sends a POST with the same signed fields, changes the list, so an email scanner that opens links cannot block a number.
+After a change, the page says what happened and offers the opposite action.
 
 To block a number that never called, make a link by hand: `pass-env run -- node scripts/comms-block.mjs block +15555550100 <this Worker's base URL>`.
-The script only computes the signature.
-It calls no network service.
-Use `unblock` instead of `block` to make an unblock link.
+The script only computes the signature and calls no network service.
+Use `unblock` to make an unblock link.
+
+### Voicemail list
+
+The table `voicemail_numbers` (migration 0008) holds the numbers that skip the assistant: E.164, an optional note and a UTC creation time.
+A call from a listed number is answered with the voicemail greeting, as on the other voicemail paths, and stored with route `voicemail` and `fallback_reason` `voicemail_list`.
+The owner's phones are not rung and the spending limit is not checked; the caller may leave a message, and the owner gets the voicemail email as usual.
+It costs about $0.01 a call (a short answered call, the greeting and the recording), where Block costs nothing.
+
+The list is enforced by the Worker on `call.initiated`, never by the assistant, and only after the block list: a number on both lists is rejected.
+A D1 failure, or a database without migration 0008, fails open: the call goes on as if the number were on neither list.
+
+Every call email and the call page offer the two actions in the next step, Block and Send to voicemail, with words on what each does: buttons when the call is flagged, silent or possible spam or the number is already on a list, quiet links on an ordinary call; for a number already on a list, its undo (Unblock, Let Hazel answer) takes its place.
+They use the same signed links as the block list (actions `voicemail` and `unvoicemail`): GET shows a confirmation page, only the POST changes the list.
+Putting a number on one list takes it off the other.
+
+`GET /lists/<expiry>/<signature>` shows both lists, each number with its undo button, and changes nothing.
+The link is signed over `lists`, `owner` and the expiry, so no other signature is valid for it; the result pages and the call page link it (or the Hub's `/blocked` page when `HUB_URL` is set).
+
+### Carrier verification
+
+Caller ID can be faked, so the carrier's STIR/SHAKEN verdict is the owner's only outside signal that a number is real.
+Telnyx's Call Control webhook schema documents two fields on `call.initiated`: `shaken_stir_attestation` ("SHAKEN/STIR attestation level", for example `A`) and `shaken_stir_validated` ("Whether attestation was successfully validated or not").
+Telnyx sends them only when the Call Control application has inbound `shaken_stir_enabled` ("When enabled Telnyx will include Shaken/Stir data in the Webhook for new inbound calls", default `false`).
+`scripts/telnyx-setup-routing.mjs` turns it on for "N8 Builds Calls" (`inbound.shaken_stir_enabled: true`, sending the other inbound settings back unchanged) and reads it back.
+
+The Worker stores the first values it sees in `calls.caller_attestation` (`A`, `B` or `C`, upper-cased; anything else is dropped) and `caller_attestation_validated` (1, 0 or empty), on every route including blocked calls.
+Emails, the call page and the plain text show it beside the number the call came from, in plain words:
+
+| Stored | Shown |
+| --- | --- |
+| `A` (validated, or not said) | Number verified by carrier (green) |
+| `B` | Partly verified |
+| `C`, or any failed validation | Not verified (amber) |
+| nothing | No verification sent |
 
 ### Spending limit
 
 The Worker estimates what assistant calls cost from its own D1 history.
-For each call routed to the assistant and answered, billed minutes are the duration rounded up to a whole minute (at least one), times a rate.
+For each call routed to the assistant and answered, billed minutes are its length rounded up to a whole minute (at least one), times `ASSISTANT_CENTS_PER_MINUTE`.
+The length counts from the answer when the answer is known, so the time a caller waited while the owner's phones rang is not counted; otherwise it counts from the first event of the call.
 A call that is still running counts as one minute.
-The duration is measured from the first event of the call to the hangup, so it includes ringing and is a little high, never low.
 "Today" and "this month" are in the America/Los_Angeles time zone, including the change between standard and daylight time.
-When the estimate for today or this month is already at or over its limit, the next call goes to the voicemail path instead of the assistant.
-Calls in progress are not interrupted.
+At or over a limit, the next call goes to voicemail; calls in progress are not interrupted.
 If both limits are exceeded, the reason stored is `monthly_limit`.
+Calls the owner answered himself are never counted.
 
-The first time a limit is hit in a day (or month), the Worker emails the owner once.
-The email names the limit, the estimated amount, the number of assistant calls, and says that callers get voicemail until the period ends.
-The email is claimed in D1 first (`limit_alerts`, one row per kind and period), so overlapping calls send exactly one.
-If the email fails, the claim is released and the next call tries again.
-A claim older than two minutes is treated as abandoned and may be taken again.
-
-The numbers are plain variables in `wrangler.jsonc`, not secrets.
-They are text, in US cents.
-A missing, negative or non-numeric value falls back to the default.
-A limit of `0` is honored and sends every call to voicemail.
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `ASSISTANT_CENTS_PER_MINUTE` | `5.7` | Estimated cost of one assistant minute. |
-| `DAILY_LIMIT_CENTS` | `300` | Daily limit. |
-| `MONTHLY_LIMIT_CENTS` | `2500` | Monthly limit. |
-
-If D1 cannot be read, the check fails open: the call still goes to the assistant, the failure is logged (`db_error`, `limit_check`) and no email is sent.
-The estimate is not Telnyx's invoice.
-Check the real spending in the Telnyx portal, and adjust the rate if it drifts.
+The first time a limit is hit in a day (or month), the owner gets one email, claimed in D1 first (`limit_alerts`), so overlapping calls send exactly one.
+If the email fails, the claim is released and the next call tries again; a claim older than two minutes may be taken again.
+A missing, negative or non-numeric limit falls back to the default, and a limit of `0` sends every call to voicemail.
+The estimate is not Telnyx's invoice: check the real spending in the Telnyx portal and adjust the rate if it drifts.
 
 ### Deep health check
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
-It returns JSON with `ok` and one boolean per check, and never a secret value.
-The checks are `d1`, `migrations` (the guardrail tables exist), `email_binding`, `limits_config` (the three variables are usable numbers) and one entry per required secret (present and not empty).
-The status is 200 when everything passes and 503 otherwise.
+It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
+The checks are `d1`, `migrations` (every migration from 0002 to 0011 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
 
 ### Safety net
 
-If this Worker is down, Telnyx can send the same events to a second, tiny Worker.
-It lives in `../failover` and has its own README.
+If this Worker is down, or answers an event with something other than 200, Telnyx sends the event to the failover Worker (`../failover`), which answers with the assistant or a short apology.
+It never rings the owner: it ignores every event of the owner's legs (tested in `../failover/test/ring-events.test.ts`).
+
+## Ringing the owner first
+
+The owner's decision: ring his phone app first; if the app does not answer, ring his cell as a backup with "press 1 to accept", so carrier voicemail can never take the call; then the AI receptionist.
+It is switched off by default (`RING_MODE` `off`), and then every call goes to the assistant as before.
+
+### What happens on a call
+
+1. `call.initiated` passes the block list, the spam flag and the spending limit.
+2. The caller's leg is not answered.
+   The caller keeps hearing ringback, is not billed as an assistant call, and cannot reach anyone's voicemail.
+   The call row has no route yet, so the assistant's tools refuse it.
+3. App step: the Worker dials `APP_SIP_URI` (Dial, `POST /calls`) for `RING_APP_SECS` seconds.
+   When the app answers, the Worker bridges the app's leg to the caller.
+4. Cell step: the Worker dials `OWNER_CELL` for `RING_CELL_SECS` seconds.
+   When the cell answers, it hears "Call for Nathan Watkins. Press 1 to accept." (`gather_using_speak`, one digit, a five second wait, played at most twice).
+   Only a 1 bridges the call.
+   Any other key, no key, or a voicemail greeting (which cannot press 1) hangs the cell leg up.
+5. When nobody accepts, the caller is answered with the assistant attached, exactly as without this feature, including the voicemail fallback.
+
+A step is skipped when its secret is missing or malformed (logged as `config_missing` or `config_error`, and `ring_config` fails in `/health/deep`).
+`app_then_cell` with only `OWNER_CELL` set rings only the cell.
+A phone that cannot be dialed at all is skipped at once.
+The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`, because without D1 a ringing leg could not be found again to cancel it.
+
+When the owner accepts, the call row gets route `human`, `answered_by` (`app` or `cell`), `app_ring_secs` and `cell_ring_secs`, and the usual final status and length from the caller's `call.hangup`.
+Calls the owner takes are not recorded and get no email; they show on the call page (and in the Hub app) as "You answered on the app" or "You answered on your cell" with the ring times.
+A call that fell through to the assistant also carries the ring times, which its summary email and call page show ("App rang 15 s").
+
+### Every leg ends with the other side
+
+- The caller hangs up while a phone rings or the prompt plays: the caller's `call.hangup` names the ringing leg (in its `client_state`, set with `client_state_update`, or in `calls.human_leg_control_id` when that is missing), and the Worker hangs that leg up at once.
+- The owner hangs up after the bridge: the Worker hangs up the caller's leg too, so it is never left connected to nobody.
+- The caller hangs up after the bridge: the owner's leg is hung up too.
+- The owner's leg fails after the bridge: the caller's leg is hung up as above, and the assistant does not take over.
+- A leg answered just as the caller left: the bridge fails, the leg is hung up, and nothing else rings.
+
+### Ordering and duplicates
+
+Only one event moves a call to its next step: the `call.hangup` of a leg that was never bridged.
+Before ringing the next phone or answering with the assistant, the Worker checks that this leg is still the current one, that the call has no route yet and is not completed (D1), and that the caller's leg is still alive (`GET /calls/{call_control_id}`).
+If neither D1 nor Telnyx can tell, it carries on: ringing once more is better than leaving a caller with nobody to answer.
+So a repeated event, a late end of an earlier leg, or a hang-up racing an answer cannot ring a phone twice or attach the assistant twice.
+Every command carries a `command_id` (`ring-app-<session>`, `ring-cell-<session>`, `ring-gate-<session>`, `bridge-<session>`, `ring-cancel-<session>`).
+The owner's legs keep their state in `client_state` (`h_ring`, `h_gate`, `h_live`) and never get a call row of their own; the caller's leg carries `h_wait` while a phone rings.
+If D1 fails while a phone rings, the call still completes from `client_state` alone.
+
+### How long the caller waits
+
+The ring times are clamped to 5 to 45 seconds each.
+With the defaults the longest wait before the assistant answers is about 15 (app) + 20 (cell) + up to about 16 seconds of prompt, so under a minute; the hard ceiling is about 45 + 45 + 16 seconds.
+How long an unanswered inbound leg may wait is not documented by Telnyx, so the bound keeps it short.
+The Call Control application's "first command timeout" must stay off; `scripts/telnyx-setup-calling.mjs` checks it.
+
+### The design, and what was rejected
+
+The Worker uses Dial (`POST /calls`) for a new leg and `bridge`, not `transfer`.
+
+- Dial plus bridge keeps the Worker in control after a no-answer: the leg ends with `call.hangup` (`hangup_cause` `timeout`, `user_busy`, `call_rejected` and so on), and the waiting caller is untouched.
+  The Dial reference: "If the timeout is reached before an answer is received, the call will hangup and a `call.hangup` webhook with a `hangup_cause` of `timeout` will be sent." ([Dial](https://developers.telnyx.com/api-reference/call-commands/dial))
+- It is the pattern of Telnyx's own "find me, follow me" tutorial: "Allow the incoming call to be parked. Execute dial function to the user's PSTN number. Present an IVR allowing them to Accept or Reject the call", and on "Press 1 to Accept the Call - The Parked Call and this Dialed call will now be Bridged." ([IVR demo](https://developers.telnyx.com/docs/voice/programmable-voice/ivr-demo))
+- Only Dial lets the Worker speak to the cell before connecting: the "press 1" gate needs an answered leg that is not yet bridged.
+- `transfer` was rejected: it connects the moment the far end answers, so a carrier voicemail would take the call, and it is billed "Call transfer $0.10 per invocation" ([pricing](https://telnyx.com/pricing/call-control)).
+- Dial's `link_to`, `bridge_intent` and `bridge_on_answer` were not used: `bridge_on_answer` would skip the gate, and a shared call session id would mix the owner's legs into the caller's call row.
+- A TeXML `<Dial>` can ring several numbers at once, but it would move the call out of this Call Control application; sequential ringing is what the owner asked for.
+- Answering machine detection was not used: its standard mode decides "machine" after a long silence, which is what an owner does while listening to the prompt, and the press-1 gate already stops any voicemail.
+
+Caller id: the legs show the caller's own number, with `diversion` set to the professional number.
+The Dial reference: "`diversion`: The `to` number of an active inbound call ... If such a call exists, the `from` number is treated as verified (since it is already on an active inbound call to you) and can be used as the caller id for this outbound call."
+A caller without a usable number shows the professional number instead.
+If a real call shows the cell refusing the caller's number, set `CELL_CALLER_ID` to `line`.
+
+The app's SIP address is the telephony credential's SIP username at `sip.telnyx.com` ("dial `[xxx]@sip.telnyx.com` where `xxx` is the `sip_username` of the telephony credential", [demo app](https://developers.telnyx.com/docs/voice/webrtc/js-sdk/demo-app)), so `APP_SIP_URI` is `sip:gencred...@sip.telnyx.com`.
+
+### Which legs are billed
+
+From Telnyx's pricing pages, pay as you go, as read on 2026-11-30 ([Voice API](https://telnyx.com/pricing/call-control), [SIP trunking](https://telnyx.com/pricing/elastic-sip)); rates "may vary by destination and volume tier":
+
+- Make outbound calls: "$0.002 per minute", plus the SIP trunking fee for outbound calls (local: "Starting at $0.005 per minute").
+- Local number (inbound): "$0.002 per minute", plus the SIP trunking fee for inbound calls (local: "Starting at $0.0032 per minute").
+- Browser/app calling: "$0.002 per minute".
+- Telnyx text to speech: "$0.000003 per character".
+
+| Path | Billed |
+| --- | --- |
+| App answers | The caller's inbound leg from the bridge, and the app leg from its answer. |
+| Cell answers and presses 1 | The caller's inbound leg from the bridge, and the outbound cell leg from its answer (so the prompt seconds too), plus the prompt's text to speech (about 45 characters per play). |
+| Cell answers but does not press 1 | The outbound cell leg for those seconds and the prompt's speech; then the assistant path. |
+| Nobody answers | Nothing for the ringing legs (assumed, see "Not settled"); then the assistant path. |
+
+The outbound voice profile has a Telnyx-enforced daily spending cap of 5 USD (set by `scripts/telnyx-setup-calling.mjs`).
+
+### What Telnyx needs
+
+`scripts/telnyx-setup-calling.mjs` (run once, after reading it, in the deploy order below) is idempotent and reads everything back; every line must say `OK`.
+
+1. An outbound voice profile, "N8 Builds Outbound": US only, enabled, with the daily spending cap.
+2. That profile attached to the Call Control application "N8 Builds Calls".
+3. A credential SIP connection for the app, "N8 Builds App", with the same profile and `sip_uri_calling_preference` `internal`.
+   Its own user name and password are required by the API but unused; the script makes random ones and never prints them.
+4. A telephony credential, "N8 Builds Phone App", on that connection.
+   The script prints its SIP username and the matching `APP_SIP_URI`, never its password.
+   `pass-env run -- node scripts/telnyx-setup-calling.mjs password | pass-env set comms-hub/APP_SIP_PASSWORD` stores the password for the phone app without showing it.
+5. With `--android-push-credential <id>`: the Android push credential attached to the connection.
+
+## Google contacts and calendar
+
+The assistant can greet a known caller by name, offer real open times from the owner's Google Calendar, and pencil one in as a hold that the owner confirms.
+Until the owner connects Google, every part degrades: callers are "unknown", and the calendar tools tell the caller the owner will get back to them.
+
+### What it does
+
+1. Caller card.
+   At the start of an assistant call Telnyx asks `POST /telnyx/variables` who is calling.
+   The Worker looks the number up in its own D1 cache of the owner's Google contacts (`contacts_cache`).
+   It asks Google only when the cache is older than `CONTACTS_STALE_HOURS`, and then waits at most `CONTACTS_LOOKUP_BUDGET_MS`; if Google is slower, the call goes on as an unknown caller and the refresh finishes in the background.
+   The cron job refreshes the cache whenever it is older than `CONTACTS_REFRESH_HOURS`.
+   A call the owner answers himself never reaches the assistant, so it never asks for a caller card.
+2. Open times.
+   The tool `find_times` reads the owner's free/busy (never an event title) and returns at most three slots in words, such as "Thursday at 9:30 AM".
+3. A hold, never a booking.
+   The tool `hold_time` creates a tentative event with no guests and no notifications, and stores a pending booking.
+   The summary email then has a "Proposed time" panel with Confirm (the email's main button) and Decline.
+   Confirm turns the hold into a real event, invites the guest through Google and, for a call, adds a Google Meet link.
+   Decline deletes the hold, and the caller is not told.
+   A hold nobody decided on is deleted after `HOLD_EXPIRY_HOURS` by the cron job, and the owner gets one "Hold expired" email with a Call back button.
+4. Contact links.
+   The summary email offers "Save contact" for a caller who is not in the contacts and gave a name, and "Add this email to <name>" for a known contact who gave a different address, as quiet links.
+   Save contact keeps everything known: the name, the company and the caller's job title (one `organizations` entry with `name` and `title`), the number they called from, a different callback number (typed "Callback"), the email (given, or said with the callback) and the label.
+   Its confirm page lists exactly those fields.
+   The job title comes from the summary's `caller_title` (or an older `job_title`), which the insight schema in `scripts/telnyx-setup-routing.mjs` asks for; it is empty until the routing setup has been run again (the recruiter `role` is the job discussed, not the caller's title, and is not used).
+   The emails and the call page also show it beside the caller type ("Recruiter · Talent partner · Example Recruiting").
+   Both are signed links: GET shows a page, only POST acts, and nothing is ever saved automatically.
+
+### What the assistant is given, and what it is not
+
+Caller ID can be faked and an AI can be talked around, so the limits live in the Worker, not in the assistant's instructions.
+
+- The caller card holds the first name, full name, organization, `email_on_file` (true or false), `is_personal`, `has_called_before` and `last_call_date`.
+  It never holds an email address, any other contact field, or anything said on an earlier call.
+  `caller_id_match_is_probable` is always `true`: a match is a guess and authorizes nothing.
+- Tool requests are tied to the live call.
+  The tool definition presets `call_control_id` (`{{call_control_id}}`), which the model can neither see nor set.
+  The Worker accepts a request only when that id belongs to a call it holds as an assistant call in progress (route `assistant`, status `initiated` or `answered`, started in the last six hours), and takes the caller's number from its own call record.
+  A call on the `human`, `voicemail` or `blocked` route, or one still ringing the owner, gets HTTP 403 and words to say, and Google is not asked.
+- `find_times`: at most `FIND_TIMES_MAX_PER_CALL` lookups per call, only up to `MEETING_HORIZON_DAYS` ahead, never more than three slots, and nothing about why a time is missing.
+- `hold_time`: only a time that `find_times` returned in the same call and for the same kind, at most `HOLD_MAX_PER_CALL` per call, `HOLD_MAX_PER_NUMBER` pending per caller number and `HOLD_MAX_PENDING` pending in total.
+  The two pending limits are checked inside the one SQL statement that inserts the booking, so two calls at the same moment cannot both slip under them.
+- A limit is answered with words ("I can't hold another time on this call, but I'll pass your preference to Nathan.") and HTTP 200, not an error.
+- The guest's email: a known contact's is the one on file, read on the Worker and never returned or spoken.
+  A caller with none on file spells one out; it is stored, and Google sends nothing to it until the owner confirms.
+- Interviews are never held.
+  If the kind or the reason says interview, the tool says the owner arranges it himself, and the summary email has an "Interview request" panel.
+
+### The owner's one-time Google setup
+
+Do these on a computer, then finish on a phone.
+They are step 11 of the deploy order below.
+
+1. Open https://console.cloud.google.com/ and create a project (for example "Comms Hub").
+2. In "APIs and services", then "Library", enable "Google People API" and "Google Calendar API".
+3. Open "Google Auth Platform" (older consoles: "OAuth consent screen"), choose user type "External", give it a name and your email, and finish.
+4. Under "Data access" add these three scopes: `https://www.googleapis.com/auth/contacts`, `https://www.googleapis.com/auth/calendar.freebusy` and `https://www.googleapis.com/auth/calendar.events.owned`.
+5. Under "Audience" add your own Google account as a test user.
+6. Press "Publish app" (status "In production").
+   While the app is in "Testing", Google issues refresh tokens that expire in 7 days, and the calendar and contacts would stop working weekly.
+   The app stays unverified, which is fine for one user: Google shows a warning once, and you choose "Advanced", then "Go to Comms Hub (unsafe)".
+7. Under "Clients" create an OAuth client of type "Web application", with this authorized redirect URI exactly: `https://<your worker address>/google/callback`.
+8. Store the client id and secret: `pass-env set comms-hub/GOOGLE_CLIENT_ID` and `pass-env set comms-hub/GOOGLE_CLIENT_SECRET`.
+   Then uncomment those two lines in `../.env.pass`.
+9. Give them to the Worker: `cd worker && pass-env pipe comms-hub/GOOGLE_CLIENT_ID -- npx wrangler secret put GOOGLE_CLIENT_ID`, and the same for `GOOGLE_CLIENT_SECRET`.
+10. Make the connect link: `pass-env run -- node worker/scripts/google-connect-link.mjs https://<your worker address>`.
+    It prints a link that works for one hour.
+11. Open that link on your phone, sign in with your Google account and allow everything.
+    The page that follows shows the refresh token once, with a Copy button.
+12. On the computer run `pass-env set comms-hub/GOOGLE_REFRESH_TOKEN` and paste it, uncomment its line in `../.env.pass`, then `cd worker && pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN`.
+13. In Google Contacts make the three labels if they do not exist: Personal, N8 Builds, TechForPros (the names are the `LABEL_` vars).
+
+If a token is revoked or expires, `find_times` says the owner will get back to the caller, and the log shows `invalid_grant`.
+Open a new connect link to get a new token.
+
+### What the assistant is configured with
+
+`scripts/telnyx-setup-receptionist.mjs` applies all of this to the assistant "N8 Builds Receptionist" from `assistant/receptionist.json` and `assistant/receptionist-instructions.md`, and reads it back (every line must say `OK`).
+Run it only on purpose: it changes the live assistant.
+
+- `dynamic_variables_webhook_url`: this Worker's `/telnyx/variables`, with `dynamic_variables_webhook_timeout_ms` set to 2500.
+  Telnyx signs this webhook like every other, and the Worker checks it.
+  The default time allowed is 1.5 seconds and the most is 10; the Worker normally answers from its cache in a few milliseconds and waits at most `CONTACTS_LOOKUP_BUDGET_MS` for Google, so 2500 leaves room.
+- `dynamic_variables`: the caller card names with the default shown, so a failed lookup never shows `{{name}}` to the caller.
+  They are strings, like the Worker's own answers: `caller_known` ("false"), `first_name` ("unknown"), `full_name` ("unknown"), `organization` ("unknown"), `email_on_file` ("false"), `is_personal` ("false"), `has_called_before` ("false"), `last_call_date` ("unknown"), `caller_id_match_is_probable` ("true").
+- Two webhook tools, `find_times` (`/telnyx/tools/find-times`) and `hold_time` (`/telnyx/tools/hold-time`), next to the hangup tool.
+  `timeout_ms` sits beside `type` (Telnyx ignores it inside `webhook`).
+  `preset_body_fields` is documented for webhook tools: "Body fields supplied by the assistant configuration rather than by the model. They are never advertised in the tool definition, so the LLM can neither see nor set them."
+- The instruction text is the section "The caller card and meeting times" in `assistant/receptionist-instructions.md`.
+
+The Worker address in the config is the public one in `wrangler.jsonc`; change it there too if the Worker ever moves.
+The body of a tool call is the flat arguments object.
+Every answer is `{ "status": ..., "say": "..." }`, plus `slots` for `find_times`; the assistant reads `say` aloud and uses `status` (`need_email`, `need_slot`, `limit`, `interview`, `unavailable`, `held`) to decide what to do next.
+
+## What the owner reads
+
+Every email and page uses the same tokens (`src/tokens.ts`: colors, type sizes, radii, tap size), so they read as one product.
+Colors mean one thing everywhere: action blue for the thing to tap next, danger red only for Block and block-worthy flags, care violet for crisis and official calls, warn amber for things to look at, ok green for something done.
+`test/tokens.test.ts` checks every text color against WCAG AA in light and dark.
+Phone numbers go through `formatPhone` ("(555) 555-0142"), the assistant's name through `ASSISTANT_NAME`, and the line through `lineFor` (`src/lines.ts`).
+Caller ID names sent in capitals read in title case.
+Every value is untrusted text: links are removed, text is cut to a safe length and HTML is escaped, and the only links are the ones this Worker signs, the Hub's call history, and `tel:` links to checked E.164 numbers.
+Money is always dollars and cents ("$0.17", never "17 cents"), in the emails, the plain text and the pages.
+
+### The layout every call email shares
+
+Emails are table-based HTML with inline styles (`src/emailkit.ts`) and a plain-text alternative, at most 560 px wide, checked at 390 and 320 px.
+Top to bottom:
+
+1. Brand row: the line's icon and its name as an address ("n8builds.dev"), and the local time.
+2. "Flagged", when there are flags: a block of its own with the heading first and the flags as pills under it, most serious first (filled for block and care flags, outlined for notes).
+   It is red when a flag is block-worthy, violet for crisis and official calls, amber for notes only.
+3. What happened ("Message taken", "Hazel ended the call early", "Caller hung up", "Hit the time limit", "Ended after silence", "No one spoke", "Voicemail: on your voicemail list", "Voicemail: daily spending limit reached", "You answered on your cell", ...), with the length, the estimated cost and how long the owner's phones rang.
+4. Who called: the name (what the caller said, else the owner's contact name, else the caller ID name), the caller type and organization.
+   - When the number is in the owner's Google contacts: "Number matches your contact: <name>", and "Caller said: <name>" when the caller gave one; when the two disagree, a mild outlined note "Name differs from your contact" (never a flag). This is for the owner only; Hazel is not told.
+   - Then the contact details once, labeled: Callback (the number the caller asked to be called back on, or else the number they called from), Called from (only when different) and Email.
+   - Beside the number the call came from, the carrier's verdict (see "Carrier verification"). When there is no name, the number is the heading, the verdict sits under it, and the number is not repeated.
+5. The gist (for a silent call: "Hazel answered and greeted the caller, heard nothing back, and ended the call."), then "Next step" ("This number" when there is no step to suggest, as on a silent call).
+   Inside it, always in the same place, the two number actions, Block and Send to voicemail (or their undo):
+   - as outlined buttons with a plain line each on a flagged or silent call, possible spam, a voicemail flagged as spam, or a number already on a list;
+   - as two quiet text links with one short sentence ("Block: never answered, no cost. Voicemail: skips Hazel, about $0.01 a call.") on an ordinary call.
+6. Panels added by Google: "Proposed time" with Confirm and Decline inside it, or "Interview request".
+7. The facts that were given (never "not given" rows), then "Still missing" when following up makes sense.
+8. Listen and Read transcript, each with its icon (a play symbol, a page), always the same outlined equal-width pair, only for what exists, landing on `#recording` and `#transcript` of the call page.
+   A voicemail email has Listen alone: its words, when there are any, are already in "What they said".
+   A label never wraps under its icon: where the two do not fit side by side (on the narrowest phones), the second drops under the first.
+9. "Open in call history": the call in the Hub when `HUB_URL` is set, otherwise the signed call page.
+10. Quiet links: Save contact or Add this email.
+
+The only filled button on an email is a decision: Confirm on a proposed time (and Call back on the hold-expired email). Listen and Read transcript are never filled.
+On a narrow phone, text wraps cleanly: an email address breaks only at the @, values never break mid-word unless a single word is wider than the column, and the carrier's verdict and the contact match wrap under their own words (the icon has its own cell).
+Fact values and detail lines are not glued together at their last words, since two glued words wider than the column would break mid-word or end a line early.
+Fact values (Where, Type, Good times and the others) start with a capital, whatever the summary gave, at render time.
+The inbox preview line is the line, "Flagged: ..." when there are flags, the outcome and the most useful next words (the proposed time when there is one).
+
+### The emails
+
+`CALL_EMAILS` decides which of these go out per call; see "Daily list of calls" below.
+
+- Summary email, once per assistant call (claimed in `insights`).
+  The subject is `<Caller type>: <Name> (<Organization>) <very short gist>`, cut at a word boundary to about 70 characters, with a flag prefix for block-first, crisis and official calls.
+  A call where nobody spoke gets "No message: silent call from <number>", says what happened, and shows only the number actions.
+- Voicemail email, once per saved voicemail of two seconds or more (claimed in `calls.voicemail_claimed_at`), with why it was voicemail when that says more than the outcome, "What they said" when `VOICEMAIL_TRANSCRIPTION` is on (see "Voicemail transcripts"), and "Listen to the message." as the next step with the number actions.
+- Spending-limit email, once per period (claimed in `limit_alerts`), with "All lines" in place of the brand.
+- Hold-expired email, once per cron run that expired holds (each hold is claimed by an atomic status change), with a panel per hold, a `tel:` Call back button and "Open in call history" for each call.
+  It has no Block or Send to voicemail: these are people the owner chose to meet.
+  The cron job has no request origin, so the brand icon and the call page link need `WORKER_URL`; without it the brand is text only and only the Hub can be linked.
+- "Today's calls", once a day with `CALL_EMAILS` `daily` or `both` (see below).
+
+### Calls in another language
+
+Hazel understands callers in other languages, and the summary is always in English.
+The insight writes every field in English (it is told to translate faithfully and keep names, numbers and addresses as given), and names the caller's language in `spoken_language` as an English name ("Spanish").
+When that is not English, the summary email shows "Spoken in Spanish, translated" as a quiet line right under the gist, in HTML and plain text; the call page shows the same line, and its transcript, which stays as spoken, starts with "As spoken, in Spanish. The summary above is in English."
+The daily list shows the line under that call, and the owner API sends it as `summary.spokenLanguage`.
+Only a language name is accepted (letters, spaces, hyphens, apostrophes, commas, at most 40 characters); English, "not given" and anything else show nothing, and a summary stored before the field existed reads as English.
+A silent call never shows it.
+Voicemail transcripts are not translated: Whisper writes them in the language spoken (see "Voicemail transcripts").
+
+### Daily list of calls
+
+The owner asked for "a daily list of summary emails at the end of the day ... as opposed to after each call", with a notification in the app for each call.
+`CALL_EMAILS` (in `wrangler.jsonc`) chooses:
+
+| Value | Per call | Daily list |
+| --- | --- | --- |
+| `each` (default) | The summary email and the voicemail email, as before. | No. |
+| `daily` | Only flagged calls: any red, block-worthy flag (sales pitch, robocall, abusive, would not identify, possible AI caller) or a crisis or official call. Every other call and every voicemail waits for the list. | Yes. |
+| `both` | Every call, as with `each`. | Yes. |
+
+In `daily` the insight is still stored as always, so the call page, the Hub and the list have it; the insight webhook answers `deferred` instead of `emailed`.
+Amber notes alone (off topic, silent, wrong number and the rest) do not make a call go out at once.
+A voicemail carries no flags, so in `daily` it is always on the list.
+
+The list is sent by the cron job (`daily_digest`, `src/digest.ts`) on its first run at or after `DIGEST_TIME` (default `18:00`, America/Los_Angeles, daylight time included).
+It goes out exactly once a day:
+
+1. The run claims the day in D1 (`call_digests`, migration 0011, one row per Los Angeles day, `INSERT OR IGNORE`), so a second run, at the same moment or later the same day, gets nothing.
+2. A run that is late (any time before midnight) still sends it.
+3. A failed email releases the claim and the next run, 15 minutes later, tries again; a claim left by a run that died is taken over after two minutes.
+4. A day without calls is marked done (`call_count` 0) and sends nothing.
+
+The list covers every incoming call with a route (assistant, voicemail, blocked, answered by the owner) received since the end of the previous list (at most seven days back; the first list covers 24 hours), up to ten minutes before the run, so a call that has just ended is listed the next day with its summary.
+If a day's list could not be sent at all, the next one covers that day too.
+At most 60 calls are shown; the rest are counted in a "More" panel.
+
+What it looks like, with the same kit, brand and tokens as the call emails:
+
+- Subject "Today's calls: 4 calls, 1 flagged"; the inbox preview names the line, the count and the first callers.
+- The brand row and time, then "4 calls" with "Since Mon, Dec 7, 5:55 PM PST" and "about $0.34 in all".
+- One panel per call, in the order they came in, titled with the time and what happened ("1:00 PM · Hazel ended the call early"; a call from an earlier day gets its weekday).
+  Inside: the flags as pills (the panel red, violet or amber as the call's Flagged block would be), the name in bold, a one-line summary (the gist, a voicemail's first words in quotes, or what happened on a silent call), then a quiet line with the length and, for an answered assistant call, its estimated cost ("2 min 30 s call · about $0.17"), and "Spoken in Spanish, translated" when it applies.
+- "Open in call history" under each panel: the Hub when `HUB_URL` is set, otherwise the signed call page, which needs `WORKER_URL` (the cron job has no request origin); without either there is no link, and without `WORKER_URL` the brand is text only.
+- The plain text has the same blocks, one per call.
+
+The icons are small PNGs served by this Worker under `/brand/` (public, cached for a year); Gmail fetches them through its image proxy.
+
+- The brand in emails is the square tile (navy tile, white n, blue 8), `n8-tile-72.png` drawn at 24 px.
+  Gmail's dark mode recolors an email's light backgrounds to dark but never touches images, and it does not reliably honor `prefers-color-scheme`, so one image has to read on white and on Gmail's dark gray.
+  The tile carries its own dark background, so it does; the transparent cyan and navy mark would lose its navy 8 on dark.
+- The pages show the same tile, in light and dark (`n8-tile-*`, 24, 48 and 72 px), so the brand looks the same in an email and on the page it opens; the tile's own navy and its blue edge read on the white card and on the dark one.
+  The transparent mark (`n8-mark-*`) is still served for anything that wants the bare mark on a light background.
+- The line icons are drawn once, as SVG, in `src/icons.ts`. The pages show them inline in the text color; the emails show PNG renderings of the same drawings (`src/iconfiles.ts`, `icon-<name>-<color>.png`), because Gmail strips SVG and has no web fonts.
+  - Action icons, 18 px drawn (54 px files): Listen (a play symbol), Read transcript (a page), Block (a ring with a slash, red #d23f31), Send to voicemail (the voicemail reels), Unblock (an undo arrow: a check would read as "confirm"), Let Hazel answer (a speech bubble), Call back (a handset), Save contact (a person with a plus, on the email link and the page's button), Add this email (an envelope). Blue #2f7ae5 on outlined buttons and links, white on filled ones.
+  - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Called from and Phone (a handset), Callback (a handset with an outgoing arrow), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the contact match and Name (a person), and the title of a voicemail's "What they said" (a page, as on Read transcript).
+  - The carrier's verdict, in the same gray: a shield with a check only for "Number verified by carrier", a plain shield for "Partly verified", and a shield with a slash for "Not verified" and "No verification sent".
+  - The handset follows Feather Icons' "phone" (MIT) and the undo arrow Lucide's "undo-2" (ISC); the rest are drawn here. "Type" and "Wants" have none, because any picture there would be a guess; in a table where other labels have icons they are indented so the words line up.
+  - The colors are fixed in the files and chosen to keep at least 3:1 on white and on Gmail's dark surfaces, since Gmail's dark mode never recolors images.
+- `n8builds-20.png` and `n8builds-40.png` are the chip icon of the emails sent before this design, kept so those still show it.
+
+With images off, the brand's name and the button labels still say everything.
+A second line (TechForPros) is an entry in `LINES` plus its number in `LINE_BY_NUMBER` in `src/lines.ts`.
+
+### The call page
+
+`GET /calls/<session id>/<expiry>/<signature>` shows one call in the same order and words as the email: the brand, Flagged, what happened, who called with the contact details, the gist and the next step with Block and Send to voicemail (and a link to both lists); then the recording (`#recording`), the details, and the transcript as a conversation (`#transcript`), or "What they said" for a voicemail; then "Open in call history" when `HUB_URL` is set.
+The recording is offered as in the emails: an outlined Listen button with the play icon and the length, which plays and pauses the audio and shows a seek bar once playing.
+A small script does that, allowed by the page's nonce; without it the browser's own player shows instead.
+A call the owner answered shows "You answered on the app" or "on your cell" with the ring times, says there is no summary or transcript, and has no empty sections.
+The section an email button points to is outlined when the page opens on it.
+The link is signed with `LINK_SECRET` over `view`, the call session id and the expiry; email links last 30 days.
+A wrong, expired or tampered link, a call that does not exist, and any method other than GET or HEAD all get the same plain 403.
+`GET /audio/<session id>/<expiry>/<signature>` serves the recording from R2 for the player, with its own six-hour `audio` signature and range requests (206, 416); the bucket is never public.
+
+### The pages behind the email links
+
+Block and unblock, Send to voicemail and its undo, the lists page, Confirm and Decline, Save contact and Add email, and the Google connect pages use the same card, brand, tokens and buttons as the call page (`src/pagekit.ts`), light and dark, phone first.
+Each shows the brand, a small label ("Block list", "Voicemail list", "Proposed time", "Google"), what it is about, and one full-width button; after the change, a green outcome and the undo.
+All of them send `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and a Content-Security-Policy with a per-response nonce (`default-src 'none'`, `form-action 'self'`, `frame-ancestors 'none'`).
+Only the Google token page has a script (its Copy button), allowed by the same nonce.
+
+### Transcripts, recordings and retention
+
+`call.conversation.ended` carries `messages` (role, content, timestamp), stored in `transcript_messages`, one row per message, so a repeat changes nothing.
+Roles are shown as Hazel (`assistant`) and Caller (`user`); system and tool messages are not shown.
+
+When `call.recording.saved` arrives, the Worker answers the event and then, in the background, copies the audio into the R2 bucket bound as `RECORDINGS`, under `recordings/<call session id>.mp3` (`.wav` for wav).
+`call_recordings` records the recording id, key, size, content type, the number of tries and the last error.
+The links in the event are tried first, then the API (`GET /v2/recordings/{recording_id}`).
+If every try fails, the event is still answered 200 and the failure is stored; the next time the call page is opened, a missing copy is tried again (at most every five minutes, ten tries in all).
+
+Audio is kept for 90 days by an R2 lifecycle rule on the prefix `recordings/` (created in the deploy order below); transcripts, summaries and call rows are kept.
+After 90 days the call page shows the transcript and says there is no recording.
+
+### Voicemail transcripts
+
+Off in the code: `VOICEMAIL_TRANSCRIPTION` is `off` in `wrangler.jsonc`, and then nothing is transcribed, nothing is written and nothing is billed.
+The owner decided to have it on: the deploy sets it to `on` (step 8 of the deploy order).
+With `on`, every saved voicemail of two seconds or more gets its words under "What they said" in the voicemail email and on the call page (`src/transcribe.ts`).
+
+How it runs:
+
+1. `call.recording.saved` for a voicemail is answered and the call hung up as always; then, in the background, the audio is copied into R2 and the transcription starts.
+2. The transcription claims the call (`calls.voicemail_transcript_status` becomes `pending`), so a redelivered or concurrent event never transcribes twice.
+3. It waits for the R2 copy, reads the audio from R2 and sends it to Workers AI, model `@cf/openai/whisper-large-v3-turbo`, with `vad_filter` on so silence is not turned into invented words.
+4. The text is tidied (one paragraph, at most 5,000 characters) and stored in `calls.voicemail_transcript` with status `ready`; no words gives `empty`, and any error gives `failed`.
+5. The voicemail email is claimed first, as before, and then waits for the transcript for at most 6 seconds (`TRANSCRIPT_WAIT_MS`).
+   In time, the email shows the words under "What they said", titled with the gray transcript icon, and offers only Listen: a Read transcript button would repeat words that are already there.
+   Late, it says "The transcript is not ready yet. Listen to the message instead." and goes out anyway; the call page shows the words once they are stored.
+   Failed or empty, the email and the page show no block, only Listen.
+
+A failure never reaches the call or the email: every step catches its own errors and logs `voicemail_transcript_failed`.
+A run that stops part way (the Worker is cut off) leaves `pending`; after 5 minutes that counts as no transcript, and a later event for the call may claim it again.
+The text is untrusted (it is what a caller said) and is escaped wherever it is shown.
+The model page on Cloudflare lists the model as zero data retention.
+
+The owner API sends it on every call record as `voicemailTranscript`: the text once `voicemailTranscriptOf(row)` from `src/transcribe.ts` says it is ready, otherwise `null` (`src/api/history.ts`).
+
+#### What it costs
+
+Prices from the providers' pricing pages and API reference on 2026-12-01.
+
+| Option | Price | A 2-minute voicemail | 100 voicemails of 2 minutes a month |
+| --- | --- | --- | --- |
+| Workers AI `whisper-large-v3-turbo` (chosen) | $0.0005 per audio minute (46.63 neurons per minute, at $0.011 per 1,000 neurons) | about 93 neurons, $0.001 | about 9,300 neurons, $0.10 |
+| Telnyx `record_start` with `transcription: true`, engine `B` (Telnyx STT) | $0.015 per minute (one Telnyx page and a support article say $0.025) | $0.03 | $3.00 |
+| Same, engine `A` (Google STT, the default) | $0.017 per minute | $0.034 | $3.40 |
+| Same, engine `deepgram/nova-3` | $0.005 per minute | $0.01 | $1.00 |
+
+Workers AI also includes 10,000 neurons a day at no charge.
+One day's voicemails would have to pass about 214 minutes before any of them is billed, so at 100 voicemails a month the expected bill is $0 as long as nothing else on the account uses Workers AI; the $0.10 above is the price with no allowance at all.
+Voicemails are capped at 120 seconds (`VOICEMAIL_MAX_SECONDS`), so one voicemail never costs more than the 2-minute figure.
+The Telnyx recording itself ($0.002 per minute) is paid either way.
+
+Why not Telnyx's own transcription: it costs 10 to 34 times more per minute, it arrives as a separate event (`call.recording.transcription.saved`) whose payload the API reference does not describe, and switching it on means changing `record_start` on the live call path, which is the one place a transcript failure must never touch.
+If Whisper's words turn out poor on phone audio, Workers AI also offers Deepgram Nova-3 (`@cf/deepgram/nova-3`, $0.0052 per audio minute); only `TRANSCRIBE_MODEL` and the input shape in `whisper()` would change.
+
+#### Switching it on
+
+1. Apply migration 0009 (step 7 of the deploy order).
+2. Set `VOICEMAIL_TRANSCRIPTION` to `on` in `wrangler.jsonc` and deploy (step 8).
+   The `AI` binding is already in `wrangler.jsonc`; no secret and no dashboard step is needed.
+3. Check `transcription_config: true` in `/health/deep`.
+4. Leave a voicemail (see "Test with real calls") and watch for `voicemail_transcribed` in `npx wrangler tail`.
+5. Watch the use in the Cloudflare dashboard under Workers AI.
+
+To switch it off, set it back to `off` and deploy; stored transcripts stay and still show.
 
 ## Routes
 
 | Route | Purpose |
 | --- | --- |
 | `GET /health` | Returns `ok`. No data, no authentication. |
-| `GET /health/deep` | Authenticated check of D1, migrations and configuration. See above. |
-| `GET /blocklist`, `POST /blocklist` | Signed block and unblock links. GET shows a confirmation page, POST changes the list. |
-| `POST /telnyx/events` | The application's webhook URL. All Call Control events arrive here. |
-| `POST /telnyx/insight` | Insight webhook. Stores the summary and emails it once. |
+| `GET /health/deep` | Authenticated check of D1, migrations and configuration (see "Deep health check"). |
+| `GET`, `POST /blocklist` | Signed links for the block list and the voicemail list. GET shows a confirmation page, POST changes the list. |
+| `GET /lists/<exp>/<sig>` | Both lists, each number with its undo. Signed link only. |
+| `GET /calls/<id>/<exp>/<sig>` | The private page for one call. Signed link only, otherwise 403. |
+| `GET /audio/<id>/<exp>/<sig>` | The recording of one call, with range requests. Signed link only. |
+| `GET /brand/<file>` | The line icons. Public, cached. |
+| `POST /telnyx/events` | The Call Control application's webhook. Every call event arrives here. Signed by Telnyx. |
+| `POST /telnyx/insight` | The insight group's webhook. Stores the summary and emails it once. Signed by Telnyx. |
+| `POST /telnyx/variables` | The assistant's dynamic variables webhook (the caller card). Always 200. Signed by Telnyx. |
+| `POST /telnyx/tools/find-times` | Webhook tool `find_times`. Signed by Telnyx. |
+| `POST /telnyx/tools/hold-time` | Webhook tool `hold_time`. Signed by Telnyx. |
+| `GET /google/connect/owner/<exp>/<sig>` | The one-time consent link (made by `worker/scripts/google-connect-link.mjs`). Redirects to Google. |
+| `GET /google/callback` | Where Google sends the owner back. Shows the refresh token once. |
+| `GET`, `POST /google/confirm/<id>/<exp>/<sig>`, `/google/decline/...` | Confirm and Decline a proposed time. GET shows a page, POST acts. |
+| `GET`, `POST /google/save-contact/<id>/<exp>/<sig>`, `/google/add-email/...` | Save contact and Add this email. GET shows a page, POST acts. |
+| `/api/...` | The owner API (JSON). Cloudflare Access or a device token. See "Owner API and the Hub". |
+| Every other path | The Hub web app (`web/`), served as static assets. Unknown paths answer 404. |
 
-## Call flow
+## Owner API and the Hub
 
-State between events travels in `client_state` (base64 JSON with the call control id and the step), so the flow also works while D1 is down.
+The Hub is the owner's signed-in home: calls, voicemail, transcripts, the block list, line status, and calling from the browser.
+It is one web app (`web/`) on top of one JSON API (`src/api/`), and the Android app is meant to use the same API.
+The history lives only on the server, so every client shows the same calls; a client never keeps its own history.
+The emailed call page (`/calls/<signed link>`) stays as it is.
+
+### Authentication
+
+Every `/api` request is authenticated before anything is read, in `src/api/auth.ts`.
+There are two ways in, and no other.
+
+1. Cloudflare Access, for the browser.
+   Access sits in front of the Hub's hostname and adds the header `Cf-Access-Jwt-Assertion` to every request after the owner signs in.
+   The Worker verifies it on every request (`src/access.ts`): an RS256 signature against the team's keys at `<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` (cached, refreshed for an unknown key id), the issuer, the audience `ACCESS_AUD`, the expiry with one minute of tolerance, and the `email` claim, which must equal `OWNER_EMAIL` (case does not matter).
+   The keys are never taken from the token.
+   Until all three settings are present, everyone gets 401.
+2. A device token, for the Android app.
+   The header is `Authorization: Bearer chd_<43 characters>`.
+   A token is 32 random bytes, shown once, and stored only as its SHA-256 hash (`device_tokens`, migration 0007).
+   It is created in one of two ways: by the app's Google sign-in (below), or from a signed-in browser session (Settings, Devices).
+   Revoking deletes the row, so the next request with it gets 401.
+   A device token cannot create device tokens, and can revoke only itself.
+
+### Google sign-in for the Android app
+
+The app signs in with the owner's Google account, the same account the browser uses through Access, and never asks for a Telnyx credential.
+
+1. The app asks `GET /api/auth/google` for a one-time nonce: `{nonce, expiresAt}`.
+   The nonce is 32 random bytes, valid for five minutes and for one sign-in, and stored only as a SHA-256 hash (`google_nonces`, migration 0012).
+   At most 200 unexpired nonces exist at once, and the route shares the sign-in's rate limit.
+2. The app runs Credential Manager's "Sign in with Google" with that nonce (`setNonce`), so Google puts it in the ID token's `nonce` claim, and gets a token issued for `GOOGLE_SERVER_CLIENT_ID`.
+3. It sends `POST /api/auth/google` with `{idToken, deviceName}`, once.
+4. The Worker checks the token in `src/google-signin.ts`: an RS256 signature against Google's keys at `https://www.googleapis.com/oauth2/v3/certs` (cached, refreshed for an unknown key id), the issuer `accounts.google.com` or `https://accounts.google.com`, the audience `GOOGLE_SERVER_CLIENT_ID`, the authorized party (`azp`) `GOOGLE_ANDROID_CLIENT_ID`, the expiry with one minute of tolerance, `email_verified`, and the email, which must equal `OWNER_EMAIL`.
+   The owner check is the browser's own (`readOwnerEmail` and `isOwnerEmail` in `src/access.ts`), so both apps follow one identity rule.
+   Last, the token's `nonce` claim must be one the Worker issued and has not used: the nonce is deleted in the same statement that finds it, so a captured token cannot be replayed.
+   A token with no nonce, an unknown or already used one gets 401 `google_nonce_invalid`, an expired one 401 `google_nonce_expired`.
+   A token that fails any earlier check does not use its nonce up.
+5. When it passes, the Worker creates a device token named after the phone and answers `{session: {token, device: {id, name}}, account: {email}, businessNumber, assistantName, calling: {configured}}`.
+   The app keeps the token in its Keystore-encrypted storage.
+6. Whenever the app needs to register with Telnyx (opening, coming back online, woken by a call push, declining a pushed call), it asks `POST /api/calling/token` with its device token for a Telnyx login token (valid 24 hours) and logs the Telnyx SDK in with it.
+   It may keep that login token until shortly before it expires; it never holds the SIP password.
+7. Sign-out in the app calls `DELETE /api/devices/<its id>`, which deletes the session at once.
+   The owner can also remove the phone from the Hub (Settings, Devices).
+
+What keeps this path from weakening the browser's:
+
+- A different issuer and audience: an Access token, or a Google token issued to any other site or app, is refused, and so is a token for the right audience from another Android client (`azp`).
+- No cookies: the route never reads or sets one, and it answers 403 `native_only` to a request that carries a `Cookie`, an `Origin` (every browser sends one with a POST) or an Access token.
+- A rate limit of 10 attempts a minute per client address (`AUTH_LIMITER`, a Workers Rate Limiting binding in `wrangler.jsonc`), checked before the body is read; over it the answer is 429 `rate_limited` with `Retry-After: 60`.
+- The same cap as every device token: at most 20.
+- Until `GOOGLE_SERVER_CLIENT_ID`, `GOOGLE_ANDROID_CLIENT_ID` and `OWNER_EMAIL` are all set, and the two client ids differ, the route answers 503 `sign_in_not_configured`.
+
+Google's Android sign-in puts the "Web application" client id that the app names as its server client id in `aud`, and the Android client id in `azp`.
+That is why the Worker needs a client of each type (the README in `android/` lists the steps).
+If the first real sign-in is refused with the log line `native_sign_in_denied` and `reason: "wrong_client"`, compare the token's `azp` with `GOOGLE_ANDROID_CLIENT_ID`.
+
+Writes from the browser (`POST`, `DELETE`) must also come from the Hub's own pages, because the browser sends Access's cookie on its own.
+The Worker requires `Sec-Fetch-Site: same-origin`, or, from a browser that does not send it, an `Origin` equal to its own origin; anything else gets 403 `cross_site`.
+Bearer requests need no such check, because a browser never adds that header by itself.
+
+Every API response has `Cache-Control: no-store`, no CORS headers, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a Content-Security-Policy of `default-src 'none'` and `Strict-Transport-Security`.
+The app's HTML has its own strict policy (`src/api/shell.ts`): scripts and styles only from the Worker itself, connections only to itself and Telnyx's signaling hosts (`wss://*.telnyx.com`), no frames.
+
+Errors are JSON: `{"error": {"code": "...", "message": "..."}}`, with a stable code and one plain sentence.
+Codes include `unauthorized`, `session_expired`, `cross_site`, `not_found`, `bad_filter`, `bad_cursor`, `bad_number`, `calling_not_configured`, `calling_unavailable`, `web_session_required`, `too_many_devices`, `no_suggestion`, `in_progress`, `no_booking`, `already_decided`, `cannot_confirm`, `google_not_connected`, `google_refused`, `hold_not_deleted`, `bad_query` and `server_error`.
+The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, `google_token_invalid`, `google_token_expired`, `not_allowed` and `unavailable`.
+
+### Routes
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/auth/google` | A one-time nonce for the app's next sign-in (no session needed). 200 `{nonce, expiresAt}`; see "Google sign-in for the Android app". |
+| `POST /api/auth/google` | The Android app's sign-in, the one route that needs no session. Body `{idToken, deviceName?}`; the token must carry the nonce from the GET. 201 with a new device token; see "Google sign-in for the Android app". |
+| `GET /api/session` | `{signedInAs, assistantName, calling: {configured}, businessNumber}`. `signedInAs` is `{kind: "access", email}` or `{kind: "device", id, name}`. `businessNumber` is `BUSINESS_NUMBER` in E.164, or null. |
+| `GET /api/calls?filter=&cursor=&limit=` | `{calls: CallListItem[], nextCursor}`, newest first, 30 per page by default (at most 100). |
+| `GET /api/calls/<id>` | `{call: CallDetail}`, or 404. |
+| `GET`, `HEAD /api/calls/<id>/audio` | The recording from R2, with range requests (206, 416). 404 when there is none. |
+| `GET /api/blocked` | `{blocked: [{number, note, createdAt, lastCallAt, calls}]}`. |
+| `POST /api/blocked` | Body `{number, note?}`. 201 when added, 200 when it was already blocked. The number may be typed as people write it; it is stored as E.164. |
+| `DELETE /api/blocked/<E.164, URL-encoded>` | 204, or 404 when it was not blocked. |
+| `GET /api/status` | `{status: LineStatus}`. Read-only. |
+| `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |
+| `GET /api/devices` | `{devices: [{id, name, prefix, createdAt, lastUsedAt, current}]}`. |
+| `POST /api/devices` | Body `{name}`. 201 `{device, token}`; the token is never shown again. Browser session only. |
+| `DELETE /api/devices/<id>` | 204. |
+| `POST /api/calls/<id>/seen` | 204. Marks the call seen; only the first time counts. 404 for an unknown call. |
+| `POST /api/calls/<id>/contact` | Saves the call's "Save contact" (or "Add this email") suggestion to Google, as the email's link does. 200 `{contact: {name, organization, personal}}`, also when it was saved before. 409 `no_suggestion` or `in_progress`, 503 `google_not_connected`, 502 `google_refused`. |
+| `GET /api/bookings?upcoming=1` | `{bookings: Booking[]}`: holds waiting for a decision and confirmed meetings still to come, soonest first. Interview requests are left out. 400 without `upcoming=1`. |
+| `POST /api/bookings/<id>/confirm`, `/decline` | 200 `{booking}`, also when the same decision was made before. The same steps as the email's Confirm and Decline links (`decideBooking` in `src/google/bookings.ts`). 404 `no_booking`, 409 `already_decided` or `cannot_confirm`, 503 `google_not_connected`, 502 `google_refused` or `hold_not_deleted` (declined, but the hold is still on the calendar). |
+| `GET /api/voicemail-list` | `{numbers: [{number, note, createdAt, lastCallAt, calls}]}`: numbers sent straight to voicemail. |
+| `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
+| `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
+
+Filters: `all`, `missed` (the voicemail route, with or without a message), `voicemail` (with a recording), `assistant`, `human` (answered by the owner, once the human-first routing is deployed), `blocked`, `flagged` (any flag in `insight_flags`).
+The cursor is opaque; it encodes the last row's time and id, so pages never repeat or skip a call.
+
+A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed` or `blocked`), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`), `recordingSecs`, `contact` (the Google contact for the number from `contacts_cache`, `{name, organization, personal}`, or null), `booking` (the meeting the assistant proposed or held on the call, matched by call control id, or null), `seen` (false until the owner opens the call; a call he answered himself is seen), `callerAttestation` (`A`, `B`, `C` or null) with `callerAttestationValidated`, and `voicemailTranscript` (the voicemail's words, or null).
+A `CallDetail` adds `to`, `answeredAt`, `screening`, `endedBy`, `summary` (`{gist, nextStep, facts: [{label, value}], missing, blockFirst, spokenLanguage}` or null; a callback number and email the caller gave come first in `facts`; `spokenLanguage` is the caller's language when it was not English, such as `"Spanish"`, and the summary is then a translation, otherwise null), `transcript` (`[{role: "assistant" | "caller" | "other", text, at}]`, without system and tool messages), `blocked` (whether the number is blocked now) and `contactSuggestion` (`{kind: "new" | "email", name, organization, hasEmail, status: "open" | "done"}` or null: the suggestion made for the number within three hours after the call, since a suggestion stores the number, not the call).
+A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
+The guest's and the caller's email addresses never leave the server.
+Every text field is the caller's or a model's words, cleaned as in the emails; clients must show it as text, never as HTML.
+When a detail is opened for a call whose recording copy failed, the copy is retried in the background, as the call page does.
+
+`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting), `calling.configured`, and `google`: `connected` (the three Google secrets are set), `contacts` (`{count, refreshedAt}` from the contacts cache, or null before the first refresh), `calendar` (`{name}`, where holds go) and `meetings` (`{timeZone, days, callWindow, inPersonWindow, holdExpiryHours}`, the meeting rules). Nothing in it asks Google.
+
+### How the Android app should use it
+
+1. The owner signs in with Google in the app (see "Google sign-in for the Android app"), and the app gets its device token from `POST /api/auth/google`.
+   The app keeps it in Android's encrypted storage and sends it as `Authorization: Bearer ...`.
+2. The app talks to a hostname that is not behind Access (the Worker's workers.dev address, or a second hostname without an Access application), because Access would stop a request that has no Access session before it reaches the Worker.
+   The Worker's own checks protect the API on every hostname.
+3. It reads the same routes as the web app: `/api/calls` with filters and cursors, `/api/calls/<id>`, the audio route, `/api/blocked`, `/api/status`.
+   It refreshes the list when it opens, when it returns to the foreground and after every call; it never keeps a history of its own beyond a cache for offline display.
+4. For calling it asks `POST /api/calling/token` and logs the Telnyx Android SDK in with that token (`TokenConfig`, which SDK 3.8.3 accepts for normal, push and decline-push logins).
+   Outgoing calls show `businessNumber` from the sign-in answer or `/api/session`.
+5. On sign-out it calls `DELETE /api/devices/<its own id>` (from `/api/session`), which revokes its token.
+6. A 401 means the token was revoked: the app forgets it and asks for a new one.
+
+### Setting up Cloudflare Access (run later, by the operator)
+
+These steps change the Cloudflare account, so the reviewer runs them.
+Agents never create Access applications.
+
+1. Give the Hub its own hostname on a zone in the account, for example `hub.<your domain>`: in the Worker's settings, Domains and Routes, add a Custom Domain (or add `"routes": [{"pattern": "hub.<your domain>", "custom_domain": true}]` to `wrangler.jsonc` and deploy).
+   The workers.dev address stays as it is: Telnyx's webhooks, the signed email links and the Android app use it.
+2. In the Cloudflare dashboard, go to Zero Trust, Access controls, Applications, and add a self-hosted application for exactly that hostname.
+3. Add one policy: action Allow, include Emails, the owner's address.
+   Nothing else.
+4. Choose the identity provider (the one-time PIN by email works without any setup).
+5. Open the application again, and under Additional settings copy the Application Audience (AUD) tag.
+   Cloudflare: "Cloudflare Access assigns a unique AUD tag to each application", and it "will never change unless you delete or recreate the Access application".
+6. The team domain is `https://<your team name>.cloudflareaccess.com` (Zero Trust, Settings, Custom Pages, or the address of the Access login page).
+7. Store the three values in pass and send them to the Worker as secrets (they are secrets only because the repository is public; the code reads them like variables):
+
+   ```sh
+   pass-env set comms-hub/ACCESS_TEAM_DOMAIN
+   pass-env set comms-hub/ACCESS_AUD
+   pass-env set comms-hub/OWNER_EMAIL
+   cd worker
+   pass-env pipe comms-hub/ACCESS_TEAM_DOMAIN -- npx wrangler secret put ACCESS_TEAM_DOMAIN
+   pass-env pipe comms-hub/ACCESS_AUD -- npx wrangler secret put ACCESS_AUD
+   pass-env pipe comms-hub/OWNER_EMAIL -- npx wrangler secret put OWNER_EMAIL
+   ```
+
+   They are optional (not in `secrets.required`), so deploys of the call flow keep working before Access is set up; until then the Hub shows its signed-out screen and the API answers 401.
+8. Optionally add a second Access application on the workers.dev address with a Bypass policy for `/telnyx/*`, `/health*`, `/calls/*`, `/audio/*` and `/blocklist`, and Allow for the rest, if the workers.dev address should also be closed to browsers; the API is protected either way.
+
+Sign-out in the Hub goes to `/cdn-cgi/access/logout`, which Cloudflare documents as ending the Access session ("Access will immediately clear the authorization cookie").
+When the session ends while the Hub is open, Access answers API calls with a redirect to its login page; the app treats that as signed out and shows a "Sign in" button that reloads the page through Access.
+
+### Browser calling and the Telnyx side
+
+The browser registers with Telnyx while the Hub is open, using the official SDK `@telnyx/webrtc` (version 2.28.2, MIT).
+It never holds a SIP password: it asks the Worker for a login token, and the Worker asks Telnyx.
+Telnyx documents the endpoint as `POST /v2/telephony_credentials/{id}/token` with the API key, answering 201 with the token as plain text (OpenAPI `CreateTelephonyCredentialToken`), and says "For API-minted tokens, the token is valid for 24 hours" and to pass it to the SDK "as `login_token`" ([JWT authentication](https://developers.telnyx.com/docs/voice/webrtc/auth/jwt)).
+The app renews the token 30 minutes before it expires, and when the SDK warns `TOKEN_EXPIRING_SOON` (34001).
+Telnyx's page describes `client.updateToken(newToken)`, but version 2.28.2 does not ship it, so the app reconnects with a fresh token while no call is in progress, and uses `updateToken` only if a later version has it.
+
+Which credential: the telephony credential that the human-first routing lane creates ("N8 Builds Phone App", on the credential connection "N8 Builds App", see `scripts/telnyx-setup-calling.mjs` on `feat/ring-human-first`).
+Its id is the secret `WEBRTC_CREDENTIAL_ID`:
+
+```sh
+pass-env set comms-hub/WEBRTC_CREDENTIAL_ID
+cd worker && pass-env pipe comms-hub/WEBRTC_CREDENTIAL_ID -- npx wrangler secret put WEBRTC_CREDENTIAL_ID
+```
+
+Without it, `POST /api/calling/token` answers 503 `calling_not_configured`, and the Hub shows calling as "not set up yet" while everything else works.
+
+How an inbound call reaches the browser: the human-first routing dials `APP_SIP_URI`, which is `sip:<that credential's sip_username>@sip.telnyx.com`, and bridges the caller when it is answered.
+A browser registered with a login token for the same credential receives that call as an inbound call; the Hub shows its incoming-call sheet with Answer and Decline.
+So the two lanes meet at one value: `APP_SIP_URI` names the credential whose id is `WEBRTC_CREDENTIAL_ID`.
+
+Outbound calls from the dial pad and "Call back" go out through the same credential connection and its outbound voice profile.
+Set the connection's caller id to the professional number (the credential connection's `outbound.ani_override`, with `ani_override_type` `always`; OpenAPI: "Set a phone number as the ani_override value to override caller id number on outbound calls"), so the person called sees the line.
+The app does not send a caller number of its own.
+
+The browser's rules, as the app explains them on screen: a page may only play sound after the person has clicked, tapped or pressed a key on it, so the ringtone is silent until the first interaction (the incoming sheet says so); the microphone is asked for on the first call, after a plain sentence about why.
+Hold uses the SDK's `hold()` and `unhold()`; the microphone and speaker pickers use `setAudioInDevice` and the audio element's `setSinkId` (not in Safari, where the system speaker is used).
+
+### The web app
+
+`web/` is Vite, React and TypeScript, with hand-written CSS on design tokens (light and dark, checked for 4.5:1 contrast by a test) and the Recursive font bundled.
+Recursive is Copyright 2019 The Recursive Project Authors and licensed under the SIL Open Font License 1.1; the license text ships next to it in `web/LICENSES/Recursive-OFL.txt`.
+Dependencies are pinned: `react` and `react-dom` 19.3.1 (MIT), `@telnyx/webrtc` 2.28.2 (MIT); for building and testing, Vite 8.4.0, Vitest 4.1.12, Testing Library, Playwright 1.65.1 and `vite-plugin-singlefile` 2.3.4 (all MIT or Apache-2.0).
+The Worker gains one dependency, `jose` 6.2.17 (MIT), for the Access token check.
+`wrangler.jsonc` builds the app before every `wrangler dev` and `wrangler deploy` (`build.command`), and serves `web/dist` through Workers Static Assets with `run_worker_first` set for every path except `/assets/*`, so the Worker's own routes keep working and the app's HTML gets its security headers.
+The app is installable (manifest, icons, a service worker that never caches `/api`), keeps the last call list on the device for offline display (cleared on sign-out), and refreshes from the server on focus, every minute while visible and after every call.
+
+Run its checks:
+
+```sh
+cd worker/web
+npm ci
+npm test            # unit and screen tests (Vitest, Testing Library)
+npm run typecheck
+npm run lint
+npm run e2e         # Playwright, headless, against the real Worker on 127.0.0.1:8862
+```
+
+`npm run e2e` builds the preview, then starts `e2e/server.mjs`: a fresh local D1 and R2 (in `web/.e2e`), the fictional dataset (`scripts/dataset.mjs`), a local stand-in for Access (its own key pair, served on 127.0.0.1:8871, so the real signature check runs), and `wrangler dev`.
+Nothing in it reaches Cloudflare or Telnyx.
+`npm run build:preview` makes the single-file preview (`dist-preview/index.html`): the same app with the recorded API answers in `src/preview/fixtures.json` (made by `node scripts/capture.mjs` against the local Worker) and simulated calling.
+It is a fragment for a host page that wraps it (no doctype, html, head or body, no charset or viewport tags), titled "Comms Hub Preview".
+Its address carries only plain hash names (`#calls`, `#calls-flagged`, `#call-<id>`, `#voicemail`, `#blocked`, `#keypad`), because its host passes nothing else; the settings dialog is not kept in the address there.
+Playwright runs on a phone, a phone held sideways (844 by 390) and a desktop; `e2e/preview.spec.ts` checks the preview itself.
+
+### Deploying the Hub
+
+1. Apply the migration (0007 only adds `device_tokens`): `npx wrangler d1 migrations apply comms-hub-calls --remote`.
+2. Install the app's packages once: `npm --prefix web ci`.
+3. Deploy as before: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (or `npx wrangler deploy`); the app is built first.
+4. Check that `curl <workers.dev url>/health` prints `ok` and `curl -i <workers.dev url>/api/calls` answers 401.
+5. Set up Access as above, then the four optional secrets.
+
+### Test with real accounts
+
+- Open the Hub's hostname on the phone: Access asks for the sign-in, then the calls appear, the same as in the emails.
+  Open it from another browser profile signed in as someone else: Access refuses; the workers.dev address shows the signed-out screen and its `/api/calls` answers 401.
+- Play a voicemail and drag the scrubber: it seeks (range requests).
+- Block a number from a call, call from that phone: the call is rejected; press Undo or Unblock and call again: it rings through.
+  The same number shows on the block list and in the email links' pages.
+- Create a device token, then `curl -H "Authorization: Bearer <token>" <workers.dev url>/api/session` answers with the device; revoke it and the same request answers 401.
+- With `WEBRTC_CREDENTIAL_ID` unset, the Keypad says calling is not set up yet.
+  Set it and reload: the line chip says Ready.
+- With the human-first routing on (`RING_MODE` `app` or `app_then_cell`), call the line with the Hub open: the incoming sheet appears; tap the page once first so the ringtone plays; Answer, talk, mute, use the keypad (an IVR on a test number shows the tones work), hang up; the call appears in the list from the server.
+- Dial a test number from the keypad: the person called sees the professional number.
+- Leave the Hub open over a day: calling stays Ready (the token is renewed).
+- Sign out from the account menu: Access asks to sign in again.
+
+### Not settled
+
+- Whether a browser and the Android app may register with the same telephony credential at once, and which one rings; Telnyx's docs do not say.
+  If not, give each its own credential and ring both.
+- Whether the Telnyx Android SDK accepts the same login token.
+- Whether calls placed from the browser through the credential connection send Call Control events to this Worker.
+  Today the Worker stores incoming calls only (`events.ts`), so a call placed from the Hub does not appear in the history yet; the events lane should store outgoing legs.
+  The Hub already refreshes the list after every call, so they appear as soon as the server has them.
+- The exact signaling hosts of the SDK beyond `rtc.telnyx.com`; the policy allows `wss://*.telnyx.com`.
+
+## Events
+
+State between events travels in `client_state` (base64 JSON), so the flow also works while D1 is down.
 
 | Event | What the Worker does |
 | --- | --- |
-| `call.initiated` (incoming) | Stores the call. Blocked number: `reject`, nothing else. Spam-flagged or over a spending limit: `answer` (voicemail). Otherwise: `answer` with `assistant.id`. |
-| `call.answered` | Voicemail step only: `speak` the greeting. |
-| `call.speak.ended` | Voicemail step only, and only if the greeting completed: `record_start` (mp3, single channel, beep, 120 seconds). |
-| `call.recording.saved` | Stores the recording link and length, then `hangup`. |
+| `call.initiated` (incoming) | Stores the call, then the decision above: `reject`, `answer` for voicemail, Dial the first phone (with `client_state_update` on the caller's leg), or `answer` with `assistant.id`. |
+| `call.answered` (caller) | Voicemail step only: `speak` the greeting. |
+| `call.speak.ended` | Voicemail step only, and only if the greeting completed: `record_start` (mp3, beep, 120 seconds). After the failover Worker's apology: `hangup`. |
+| `call.recording.saved` | Stores the recording link and length, then `hangup` on the voicemail path; in the background, copies the audio to R2, and for a voicemail emails the owner. |
 | `call.conversation.start_failed` | Marks the call as voicemail (with the reason) and speaks the greeting. |
-| `call.conversation.created` / `.ended` | Stores the conversation id and why it ended. |
-| `call.hangup` | Stores the final status, duration and hangup cause. |
-| `call.speak.ended` after the failover Worker's apology | `hangup`. |
+| `call.conversation.created`, `.ended` | Stores the conversation id; on `.ended` also the transcript and why it ended, then `hangup` unless the assistant handed the call on. |
+| `call.hangup` (caller) | Stores the final status, length (from the answer when known) and hangup cause; hangs up a leg that is still ringing the owner. |
+| `call.answered` (owner's leg) | App: `bridge`. Cell: `gather_using_speak` with the prompt. |
+| `call.gather.ended` (cell prompt) | A 1: `bridge`. Anything else: `hangup` of the cell leg. |
+| `call.hangup` (owner's leg, never bridged) | Dial the next phone, or `answer` the caller with the assistant. |
+| `call.hangup` (owner's leg, bridged) | `hangup` of the caller's leg. |
 
-Every command carries a `command_id`, such as `answer-<session id>`, so a repeated event cannot repeat a command.
-Telnyx only guarantees that for 60 seconds, so a redelivery much later could repeat a harmless command.
-A failing command makes the route answer 500, so Telnyx redelivers the event.
-Other 4xx command errors that mean the call is already gone are ignored for `hangup` only.
+Every Telnyx command goes through `src/telnyx.ts` with a `command_id`, such as `answer-<session id>`, so a repeated event cannot repeat a command (Telnyx keeps them for 60 seconds).
+A failing command makes the route answer 500, so Telnyx redelivers the event; the `events` table skips an event that was already handled.
+Other 4xx errors that mean the call is already gone are ignored for `hangup` only.
+
+## Cron
+
+One trigger, `*/15 * * * *`, runs every scheduled job side by side (`src/scheduled.ts`).
+A job that throws is logged as `scheduled_job_failed` with its name and never stops the others.
+
+| Job | What it does |
+| --- | --- |
+| `contacts_refresh` | When Google is connected and the contacts cache is older than `CONTACTS_REFRESH_HOURS`, refreshes it. |
+| `hold_expiry` | Deletes calendar holds nobody decided on within `HOLD_EXPIRY_HOURS`, and sends one "Hold expired" email. |
+| `daily_digest` | With `CALL_EMAILS` `daily` or `both`, sends "Today's calls" once a day at or after `DIGEST_TIME` (see "Daily list of calls"). Does nothing with `each`. |
 
 ## Authentication
 
-Telnyx signs Voice API webhooks and insight webhooks with Ed25519.
-The headers are `telnyx-signature-ed25519` and `telnyx-timestamp`.
-The signed message is the timestamp, a pipe, and the raw body.
+Telnyx signs call events, insights, the variables webhook and the tools with Ed25519 (headers `telnyx-signature-ed25519` and `telnyx-timestamp`; the signed message is the timestamp, a pipe and the raw body).
 The public key is shown in the Telnyx Mission Control Portal.
 Timestamps more than five minutes away from now are rejected.
-Both routes require a valid signature.
-There is no token or other way in.
+Every `/telnyx/` route requires a valid signature, with no token or other way in.
+The owner's links are signed with HMAC-SHA256 and `LINK_SECRET`, checked in constant time.
 
 ## Spam flag detection
 
 Telnyx documents `call_screening_result: "spam_likely"` on the `call.initiated` event (a support article also shows an object form).
-The caller name "SPAM LIKELY" is checked as a secondary signal.
-A missing field means not flagged.
-The logic is in `src/screening.ts`.
+The caller name "SPAM LIKELY" is checked as a secondary signal, and a missing field means not flagged (`src/screening.ts`).
 
-## Data
+## Data and migrations
 
-D1 database `comms-hub-calls`, schema in `migrations/0001_init.sql` and `migrations/0002_guardrails.sql`.
-Migration 0001 is already applied to the live database and is never edited.
-Migration 0002 adds `blocked_numbers` and `limit_alerts`, and rebuilds `calls` (same columns and rows) so that `route` may also be `blocked`.
-Times are UTC ISO-8601 strings.
-Phone numbers are E.164.
-The `calls` table has one row per call, keyed by the Telnyx call session id.
-Events can arrive in any order, so any event may create the row, and a later event only fills what is missing.
-The status only moves forward (initiated, answered, completed).
-The `events` table lists every handled event by Telnyx's event id.
-A redelivered event is skipped, and an event is recorded only after it was handled, so a failed one is retried.
-It also keeps the sorted names (never the values) of each event's payload fields, so the first real calls show exactly what Telnyx sends.
-The `insights` table has one row per conversation and records whether the email was sent.
-A repeated insight delivery never sends a second email.
-An insight is matched to its call by call session id, call control id or conversation id.
-If none match, the most recent assistant call from the last three hours without a summary is used, and the email says the match is by time.
+D1 database `comms-hub-calls`.
+Times are UTC ISO-8601 strings, phone numbers are E.164.
+The `calls` table has one row per call, keyed by the Telnyx call session id; any event may create the row, a later event only fills what is missing, and the status only moves forward (initiated, answered, completed).
+The `events` table lists every handled event by Telnyx's event id, with the sorted names (never the values) of its payload fields.
+An insight is matched to its call by call session id, call control id or conversation id; if none match, the most recent assistant call from the last three hours without a summary is used, and the email says the match is by time.
 
-## Secrets and variables
+Migrations are never edited once applied; each one only adds.
+Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --remote`.
 
-The secrets are Worker secrets.
-None of them are committed.
-Their names are listed in `wrangler.jsonc` under `secrets.required` and in `../.env.pass`.
-A deploy fails while one of them is missing.
-
-| Name | What it is |
+| Migration | What it does |
 | --- | --- |
-| `TELNYX_API_KEY` | Telnyx API key, used to send Call Control commands. |
-| `TELNYX_PUBLIC_KEY` | The account's webhook public key from Mission Control (base64, 32 bytes). |
-| `ASSISTANT_ID` | The id of the Telnyx AI assistant "N8 Builds Receptionist". |
-| `EMAIL_TO` | Where call summaries are sent. |
-| `EMAIL_FROM` | The sender address, on a domain onboarded to Cloudflare Email Sending. |
-| `LINK_SECRET` | Signs the block and unblock links. At least 16 characters, longer is better. Create it with `pass-env generate comms-hub/LINK_SECRET`. Changing it makes older links stop working. |
-| `HEALTH_TOKEN` | Bearer token for `GET /health/deep`. The failover Worker needs the same value. Create it with `pass-env generate comms-hub/HEALTH_TOKEN`. |
+| `0001_init.sql` | `calls`, `events`, `insights`. Applied to the live database. |
+| `0002_guardrails.sql` | `blocked_numbers`, `limit_alerts`; rebuilds `calls` (same columns and rows) so `route` may be `blocked`. Applied to the live database. |
+| `0003_transcripts_recordings.sql` | `transcript_messages`, `call_recordings`; adds `calls.caller_name`, `voicemail_claimed_at`, `voicemail_emailed_at`. |
+| `0004_ring_human_first.sql` | Rebuilds `calls` again (same columns and rows) so `route` may be `human`, and adds `answered_by`, `app_ring_secs`, `cell_ring_secs`, `human_leg_control_id`. |
+| `0005_contacts_calendar.sql` | `contacts_cache`, `google_state`, `bookings`, `contact_suggestions`, `oauth_states`, `call_tool_state`. |
+| `0006_call_flags.sql` | `insight_flags` (one row per flag); adds `insights.ended_by`. |
+| `0007_device_tokens.sql` | `device_tokens` (the Android app's revocable tokens, stored as hashes); changes nothing else. |
+| `0008_voicemail_list_caller_checks.sql` | `voicemail_numbers` (the voicemail list); adds `calls.caller_attestation` and `caller_attestation_validated` (the carrier's verdict), and `contact_suggestions.job_title` and `callback_phone`. |
+| `0009_voicemail_transcript.sql` | Adds `calls.voicemail_transcript`, `voicemail_transcript_status` (`pending`, `ready`, `empty` or `failed`) and `voicemail_transcript_at`, all NULL while voicemail transcripts are off. |
+| `0010_call_seen.sql` | Adds `calls.seen_at` (when the owner first opened the call in the Hub) and sets it to `received_at` for every call already stored, so the history does not open as all new. |
+| `0011_call_digests.sql` | `call_digests` (one row per Los Angeles day: the claim, when the daily list was sent, its window and how many calls it held); changes nothing else. |
+| `0012_google_nonces.sql` | Adds `google_nonces` (hash and expiry of the one-time nonces for the app's Google sign-in). |
 
-The variables `ASSISTANT_CENTS_PER_MINUTE`, `DAILY_LIMIT_CENTS` and `MONTHLY_LIMIT_CENTS` are plain values in `wrangler.jsonc` (see the spending limit above).
+`test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
+The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
 
-Bindings: `DB` (D1) and `EMAIL` (Cloudflare Email Sending).
-All Telnyx API calls live in `src/telnyx.ts` and time out after five seconds.
+## Configuration
+
+### Variables
+
+Plain values in `wrangler.jsonc`, all text.
+A missing or unusable value falls back to its default and is logged.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ASSISTANT_NAME` | `Hazel` | What the emails and pages call the assistant. Empty reads "the assistant". |
+| `ASSISTANT_CENTS_PER_MINUTE` | `5.7` | Estimated cost of one assistant minute, US cents. |
+| `DAILY_LIMIT_CENTS`, `MONTHLY_LIMIT_CENTS` | `300`, `2500` | Spending limits, US cents. |
+| `RING_MODE` | `off` | `off`, `app`, `app_then_cell` or `cell`. Anything else is `off`. |
+| `VOICEMAIL_TRANSCRIPTION` | `off` | `on` writes each voicemail's words into its email and call page with Workers AI; anything else is `off`. Costs money past the daily free allowance: see "Voicemail transcripts". |
+| `CALL_EMAILS` | `each` | `each` (an email per call and voicemail), `daily` (only flagged calls at once, the rest in one daily list) or `both`. Anything else is `each`. See "Daily list of calls". |
+| `DIGEST_TIME` | `18:00` | When the daily list goes out, America/Los_Angeles, 24-hour. |
+| `RING_APP_SECS`, `RING_CELL_SECS` | `15`, `20` | How long each phone rings, 5 to 45. Keep the cell shorter than its carrier's voicemail delay. |
+| `QUIET_START`, `QUIET_END` | `21:00`, `08:00` | No ringing in this window, America/Los_Angeles, 24-hour. Equal values mean never quiet. |
+| `DND` | `off` | `on` skips ringing always. |
+| `CELL_CALLER_ID` | `caller` | `caller` shows the caller's number on the cell, `line` the professional number. |
+| `RING_PROMPT_VOICE` | empty | The prompt's voice; empty means the receptionist's voice. |
+| `LABEL_PERSONAL`, `LABEL_N8BUILDS`, `LABEL_TECHFORPROS` | `Personal`, `N8 Builds`, `TechForPros` | Google contact labels. Personal contacts are `is_personal`; Save contact uses the N8 Builds label. |
+| `CONTACTS_REFRESH_HOURS`, `CONTACTS_STALE_HOURS`, `CONTACTS_LOOKUP_BUDGET_MS` | `6`, `24`, `800` | Cache refresh by cron, the age after which a call asks Google, and how long a call waits for it. |
+| `OWNER_FIRST_NAME` | `Nathan` | Used in the words the assistant says. |
+| `MEETING_TIME_ZONE` | `America/Los_Angeles` | |
+| `CALL_WINDOW_START`, `CALL_WINDOW_END` | `08:00`, `12:00` | When calls are offered. |
+| `IN_PERSON_WINDOW_START`, `IN_PERSON_WINDOW_END` | `17:00`, `20:00` | When meetings in person are offered. |
+| `MEETING_DAYS` | `1,2,3,4,5` | Weekdays, 1 is Monday. |
+| `MEETING_MINUTES`, `MEETING_BUFFER_MINUTES` | `30`, `15` | Slot length and the free time kept around other events. |
+| `MEETING_EARLIEST_DAYS_AHEAD`, `MEETING_HORIZON_DAYS` | `1`, `14` | The earliest day offered (1 is tomorrow) and how far ahead anything may be offered or held. |
+| `FIND_TIMES_MAX_PER_CALL`, `HOLD_MAX_PER_CALL`, `HOLD_MAX_PER_NUMBER`, `HOLD_MAX_PENDING` | `2`, `1`, `2`, `5` | The tool limits. |
+| `HOLD_EXPIRY_HOURS` | `24` | A hold nobody decided on is deleted after this. |
+| `GOOGLE_CALENDAR_ID` | `primary` | |
+| `HUB_URL` | empty | The Hub web app's address (`https://...`). When set, every email and the call page link "Open in call history" to `<HUB_URL>/call/<session id>`, and the lists link goes to `<HUB_URL>/blocked`; empty means the emails link the signed call page. |
+| `WORKER_URL` | empty | This Worker's own address (`https://...`), for the cron job's "Hold expired" email only: its brand icon and the call page link. Empty means a text-only brand there. |
+
+After changing `wrangler.jsonc`, run `npm run types` to regenerate `worker-configuration.d.ts`.
+
+### Secrets
+
+Worker secrets, never committed; names only in `../.env.pass`, values in pass.
+
+| Name | Required | What it is |
+| --- | --- | --- |
+| `TELNYX_API_KEY` | yes | Telnyx API key, for Call Control commands and recording lookups. |
+| `TELNYX_PUBLIC_KEY` | yes | The account's webhook public key from Mission Control (base64, 32 bytes). |
+| `ASSISTANT_ID` | yes | The id of the assistant "N8 Builds Receptionist". |
+| `EMAIL_TO` | yes | Where the owner's emails go. |
+| `EMAIL_FROM` | yes | The sender address, on a domain onboarded to Cloudflare Email Sending. |
+| `LINK_SECRET` | yes | Signs every owner link. Create with `pass-env generate comms-hub/LINK_SECRET`. Changing it makes older links stop working. |
+| `HEALTH_TOKEN` | yes | Bearer token for `/health/deep`; the failover Worker needs the same value. Create with `pass-env generate comms-hub/HEALTH_TOKEN`. |
+| `APP_SIP_URI` | no | The phone app's SIP address, `sip:<sip_username>@sip.telnyx.com`. |
+| `OWNER_CELL` | no | The owner's cell number, E.164. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | The OAuth client from the Google Cloud console. |
+| `GOOGLE_REFRESH_TOKEN` | no | The refresh token shown once by `/google/callback`. |
+| `ACCESS_TEAM_DOMAIN` | no | `https://<team>.cloudflareaccess.com`. Without all three Access values, the Hub and its API refuse everyone (see "Owner API and the Hub"). |
+| `ACCESS_AUD` | no | The Access application's Application Audience (AUD) tag. |
+| `OWNER_EMAIL` | no | The one address that may use the Hub. Never in the repository. |
+| `WEBRTC_CREDENTIAL_ID` | no | The telephony credential the browser and the Android app call with. Without it, calling shows "not set up yet". |
+| `GOOGLE_SERVER_CLIENT_ID` | no | The Google OAuth client of type "Web application" made for the Android app's sign-in; its id is the `aud` of the app's Google ID tokens. Not the client Access uses, and not `GOOGLE_CLIENT_ID` (contacts and calendar). |
+| `GOOGLE_ANDROID_CLIENT_ID` | no | The Google OAuth client of type "Android" for package `dev.n8builds.commshub` and the signing certificate; its id is the token's `azp`. |
+| `BUSINESS_NUMBER` | no | The professional number in E.164 (`+1...`), shown on the app's outgoing calls. Never in the repository. |
+
+The required ones are listed in `wrangler.jsonc` under `secrets.required`, so a deploy fails while one is missing on the Worker.
+The optional ones are declared once in `src/optional-secrets.d.ts` and switch a feature on when set.
+In `../.env.pass` the optional names are commented out until their entries exist in pass, because `pass-env run` fails for every command when a listed entry is missing; uncomment each line after `pass-env set` (check with `pass-env check`).
+
+`scripts/worker-deploy-with-secrets.mjs` deploys with the secrets in one step.
+It refuses to run while a required secret is missing, or when its required list differs from `secrets.required`.
+It sends an optional secret only when it is set in pass.
+`wrangler deploy --secrets-file` keeps every secret that is not in the file: the Wrangler docs say "Existing secrets not included in the file are preserved from the previous version" and "Secrets are never deleted by a deployment".
+So an optional secret already set on the Worker (for example with `wrangler secret put`) is never removed by a deploy.
+To remove a secret, use `npx wrangler secret delete <NAME>`.
+
+### Bindings
+
+| Binding | What it is |
+| --- | --- |
+| `DB` | D1 database `comms-hub-calls`. |
+| `RECORDINGS` | R2 bucket `comms-hub-recordings` (90-day lifecycle rule on `recordings/`). |
+| `EMAIL` | Cloudflare Email Sending. |
+| `AI` | Workers AI, for voicemail transcripts. Used only while `VOICEMAIL_TRANSCRIPTION` is `on`; marked `remote` because Workers AI always runs on Cloudflare. |
+| `ASSETS` | The built Hub web app (`web/dist`). No setup. |
+| `CF_VERSION_METADATA` | The running Worker version, for the Hub's status screen. No setup. |
+| `AUTH_LIMITER` | Workers Rate Limiting for the Android app's sign-in, 10 a minute per client address. No setup. |
+
+The failover Worker has its own: `STATE` (KV namespace `comms-hub-failover-state`) and `EMAIL`.
+
+All Telnyx API calls live in `src/telnyx.ts`.
+Commands and lookups time out after five seconds, and a recording download after thirty.
+A recording larger than 50 MB is not copied.
 
 ## Run the checks
 
@@ -193,115 +960,172 @@ npm run typecheck
 npm run lint
 ```
 
-Tests run inside the Workers runtime with a local D1 database.
-They use a fake Telnyx API, so they need no network and no secrets.
+Tests run inside the Workers runtime with local D1 databases and R2, a fake Telnyx API, a fake Google and a fake Workers AI, so they need no network and no secrets.
+`vitest.config.ts` sets `remoteBindings: false`, so the `AI` binding never opens a connection to the Cloudflare account during tests.
+`test/seams.test.ts` drives whole calls across the three features (a call the owner answers, a call that falls through to the assistant, the tools on every route, the cron jobs).
 `npm run dev` starts the Worker locally on port 8790.
-After changing `wrangler.jsonc`, run `npm run types`.
 
-## Deploy and cut over
+## Deploy the whole batch
 
-These steps change live systems, so the reviewer runs them.
-Do them in this order.
+These steps change live systems, so the owner runs them, in this order.
+The Worker is already live with migrations 0001 and 0002; skip a step whose result already exists (each step says how to check).
 
-1. Check the diff of the Worker and of `scripts/telnyx-setup-routing.mjs`.
-2. Log in to Cloudflare with `npx wrangler login`.
-3. Create the database with `npx wrangler d1 create comms-hub-calls`.
-   Put the printed id into `database_id` in `wrangler.jsonc` and commit that change.
-4. Apply the schema with `npx wrangler d1 migrations apply comms-hub-calls --remote`.
-   This applies every migration that is not applied yet.
-5. Onboard the sending domain with `npx wrangler email sending enable <your domain>`.
-   Add the DNS records it prints, and wait until the domain is verified.
-6. Create the secrets in pass.
-   `TELNYX_API_KEY` already exists.
-   `pass-env set comms-hub/TELNYX_PUBLIC_KEY` stores the public key from Mission Control.
-   Set `ASSISTANT_ID`, `EMAIL_TO` and `EMAIL_FROM` the same way.
-   Generate `LINK_SECRET` and `HEALTH_TOKEN` with `pass-env generate`.
-7. Send each secret to the Worker, for example `pass-env pipe comms-hub/TELNYX_API_KEY -- npx wrangler secret put TELNYX_API_KEY`.
-   Repeat for the other six names.
-   Or deploy and send all secrets in one step with `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (this also does step 8).
-8. Deploy with `npx wrangler deploy`, and note the Worker's URL.
-9. Check the deployment.
-   `curl <url>/health` must print `ok`.
-   `curl -X POST <url>/telnyx/events` must return HTTP 401.
-10. Run the setup script, which changes the live number:
-    `pass-env run -- node scripts/telnyx-setup-routing.mjs <url> <last 4 digits>`.
-    Every line of its read-back must say `OK`.
-11. Place a test call from another phone, and talk to the assistant.
-    Hang up and wait a minute or two.
-    The summary email should arrive.
-12. Check the first rows with `npx wrangler d1 execute comms-hub-calls --remote --command "SELECT call_session_id, screening, route, fallback_reason, status, duration_secs, end_reason FROM calls ORDER BY received_at DESC LIMIT 5"`.
-    See exactly what Telnyx sent with `npx wrangler d1 execute comms-hub-calls --remote --command "SELECT event_type, payload_keys FROM events ORDER BY received_at DESC LIMIT 40"`.
-13. Watch the logs with `npx wrangler tail` during the test calls.
-14. To test the voicemail path end to end, temporarily set the `ASSISTANT_ID` secret to a made-up id and place a call.
-    The assistant fails to start, and the call must fall back to the greeting and the recording.
-    Put the real id back afterwards.
-
-### Deploying the guardrails to the running Worker
-
-The Worker is already live, so only the new parts are needed.
-The order matters, because the new code needs the new tables and secrets.
-
-1. Apply the migration: `npx wrangler d1 migrations apply comms-hub-calls --remote`.
-   Migration 0002 rebuilds the `calls` table.
-   The old code keeps working against the new table, so this step is safe to do first.
-2. Create the two new secrets in pass: `pass-env generate comms-hub/LINK_SECRET` and `pass-env generate comms-hub/HEALTH_TOKEN`.
-3. Deploy this Worker with its secrets: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs`.
-4. Check `curl <url>/health` prints `ok`.
-   Check that `curl <url>/health/deep` answers 401, and that the same request with the header `Authorization: Bearer <HEALTH_TOKEN>` answers `{"ok":true,...}`.
+1. Merge the batch and update the local copy: `git switch main && git pull`, then `cd worker && npm ci && npm test`.
+2. Log in: `npx wrangler whoami` (or `npx wrangler login`).
+3. Back up the database before its `calls` table is rebuilt: `npx wrangler d1 export comms-hub-calls --remote --output ~/backups/comms-hub-calls-before-batch.sql`, to a folder outside the repository.
+   Also note the current bookmark for a point-in-time restore: `npx wrangler d1 time-travel info comms-hub-calls`.
+4. Create the recordings bucket and its 90-day rule:
+   `npx wrangler r2 bucket create comms-hub-recordings`, then `npx wrangler r2 bucket lifecycle add comms-hub-recordings expire-recordings-90d recordings/ --expire-days 90`.
+   Check with `npx wrangler r2 bucket lifecycle list comms-hub-recordings`.
+5. Create the failover Worker's KV namespace (skip if `../failover/wrangler.jsonc` already has a real id): `npx wrangler kv namespace create comms-hub-failover-state`.
+6. Fill the placeholders and commit them: the printed KV id into `kv_namespaces[0].id` in `../failover/wrangler.jsonc`, and this Worker's address into `vars.MAIN_URL` there.
+   `database_id` in `wrangler.jsonc` is already the live database.
+7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (every one not applied yet, up to 0011, in order).
+   The running code keeps working against the new schema.
+   Check with `npx wrangler d1 migrations list comms-hub-calls --remote`: nothing left to apply.
+8. Switch voicemail transcripts on (the owner's decision): set `VOICEMAIL_TRANSCRIPTION` to `on` in `wrangler.jsonc` before deploying.
+   The code's default stays `off`, so a later deploy from a checkout where it is still `off` switches transcripts off again; keep the change for every deploy (see "Voicemail transcripts").
+   Then deploy this Worker with its secrets: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (from the repository root).
+   It prints the names it sends; `RING_MODE` is `off` and Google is not connected, so callers notice nothing new except the emails.
+9. Check it: `curl <url>/health` prints `ok`, `curl <url>/health/deep` answers 401, and the same request with `Authorization: Bearer <HEALTH_TOKEN>` answers `{"ok":true,...}` with `migrations`, `ring_config` and `transcription_config` true.
    Use your own copy of the token, and never paste it into a chat or a file.
-5. Deploy the failover Worker (see `../failover/README.md`).
-6. Run the setup script with the failover URL as its third argument: `pass-env run -- node scripts/telnyx-setup-routing.mjs <url> <last 4 digits> <failover url>`.
-   Every line of its read-back must say `OK`.
+10. Deploy the failover Worker: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs failover` (see `../failover/README.md`).
+11. Run the routing setup, which updates the insight schema (the flags, `caller_title`, `spoken_language` and English-only summaries), switches on the carrier's SHAKEN/STIR data and sets the failover webhook: `pass-env run -- node scripts/telnyx-setup-routing.mjs <url> <last 4 digits> <failover url>`.
+    Every line of its read-back must say `OK`.
+12. Test the emails, the call page and the recordings with real calls (below).
+13. Ringing the owner: run `pass-env run -- node scripts/telnyx-setup-calling.mjs` (every line `OK`), store `OWNER_CELL` (and later `APP_SIP_URI`) with `pass-env set comms-hub/OWNER_CELL`, uncomment its line in `../.env.pass`, and send it with `cd worker && pass-env pipe comms-hub/OWNER_CELL -- npx wrangler secret put OWNER_CELL`.
+    Set `RING_MODE` to `cell` in `wrangler.jsonc` (until the app is ready), deploy again (step 8), check `ring_config: true`, and run the ring tests below.
+14. Google: do the owner's one-time Google setup above, add the variables webhook, the two tools and the instruction text to the assistant, and run the Google tests below.
+    Deploying is not needed for Google: the secrets take effect when set.
 
-### Test each guardrail with a real call
+The setup scripts and their order: `telnyx-setup-routing.mjs` (step 11, after the Worker is live), `telnyx-setup-calling.mjs` (step 13, needs the application from step 11), `google-connect-link.mjs` (step 14, after the Google client secrets are on the Worker).
+
+## Roll back
+
+- The phone number straight to the assistant, bypassing this Worker: `pass-env run -- node scripts/telnyx-setup-receptionist.mjs <last 4 digits>`.
+- Stop ringing the owner: set `RING_MODE` to `off` (or `DND` to `on`) and deploy.
+- Stop Google: the features degrade on their own when the token is revoked at myaccount.google.com/permissions; `npx wrangler secret delete GOOGLE_REFRESH_TOKEN` stops every Google request.
+- The previous code: `npx wrangler rollback` (choose the version before this batch).
+  It keeps working against the new schema, because the migrations only add columns and tables and widen a CHECK; leave the migrations in place.
+- The database, only if the migrations themselves went wrong: `npx wrangler d1 time-travel restore comms-hub-calls --bookmark=<the bookmark from step 3>`.
+  This overwrites everything written since, so it is the last resort; the export from step 3 is the copy of the data from before the batch.
+- The spending limit: set both limits to a very high number and deploy.
+  The block list: `npx wrangler d1 execute comms-hub-calls --remote --command "DELETE FROM blocked_numbers"`.
+
+## Test with real calls
+
+Watch `npx wrangler tail` during the tests, and check the call row each time with `npx wrangler d1 execute comms-hub-calls --remote --command "SELECT route, answered_by, app_ring_secs, cell_ring_secs, status, duration_secs, end_reason FROM calls ORDER BY received_at DESC LIMIT 1"`.
+
+### Guardrails
 
 - Block list: make a link with `scripts/comms-block.mjs block <your test phone's number> <url>` and open it on your phone.
-  The page must ask to confirm, and nothing changes until you press the button.
-  Call from that phone.
-  The call must be rejected at once, and the assistant must never pick up.
-  `SELECT route FROM calls ORDER BY received_at DESC LIMIT 1` must say `blocked`.
-  Press "Unblock" on the result page, call again, and the assistant must answer.
-- Block link in the email: place a normal test call, talk to the assistant, hang up, and open the "Block this number" link in the summary email.
-- Spending limit: temporarily deploy with `DAILY_LIMIT_CENTS` set to `1` (or lower `MONTHLY_LIMIT_CENTS`), place one call to the assistant, then a second one.
-  The second call must hear the voicemail greeting, the call row must have `fallback_reason` `daily_limit`, and exactly one "daily spending limit reached" email must arrive, however many more calls you place.
+  The page must ask to confirm, and nothing changes until you press Block.
+  Call from that phone: the call must be rejected at once, and the row must say `blocked`.
+  Press Unblock on the result page, call again, and the assistant must answer.
+- Voicemail list: from a call email of your test phone, press Send to voicemail, then the button on the page.
+  Call from that phone: no phone of yours may ring, you must hear the voicemail greeting, and the row must say `voicemail` with `fallback_reason` `voicemail_list`.
+  Leave a message: the voicemail email must say "Voicemail: on your voicemail list" and offer "Let Hazel answer".
+  Press it, call again, and the assistant must answer.
+  Open "See your block and voicemail lists" from a result page: both lists, each number with its undo.
+- Spending limit: temporarily deploy with `DAILY_LIMIT_CENTS` set to `1`, place one call to the assistant, then a second one.
+  The second call must hear the voicemail greeting, the row must have `fallback_reason` `daily_limit`, and exactly one "daily spending limit reached" email must arrive.
   Put the real limit back and deploy again.
-- Deep health: remove one secret from the Worker (or call `/health/deep` without the token) and see the 503 or 401.
+- Deep health: call `/health/deep` without the token (401), and with it (200).
 
-### Roll back
+### Emails, call page and recordings
 
-`pass-env run -- node scripts/telnyx-setup-receptionist.mjs <last 4 digits>` points the number straight at the assistant again.
-The Worker can stay deployed.
+- Summary: call, talk to Hazel as a recruiter would (name, company, role, pay, a callback number), and hang up.
+  The email must open with the n8builds.dev icon and name, the outcome, length and cost in dollars, then the contact details once, the gist, the next step with Block and Send to voicemail, the facts given and what is missing, with a subject of about 70 characters at most.
+  Check it in Gmail on the phone in light and in dark mode: the icon must read on both.
+  Call and say nothing: the email must say "No one spoke".
+- Flags: call as a salesperson pitching a service: the subject must have the block prefix, the "Flagged" pills must show, and Block must be the red button inside Next step.
+  Run the routing setup first (step 11), or the insight has no flags.
+- Voicemail: temporarily set the `ASSISTANT_ID` secret to a made-up id, call, leave a message of a few seconds and hang up.
+  One voicemail email must arrive with the reason and Listen.
+  Hang up without speaking after the beep: no email.
+  Put the real id back.
+- Voicemail transcript (only with `VOICEMAIL_TRANSCRIPTION` `on`): leave a voicemail of about 20 seconds with a name and a callback number.
+  The email must arrive within a few seconds of hanging up, with "What they said" holding the words (or "not ready yet"), and the call page must show them.
+  `SELECT voicemail_transcript_status, voicemail_transcript_at FROM calls ORDER BY received_at DESC LIMIT 1` says `ready`; the log line `voicemail_transcribed` gives the time Whisper took (`ms`).
+  Leave a full 2-minute message once and check the email still came within a few seconds.
+- Another language (after the routing setup, step 11): call and leave a message in Spanish.
+  The summary email must be in English with "Spoken in Spanish, translated" under the gist, and the call page must show the same line and the transcript as spoken.
+- Daily list: set `CALL_EMAILS` to `daily` (and `DIGEST_TIME` a little ahead for the test) and deploy.
+  An ordinary call and a voicemail must send no email; a sales pitch must still email at once.
+  On the first cron run after `DIGEST_TIME`, one "Today's calls" email must list both calls (and the pitch), and no second one may come that day; `SELECT * FROM call_digests` shows the day with `sent_at` and `call_count`.
+  Put `DIGEST_TIME` back to the time you want.
+- Call page: press Read transcript, then go back and press Listen: the page opens on each section, outlined, and the audio plays and seeks.
+  Open the link with one character changed: a plain 403.
+- Recording copy: `SELECT call_session_id, size_bytes, stored_at, attempts, last_error FROM call_recordings ORDER BY created_at DESC LIMIT 5` shows the copies and any failure.
+- Hang up after the assistant stops: when Hazel ends the conversation, the line must drop within a second or two.
 
-To undo only the guardrails, deploy the previous version of the Worker with `npx wrangler rollback`.
-The new tables stay in the database, which does no harm, and migration 0002 does not need to be undone.
-To switch off the spending limit without a rollback, set both limits to a very high number and deploy.
-To empty the block list, run `npx wrangler d1 execute comms-hub-calls --remote --command "DELETE FROM blocked_numbers"`.
+### Ringing the owner
+
+1. With `RING_MODE` `cell`, call the professional number from another phone.
+   The caller must hear ringback, the cell must show the caller's number, answering must play the prompt, and pressing 1 must connect the two.
+   Hang up on the cell side: the caller's line must drop too.
+   The row must say `human`, `cell`, with `cell_ring_secs`, and no email may arrive.
+   Open its call page with `pass-env run -- node worker/scripts/call-link.mjs <session id> <url>` (or from the Hub app): "You answered on your cell" with the ring time.
+   If the cell shows nothing or the call fails at once, look for `ring_not_accepted` with `sip` 403 and set `CELL_CALLER_ID` to `line`.
+2. Call again, answer the cell and press 2: the cell must hang up and the caller must reach the assistant.
+   The summary email must show "Cell rang ..." in its meta line, and its length must not include the ringing.
+3. Call again and let the cell ring out: after `RING_CELL_SECS` the assistant must answer, and the carrier's voicemail must never pick up first.
+4. Call again, answer the cell and stay silent: after two prompts the cell must hang up and the assistant must answer.
+5. Call again and hang up the calling phone while the cell rings: the cell must stop ringing within a second or two, and nothing else may ring.
+6. With the app installed, set `RING_MODE` to `app_then_cell`, store `APP_SIP_URI` as in step 13, and answer in the app: connected at once, no prompt, the row says `app`.
+   Decline in the app: the cell must ring next.
+   With the app signed out or the phone off: the cell must ring after the app's ring time at most.
+7. Set `DND` to `on`: the assistant must answer at once.
+
+### Google contacts and calendar
+
+1. Open the connect link on the phone: Google's consent screen, then the token page with a Copy button.
+2. Within a quarter hour the cron job fills the contacts cache: the logs show `contacts_refresh` with `ok: true`.
+3. Call from a number in the owner's contacts: the assistant greets the caller by first name and does not ask for the name.
+   Call from a number that is not in the contacts: no name is used.
+4. Ask to meet: three times in words, matching the calendar.
+   Choose one and give an email address: a tentative event "HOLD: <name> (call)" appears, with no guests, and nobody gets an email.
+5. The summary email has the Proposed time panel with Confirm as its only filled button.
+   Open Confirm on the phone, press the button: the event becomes confirmed with the guest invited and a Meet link, and the page shows a green "Confirmed".
+   Repeat with Decline: the hold disappears.
+6. Call from a new number and give a name: the summary email has the quiet "Save contact (N8 Builds)" link; saving it creates the contact with the label, and the next call greets the caller by name.
+7. Leave a hold alone for `HOLD_EXPIRY_HOURS` (or set it to 1 for the test): the hold is deleted and one "Hold expired" email arrives with Call back.
+8. Say "interview" on a call: no time is offered, and the summary email has an "Interview request" panel.
+9. Ask for times three times (the third is refused in words), and ask for a second hold on the same call (refused).
+10. With `RING_MODE` on, answer a call yourself: the logs show no `/telnyx/variables` or tool request for that call.
 
 ## Not settled by the documentation
 
-- How long Telnyx keeps an unanswered inbound call waiting for the `answer` command.
-  The Worker answers within one request, and no waiting time is documented.
-- Whether the assistant answer path starts the assistant before the first ring is heard, and whether `call.conversation.start_failed` can arrive before `call.answered`.
-  If it does, the speak command fails and the event is retried.
-- Whether `call.recording.saved` echoes the `client_state` of `record_start`.
-  If it does not, the Worker looks up the stored route and call control id instead.
-- Whether a flagged call really carries `call_screening_result` on `call.initiated`, and in which form.
-  The stored payload field names will show it.
-- Which SIP response a rejected call gets for each `cause` is documented (`CALL_REJECTED` sends 603 Decline).
-  How a particular carrier shows it to the caller is not.
-- Whether the daily and monthly estimate matches the real invoice.
-  The rate in the variable is only the owner's figure, and the Worker cannot see Telnyx's invoice.
-- The insight webhook shape in Telnyx's OpenAPI (`call.conversation_insights.generated`, inside a `data` object) differs from the one in the project notes (`conversation_insight_result`).
-  The Worker accepts both.
+Telnyx:
+
+- Whether `shaken_stir_attestation` arrives on every inbound `call.initiated` once `shaken_stir_enabled` is on, and in which case (the schema's example is `A`; conversation metadata uses `a`); the Worker accepts either and shows "No verification sent" when it is missing. The stored payload field names in `events.payload_keys` show whether it arrives.
+- How long Telnyx keeps an unanswered inbound leg waiting, for the assistant's `answer` and while the owner's phones ring; the wait is bounded as above.
+- What the caller hears while their leg waits unanswered; the caller's own carrier normally plays ringback.
+- Whether `bridge` may be sent to a caller's leg that was never answered; Telnyx's own tutorial does it, and if a real call shows it refused, the leg is hung up and the caller gets the assistant.
+- Whether `client_state_update` works on an unanswered inbound leg; if not, it is logged (`ring_state_update_failed`) and D1 is used to cancel.
+- Whether a Dial to the app's SIP address needs `sip_uri_calling_preference` on its connection; the script sets `internal`.
+- Whether an unanswered outbound leg is billed, and the exact SIP causes for declined, unregistered and push-timeout cases; every cause is treated the same: next step.
+- Whether Telnyx fills `{{call_control_id}}` in `preset_body_fields`; if the placeholder arrives unfilled, the Worker answers 403 and no hold is made.
+- Whether `call.conversation.start_failed` can arrive before `call.answered`; if so, the speak command fails and the event is retried.
+- Whether `call.recording.saved` echoes the `client_state` of `record_start`; if not, the Worker uses the stored route.
+- Whether a flagged call carries `call_screening_result` on `call.initiated`, and in which form; the stored payload field names will show it.
+- Whether the download URLs from `GET /v2/recordings/{id}` need the API key; the Worker tries without a key first, then with it for a telnyx.com host that answered 401 or 403.
+- The shape of `messages` in `call.conversation.ended`; the Worker accepts `role`, `content` and `timestamp` and skips anything else.
+- Whether the Telnyx insight accepts the long `description` text in the schema; the setup script prints Telnyx's error if it is refused.
+- The insight webhook shape (`call.conversation_insights.generated` inside `data`, or `conversation_insight_result`); the Worker accepts both.
+- Whether the daily and monthly estimate matches the invoice; the rate is the owner's figure.
+
+Google:
+
+- Whether a tentative event counts as busy in free/busy; the Worker also treats its own pending holds as busy.
+- Whether `calendar.events.owned` allows patching an event it created; if the first Confirm fails with a permission error, change the scope in `src/google/oauth.ts` to `calendar.events` and connect again.
+- PKCE for a web application client: the Worker sends `code_challenge` with the client secret; if Google rejects the exchange, remove the PKCE fields in `src/google/oauth.ts` and `src/google/client.ts`.
+- The exact scope list of the People API contact group endpoints; this Worker uses `contacts` for reading and saving.
 
 ## Things to know
 
-- If the database is unavailable, the call is still answered and the whole flow still works.
+- If the database is unavailable, the call is still answered and the flow still works; ringing the owner is skipped.
 - If `ASSISTANT_ID` is missing, callers get the voicemail instead of silence.
-- If the Worker is down, Telnyx can send the event to the failover Worker instead (set by the setup script).
-  Without that, Telnyx cannot get a command back and the call fails.
-- If this Worker answers 5xx for an event (a retryable command failure), Telnyx also tries the failover URL.
-  That is how a call can bypass the block list or the spending limit when the Worker is failing, so those two failures are logged and answered with 200.
-  Voicemail commands that fail still answer 5xx.
-- The recording link in `calls.recording_url` expires after ten minutes (Telnyx documents this).
-  Fetch the recording from the Telnyx portal or API afterwards.
+- If this Worker answers 5xx for an event, Telnyx also tries the failover URL, which answers the call; that is why a failed block or a failed limit check answers 200.
+- The recording link in `calls.recording_url` expires after ten minutes; the audio is copied to R2 at once, so use the call page instead.
+- The Hub web app (branch `feat/hub-web-app`) reads the same tables and already knows the `human` route.

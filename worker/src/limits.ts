@@ -6,6 +6,8 @@
 // When the estimate for either period is at or over its limit, new calls go to voicemail instead.
 // This is an estimate from our own log, not Telnyx's invoice, and it fails open: see checkLimits.
 
+import { escapeHtml, footnote, formatLocalTime, panel, paragraph, shell, strip } from "./emailkit";
+
 export const TIME_ZONE = "America/Los_Angeles";
 export const DEFAULT_CENTS_PER_MINUTE = 5.7;
 export const DEFAULT_DAILY_LIMIT_CENTS = 300;
@@ -47,6 +49,8 @@ export function limitConfigValid(env: Pick<Env, "ASSISTANT_CENTS_PER_MINUTE" | "
 
 // -- Time zone --------------------------------------------------------------------------------
 
+const two = (n: number): string => String(n).padStart(2, "0");
+
 const formatter = new Intl.DateTimeFormat("en-US", {
   timeZone: TIME_ZONE,
   hourCycle: "h23",
@@ -58,7 +62,7 @@ const formatter = new Intl.DateTimeFormat("en-US", {
   second: "2-digit",
 });
 
-function localParts(ms: number): { year: number; month: number; day: number; asUtcMs: number } {
+function localParts(ms: number): { year: number; month: number; day: number; hour: number; minute: number; asUtcMs: number } {
   const get: Record<string, number> = {};
   for (const part of formatter.formatToParts(new Date(ms))) {
     if (part.type !== "literal") get[part.type] = Number(part.value);
@@ -66,7 +70,15 @@ function localParts(ms: number): { year: number; month: number; day: number; asU
   const year = get.year ?? 0;
   const month = get.month ?? 1;
   const day = get.day ?? 1;
-  return { year, month, day, asUtcMs: Date.UTC(year, month - 1, day, get.hour ?? 0, get.minute ?? 0, get.second ?? 0) };
+  const hour = get.hour ?? 0;
+  const minute = get.minute ?? 0;
+  return { year, month, day, hour, minute, asUtcMs: Date.UTC(year, month - 1, day, hour, minute, get.second ?? 0) };
+}
+
+/** The Los Angeles calendar day ("2026-12-08") and the minutes since its midnight on the wall clock. */
+export function localClock(now: Date): { dayKey: string; minutes: number } {
+  const { year, month, day, hour, minute } = localParts(now.getTime());
+  return { dayKey: `${year}-${two(month)}-${two(day)}`, minutes: hour * 60 + minute };
 }
 
 /** The UTC instant at which the given Los Angeles calendar day starts. */
@@ -86,8 +98,6 @@ export interface Periods {
   dayStartIso: string;
   monthStartIso: string;
 }
-
-const two = (n: number): string => String(n).padStart(2, "0");
 
 export function periodsAt(now: Date): Periods {
   const { year, month, day } = localParts(now.getTime());
@@ -157,25 +167,41 @@ export async function checkLimits(db: D1Database, config: LimitConfig, now: Date
 export interface AlertEmail {
   subject: string;
   text: string;
+  /** The same message as HTML, built with the email kit. */
+  html?: string;
 }
 
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 
-export function composeLimitEmail(kind: LimitKind, spend: PeriodSpend): AlertEmail {
+export function composeLimitEmail(kind: LimitKind, spend: PeriodSpend, now: Date = new Date()): AlertEmail {
   const label = kind === "daily" ? "daily" : "monthly";
   const until = kind === "daily" ? "midnight Pacific time tonight" : "the end of the month, Pacific time";
   const callWord = spend.calls === 1 ? "call" : "calls";
+  const subject = `Comms Hub: ${label} spending limit reached`;
+  const period = kind === "daily" ? "today" : "this month";
+  const setting = kind === "daily" ? "DAILY_LIMIT_CENTS" : "MONTHLY_LIMIT_CENTS";
+  const outcome = { text: `${label === "daily" ? "Daily" : "Monthly"} spending limit reached`, tone: "warn" as const };
+  // Plain words and dollars first; the setting's name last, for whoever changes it (there is no screen
+  // for it: it is a Worker setting, in cents).
+  const changeWords = `The ${label} limit is ${dollars(spend.limitCents)}. To raise or lower it, set ${setting} on the Worker (in cents, so ${dollars(spend.limitCents)} is ${Math.round(spend.limitCents)}) and deploy again.`;
+  const rows = [
+    strip({ line: null, time: formatLocalTime(now.toISOString()), outcome, meta: [`${dollars(spend.cents)} of ${dollars(spend.limitCents)} ${period}`, `${spend.calls} ${callWord}`] }),
+    paragraph(`Callers now get voicemail instead of the assistant until ${until}. Calls already in progress are not interrupted.`),
+    panel("To change the limit", escapeHtml(changeWords), "neutral"),
+    footnote(["The amount is an estimate from the call log, not Telnyx's invoice."]),
+  ].join("\n");
   return {
-    subject: `Comms Hub: ${label} spending limit reached`,
+    subject,
     text: [
       `The ${label} spending limit for the AI receptionist was reached.`,
-      `Estimated spending ${kind === "daily" ? "today" : "this month"}: ${dollars(spend.cents)} (limit ${dollars(spend.limitCents)}), across ${spend.calls} assistant ${callWord}.`,
+      `Estimated spending ${period}: ${dollars(spend.cents)} (limit ${dollars(spend.limitCents)}), across ${spend.calls} assistant ${callWord}.`,
       `Callers now get voicemail instead of the assistant until ${until}.`,
       "Calls already in progress are not interrupted.",
       "The amount is an estimate from the call log, not Telnyx's invoice.",
-      `To change the limit, edit ${kind === "daily" ? "DAILY_LIMIT_CENTS" : "MONTHLY_LIMIT_CENTS"} in the Worker's wrangler.jsonc and deploy again.`,
+      `To change the limit: ${changeWords}`,
       "",
     ].join("\n"),
+    html: shell(subject, `Callers get voicemail until ${until}. ${dollars(spend.cents)} of ${dollars(spend.limitCents)} ${period}.`, rows),
   };
 }
 

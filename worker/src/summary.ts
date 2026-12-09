@@ -1,6 +1,5 @@
-// Turns the insight payload into a plain, link-free summary email.
-
-import type { CallMatch } from "./calls";
+// Reads the insight webhook and cleans untrusted text. The model of a stored summary is in
+// summaryfields.ts, and the email itself in summaryemail.ts.
 
 export interface InsightEvent {
   conversationId: string;
@@ -83,51 +82,3 @@ export function clean(value: unknown, max = 600): string {
   return flat.length > max ? `${flat.slice(0, max - 3)}...` : flat;
 }
 
-function field(summary: Record<string, unknown>, key: string): string {
-  return clean(summary[key]);
-}
-
-export interface Email {
-  subject: string;
-  text: string;
-  html: string;
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-export function composeSummaryEmail(summary: Record<string, unknown>, match: CallMatch, blockUrl: string | null = null): Email {
-  const spam = summary.is_spam === true || String(summary.is_spam).toLowerCase() === "true";
-  const name = field(summary, "caller_name");
-  const number = match?.call.from_number ?? "";
-  const who = name || number || "unknown caller";
-  const reason = clean(summary.reason, 80);
-
-  const numberLine = !match || !number
-    ? "not known (the call could not be matched to a record)"
-    : match.how === "id"
-      ? number
-      : `${number} (matched by time, check it is the right call)`;
-
-  const rows: Array<[string, string]> = [
-    ["Caller", name || "not given"],
-    ["From number", numberLine],
-    ["Company", field(summary, "company") || "not given"],
-    ["Type of caller", field(summary, "caller_type") || "not given"],
-    ["Why they called", field(summary, "reason") || "not given"],
-    ["How to reach them", field(summary, "callback") || "not given"],
-    ["Good times to call", field(summary, "good_times") || "not given"],
-    ["Suggested next step", field(summary, "suggested_next_step") || "not given"],
-  ];
-  if (spam) rows.unshift(["Spam", "The assistant thinks this call was spam."]);
-
-  const subject = clean(`${spam ? "Possible spam - " : ""}Call from ${who}${reason ? `: ${reason}` : ""}`, 150);
-  const blockText = blockUrl ? `\nBlock this number: ${blockUrl}\n` : "";
-  const text = `${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}\n${blockText}`;
-  const blockHtml = blockUrl ? `<p style="font-family:sans-serif;font-size:15px"><a href="${escapeHtml(blockUrl)}">Block this number</a></p>` : "";
-  const html = `<table cellpadding="6" style="font-family:sans-serif;font-size:15px">${rows
-    .map(([k, v]) => `<tr><td valign="top"><b>${escapeHtml(k)}</b></td><td>${escapeHtml(v)}</td></tr>`)
-    .join("")}</table>${blockHtml}`;
-  return { subject, text, html };
-}

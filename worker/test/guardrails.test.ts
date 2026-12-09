@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeState, encodeState } from "../src/events";
-import { addBlock } from "../src/blocklist";
+import { addBlock, addVoicemail, listState, removeBlock, removeVoicemail } from "../src/blocklist";
+import { periodsAt } from "../src/limits";
 import { callEvent, FakeTelnyx, INITIATED, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type SentEmail, type TestKeys } from "./helpers";
 
 let keys: TestKeys;
@@ -11,12 +12,20 @@ let testEnv: Env;
 let worker: ReturnType<typeof makeWorker>;
 
 beforeEach(async () => {
+  // A fixed afternoon in Los Angeles: "today" and "this month" never change between seeding a call and
+  // checking the limits, whatever time the suite runs.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.UTC(2026, 11, 15, 22, 0));
   await resetDb();
   keys = await makeKeys();
   telnyx = new FakeTelnyx();
   sent = [];
   testEnv = makeEnv(keys, sent);
   worker = makeWorker(telnyx);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 async function send(event: unknown, e: Env = testEnv): Promise<Response> {
@@ -27,9 +36,13 @@ async function row(sessionId = "sess-1") {
   return env.DB.prepare("SELECT * FROM calls WHERE call_session_id = ?1").bind(sessionId).first<Record<string, unknown>>();
 }
 
-/** An answered assistant call that lasted `secs`, received `minutesAgo` minutes ago. */
+/**
+ * An answered assistant call that lasted `secs`, received `minutesAgo` minutes ago, but never before the
+ * start of today in Los Angeles: these calls belong to "today", also when the tests run just after midnight.
+ */
 async function seedAssistantCall(sessionId: string, secs: number | null, minutesAgo = 1, route = "assistant", answered = true) {
-  const at = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const now = Date.now();
+  const at = new Date(Math.max(now - minutesAgo * 60_000, Date.parse(periodsAt(new Date(now)).dayStartIso))).toISOString();
   await env.DB.prepare(
     `INSERT INTO calls (call_session_id, received_at, route, answered_at, duration_secs, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?2)`,
   )
@@ -86,6 +99,81 @@ describe("block list", () => {
     expect(res.status).toBe(200);
     expect(telnyx.actions()).toEqual(["answer"]);
     expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+  });
+});
+
+describe("voicemail list", () => {
+  // Ringing the owner first is on, so a listed number that skipped it shows the list also skips ringing.
+  const ringing = () => ({ ...makeEnv(keys, sent, {}, { RING_MODE: "cell", QUIET_START: "00:00", QUIET_END: "00:00" }), OWNER_CELL: "+15555550123" }) as Env;
+
+  it("answers a listed number with the voicemail greeting: no assistant, no ringing, reason voicemail_list", async () => {
+    await addVoicemail(env.DB, "+15555550100", "test");
+    const res = await send(callEvent("call.initiated", { ...INITIATED, call_control_id: "v3:cc-1", call_session_id: "sess-1", connection_id: "conn-1" }), ringing());
+    expect(res.status).toBe(200);
+    expect(telnyx.actions()).toEqual(["answer"]);
+    const answer = telnyx.last("answer");
+    expect(answer?.body.assistant).toBeUndefined();
+    expect(decodeState(answer?.body.client_state)).toEqual({ c: "v3:cc-1", s: "greeting" });
+    expect(await row()).toMatchObject({ route: "voicemail", fallback_reason: "voicemail_list" });
+  });
+
+  it("goes to voicemail whatever the spending, and sends no limit email", async () => {
+    await addVoicemail(env.DB, "+15555550100", null);
+    await seedAssistantCall("old", 53 * 60);
+    await send(callEvent("call.initiated", INITIATED));
+    expect((await row())?.fallback_reason).toBe("voicemail_list");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("loses to the block list: a number on both lists is rejected", async () => {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO blocked_numbers (number, created_at) VALUES ('+15555550100', 'x')"),
+      env.DB.prepare("INSERT INTO voicemail_numbers (number, created_at) VALUES ('+15555550100', 'x')"),
+    ]);
+    await send(callEvent("call.initiated", INITIATED));
+    expect(telnyx.actions()).toEqual(["reject"]);
+    expect((await row())?.route).toBe("blocked");
+  });
+
+  it("does not touch calls from other numbers", async () => {
+    await addVoicemail(env.DB, "+15555550123", null);
+    await send(callEvent("call.initiated", INITIATED));
+    expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+    expect((await row())?.route).toBe("assistant");
+  });
+
+  it("never stops a call when its table cannot be read: the call goes on as if the number were not listed", async () => {
+    // Every query works except the voicemail list's (as before migration 0008 is applied).
+    const real = env.DB;
+    const db = new Proxy(real, {
+      get(target, prop) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            if (sql.includes("voicemail_numbers")) throw new Error("no such table: voicemail_numbers");
+            return target.prepare(sql);
+          };
+        }
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const res = await send(callEvent("call.initiated", INITIATED), { ...testEnv, DB: db });
+    expect(res.status).toBe(200);
+    expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+    expect((await row())?.route).toBe("assistant");
+  });
+
+  it("moves a number between the lists: each one takes it off the other", async () => {
+    await addBlock(env.DB, "+15555550100", null);
+    await addVoicemail(env.DB, "+15555550100", null);
+    expect(await listState(env.DB, "+15555550100")).toEqual({ blocked: false, voicemail: true });
+    await addBlock(env.DB, "+15555550100", null);
+    expect(await listState(env.DB, "+15555550100")).toEqual({ blocked: true, voicemail: false });
+    await removeBlock(env.DB, "+15555550100");
+    await addVoicemail(env.DB, "+15555550100", null);
+    await removeVoicemail(env.DB, "+15555550100");
+    expect(await listState(env.DB, "+15555550100")).toEqual({ blocked: false, voicemail: false });
+    expect(await listState(env.DB, null)).toEqual({ blocked: false, voicemail: false });
   });
 });
 

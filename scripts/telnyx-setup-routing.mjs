@@ -10,8 +10,11 @@
 // What it does, in order:
 //   1. Creates or updates the Voice API (Call Control) application "N8 Builds Calls": webhook API version 2,
 //      every event sent to the Worker's /telnyx/events (Telnyx signs them; the Worker checks the signature),
-//      and, if a failover URL was given, the failover webhook.
-//   2. Creates or updates the insight "N8 Builds Call Summary" (a JSON schema for the owner's summary email).
+//      the carrier's SHAKEN/STIR data on inbound calls (inbound.shaken_stir_enabled), and, if a failover
+//      URL was given, the failover webhook.
+//   2. Creates or updates the insight "N8 Builds Call Summary" (a strict JSON schema for the owner's summary email and call page).
+//      Every field is written in English; spoken_language names the language the caller spoke, so the
+//      email and call page can say "Spoken in Spanish, translated".
 //   3. Creates or updates the insight group "N8 Builds Call Summaries" whose webhook is the Worker's /telnyx/insight,
 //      and puts the insight in it.
 //   4. Attaches the insight group to the assistant "N8 Builds Receptionist" (it must already exist).
@@ -95,6 +98,14 @@ const appBody = {
 };
 const apps = asList(await call("GET", "/call_control_applications?page[size]=250"));
 const existingApp = apps.find((a) => a.application_name === APP_NAME);
+// The carrier's STIR/SHAKEN verdict on each new inbound call (shaken_stir_attestation and
+// shaken_stir_validated on call.initiated), which the Worker stores and shows beside the caller's
+// number. The API reference (Update a call control application, CallControlApplicationInbound):
+// "shaken_stir_enabled: When enabled Telnyx will include Shaken/Stir data in the Webhook for new
+// inbound calls", default false. The other inbound settings already set are sent back unchanged.
+const currentApp = existingApp ? await call("GET", `/call_control_applications/${existingApp.id}`) : null;
+const keptInbound = Object.fromEntries(Object.entries(currentApp?.inbound ?? {}).filter(([, v]) => v !== null && v !== undefined));
+appBody.inbound = { ...keptInbound, shaken_stir_enabled: true };
 let appId;
 if (existingApp) {
   appId = existingApp.id;
@@ -107,42 +118,98 @@ if (existingApp) {
 }
 
 // 2. Insight: what the owner wants to know about each call.
+const str = (description) => ({ type: "string", description });
+// Telnyx accepts only a strict schema: additionalProperties false and every property listed in required.
+const insightProperties = {
+  caller_name: str('Who the caller said they are, or "not given".'),
+  caller_title: str(
+    'The caller\'s own job title, in English, as they said it (for example "Talent partner" or "Office manager"), or "not given". Not the job being discussed: that goes in role.',
+  ),
+  spoken_language: str(
+    'The language the caller mostly spoke, as its English name with a capital letter, for example "English", "Spanish" or "Vietnamese". "English" when the caller spoke English or said nothing.',
+  ),
+  caller_type: {
+    type: "string",
+    enum: ["recruiter", "client", "meetup_contact", "collaborator", "personal", "sales", "robocall_or_scam", "other"],
+    description:
+      "recruiter: a recruiter or agency about a job. client: someone who wants to hire the owner or buy work. meetup_contact: someone from a meetup or event. collaborator: someone proposing to work together. personal: a friend or family. sales: a vendor selling something. robocall_or_scam: an automated call, a recorded message or an obvious scam. other: anything else.",
+  },
+  organization: str("The caller's own company or agency, as said. \"not given\" if they named none. Never invent one."),
+  hiring_company: str('For recruiters: the company that is hiring, if named. "not given" if unnamed or not a recruiter call.'),
+  role: str('The job or role discussed, as said. "not given" if none.'),
+  work_arrangement: str('One of: remote, hybrid, on site, not given.'),
+  employment_type: str('One of: full-time, part-time, contract, not given.'),
+  pay_mentioned: str('Pay or rate as said, or "not given".'),
+  gist: str("One or two sentences: why they called, stated factually."),
+  wants: str('What the caller asked for or wants from the owner, or "not given".'),
+  good_times: str('When they said they can be reached, or "not given".'),
+  callback: str('Phone number and/or email exactly as the caller gave it, or "not given".'),
+  email_given: str('An email address the caller gave, exactly as said, or "not given".'),
+  missing: {
+    type: "array",
+    items: { type: "string" },
+    description: "Short phrases naming important things the caller did not provide, such as a callback number, the company or the pay. Empty if nothing important is missing.",
+  },
+  suggested_next_step: str("One concrete action for the owner."),
+  is_spam: { type: "boolean", description: "True only for automated robocalls, recorded messages and obvious scams." },
+  flags: {
+    type: "array",
+    items: {
+      type: "string",
+      enum: [
+        "sales_pitch",
+        "robocall",
+        "refused_to_identify",
+        "abusive",
+        "off_topic",
+        "unintelligible",
+        "silent",
+        "wrong_number",
+        "legal_or_official",
+        "crisis",
+        "possible_ai_caller",
+        "recording_objection",
+        "deletion_request",
+        "asked_for_private_details",
+        "claimed_authority_or_urgency",
+        "asked_about_codes",
+      ],
+    },
+    description:
+      "Flags for what actually happened in the call; an empty array is normal. sales_pitch: the caller tried to sell something. robocall: an automated or recorded call. refused_to_identify: the caller was asked who they are and would not say. abusive: the caller used insults, threats or harassment. off_topic: the caller kept asking about things unrelated to leaving a message. unintelligible: the assistant could not understand the caller. silent: the caller said nothing. wrong_number: the caller said they dialed the wrong number. legal_or_official: the caller said they are from a court, law enforcement, a government agency or a law firm. crisis: the caller described an emergency or said they are in distress. possible_ai_caller: the caller appeared to be another AI or automated agent. recording_objection: the caller objected to being recorded. deletion_request: the caller asked for their data or the call to be deleted. asked_for_private_details: the caller asked for personal or private information about the owner or others. claimed_authority_or_urgency: the caller claimed authority or urgency without giving a way to check it. asked_about_codes: the caller asked about verification codes, passwords or PINs.",
+  },
+  ended_by: {
+    type: "string",
+    enum: ["message_taken", "assistant_ended_early", "caller_hung_up", "timed_out"],
+    description:
+      "message_taken: the caller left a message and the call ended normally. assistant_ended_early: the assistant ended the call by rule before a message was taken. caller_hung_up: the caller hung up without finishing. timed_out: the call ended because of the time limit or silence.",
+  },
+};
 const insightBody = {
   name: INSIGHT_NAME,
   instructions: [
     "Summarize this phone call for the owner, Nathan Watkins, who could not take it.",
     "The caller spoke with his AI receptionist.",
-    "Be factual and brief; use only what the caller actually said.",
+    "Describe the call factually and briefly, using only what the caller actually said.",
+    "Write every field in English, whatever language the caller spoke: translate what they said faithfully, and keep names, company names, phone numbers and email addresses exactly as given.",
+    "Set spoken_language to the language the caller mostly spoke, as its English name.",
+    "Never judge whether the caller is legitimate or a good lead.",
     'If something was not said, write "not given" instead of guessing.',
+    "Never invent an organization, a company, a role or a job title.",
     "Write the callback field exactly as the caller gave it (phone number, email, or both).",
-    "Set is_spam to true only for robocalls, scams, or unsolicited automated sales calls.",
+    "Set is_spam to true only for automated robocalls, recorded messages and obvious scams.",
+    "A human who is vague, brief or gives little detail is NOT spam.",
+    "Set flags only for what actually happened in the call, using the one-line definitions in the flags field; an empty flags array is normal and most calls have none.",
+    "Do not set a flag because the caller was vague, brief or unusual; a vague human is not spam and gets no flag.",
+    "Set ended_by to how the call ended.",
+    "List in missing the important things the caller did not provide.",
+    "Give one concrete suggested next step.",
   ].join(" "),
   json_schema: {
     type: "object",
     additionalProperties: false,
-    properties: {
-      caller_name: { type: "string", description: "Who the caller said they are." },
-      company: { type: "string", description: "Their company or organization." },
-      caller_type: {
-        type: "string",
-        enum: ["recruiter", "potential_client", "vendor_or_sales", "colleague_or_friend", "other"],
-      },
-      reason: { type: "string", description: "Why they called, in one or two sentences." },
-      callback: { type: "string", description: "How to reach them, as given." },
-      good_times: { type: "string", description: "When they said they can be reached." },
-      suggested_next_step: { type: "string", description: "The most sensible next action for the owner." },
-      is_spam: { type: "boolean" },
-    },
-    required: [
-      "caller_name",
-      "company",
-      "caller_type",
-      "reason",
-      "callback",
-      "good_times",
-      "suggested_next_step",
-      "is_spam",
-    ],
+    properties: insightProperties,
+    required: Object.keys(insightProperties),
   },
 };
 const insights = asList(await call("GET", "/ai/conversations/insights?page[size]=50"));
@@ -215,6 +282,7 @@ if (failoverUrl) {
 }
 check("Application webhook API version", String(appAfter.webhook_api_version) === "2", String(appAfter.webhook_api_version));
 check("Application active", appAfter.active !== false);
+check("Application inbound SHAKEN/STIR data", appAfter.inbound?.shaken_stir_enabled === true, String(appAfter.inbound?.shaken_stir_enabled ?? "missing"));
 
 const groupAfter = await call("GET", `/ai/conversations/insight-groups/${groupId}`);
 check("Insight group webhook", groupAfter.webhook === insightUrl, groupAfter.webhook ?? "missing");

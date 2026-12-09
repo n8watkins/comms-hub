@@ -4,6 +4,19 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-30",
   "observability": { "enabled": true, "head_sampling_rate": 1 },
+  // The Hub web app (worker/web), built before every `wrangler dev` and `wrangler deploy`.
+  "build": { "command": "npm --prefix web run build", "watch_dir": "web/src" },
+  // Workers Static Assets. Every request reaches the Worker first (its own routes, the /api, and the
+  // app's HTML with its security headers, see src/api/shell.ts), except the hashed files in /assets/,
+  // which are served directly. `binding` lets the Worker read the built files.
+  "assets": {
+    "directory": "./web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "run_worker_first": ["/*", "!/assets/*"]
+  },
+  // Lets GET /api/status say which Worker version is running.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "d1_databases": [
     {
       "binding": "DB",
@@ -13,16 +26,118 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Call recordings are copied here (audio kept 90 days by a lifecycle rule, see README).
+  "r2_buckets": [
+    {
+      "binding": "RECORDINGS",
+      // Create it first: `wrangler r2 bucket create comms-hub-recordings` (see README).
+      "bucket_name": "comms-hub-recordings"
+    }
+  ],
   "send_email": [{ "name": "EMAIL" }],
-  // Spending guardrail (plain values, not secrets). The Worker estimates what assistant calls cost
-  // from its own call history; Telnyx's invoice is the truth. Amounts are US cents, per call day or
-  // month in the America/Los_Angeles time zone. Values are strings because wrangler vars are text.
+  // Workers AI, for voicemail transcripts. The binding alone costs nothing: the Worker only calls it
+  // when VOICEMAIL_TRANSCRIPTION is "on" (see README, "Voicemail transcripts").
+  "ai": { "binding": "AI", "remote": true },
+  // Limits the Android app's sign-in (POST /api/auth/google) to 10 attempts a minute per client address.
+  // Workers Rate Limiting needs no setup; the namespace id only has to be unique in the account.
+  "ratelimits": [
+    {
+      "name": "AUTH_LIMITER",
+      "namespace_id": "4721",
+      "simple": { "limit": 10, "period": 60 }
+    }
+  ],
+  // Plain values, not secrets; every one is listed in the README under "Configuration". Values are
+  // strings because wrangler vars are text. A missing or unusable value falls back to its default.
   "vars": {
+    // What the emails and the call page call the assistant. Change it here when the assistant is renamed.
+    "ASSISTANT_NAME": "Hazel",
+    // Spending guardrail. The Worker estimates what assistant calls cost from its own call history;
+    // Telnyx's invoice is the truth. Amounts are US cents, per day or month in America/Los_Angeles.
     "ASSISTANT_CENTS_PER_MINUTE": "5.7",
     "DAILY_LIMIT_CENTS": "300",
-    "MONTHLY_LIMIT_CENTS": "2500"
+    "MONTHLY_LIMIT_CENTS": "2500",
+    // Human-first routing (see README, "Ringing the owner first"). `off` keeps today's behavior:
+    // every call goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first.
+    "RING_MODE": "cell",
+    // Voicemail transcripts with Workers AI (Whisper): `on` writes what the caller said under each
+    // voicemail in the email and on the call page. It costs money once the daily free Workers AI
+    // allowance is used up (see README, "Voicemail transcripts"). Switched on by the owner on 2026-12-08.
+    "VOICEMAIL_TRANSCRIPTION": "on",
+    // How the owner hears about calls (see README, "Daily list of calls"). `each`: one email per
+    // assistant call and per voicemail, as before. `daily`: one "Today's calls" email a day at DIGEST_TIME;
+    // only flagged calls (block-worthy, crisis or official) still email at once. `both`: each email and
+    // the daily list. Anything else is `each`.
+    "CALL_EMAILS": "each",
+    // When the daily list goes out, America/Los_Angeles, 24-hour HH:MM (`daily` and `both` only).
+    "DIGEST_TIME": "18:00",
+    // Seconds each phone rings (5 to 45).
+    "RING_APP_SECS": "15",
+    "RING_CELL_SECS": "20",
+    // No ringing between these times, America/Los_Angeles (24-hour HH:MM; equal values mean never quiet).
+    "QUIET_START": "21:00",
+    "QUIET_END": "08:00",
+    // `on` skips ringing at all times.
+    "DND": "off",
+    // Caller id on the cell: `caller` (the caller's own number) or `line` (the professional number).
+    "CELL_CALLER_ID": "caller",
+    // Voice of "Press 1 to accept". Empty means the receptionist's voice.
+    "RING_PROMPT_VOICE": "",
+    // Google Contacts: the labels that mean something. Personal contacts are treated simply by the assistant.
+    // "N8 Builds" is also the label "Save contact" puts on new contacts. TechForPros is a business label.
+    "LABEL_PERSONAL": "Personal",
+    "LABEL_N8BUILDS": "N8 Builds",
+    "LABEL_TECHFORPROS": "TechForPros",
+    // The cache is refreshed by the cron job when it is older than CONTACTS_REFRESH_HOURS. A call only
+    // asks Google when the cache is older than CONTACTS_STALE_HOURS, and then waits at most the budget.
+    "CONTACTS_REFRESH_HOURS": "6",
+    "CONTACTS_STALE_HOURS": "24",
+    "CONTACTS_LOOKUP_BUDGET_MS": "800",
+    // Meeting rules for find_times. Clock times are 24 hour, days are 1 (Monday) to 7 (Sunday).
+    "OWNER_FIRST_NAME": "Nathan",
+    "MEETING_TIME_ZONE": "America/Los_Angeles",
+    "CALL_WINDOW_START": "08:00",
+    "CALL_WINDOW_END": "12:00",
+    "IN_PERSON_WINDOW_START": "17:00",
+    "IN_PERSON_WINDOW_END": "20:00",
+    "MEETING_DAYS": "1,2,3,4,5",
+    "MEETING_MINUTES": "30",
+    "MEETING_BUFFER_MINUTES": "15",
+    // The first day offered is this many days after today (1 = tomorrow).
+    "MEETING_EARLIEST_DAYS_AHEAD": "1",
+    // Only times up to this many days from today are offered or held.
+    "MEETING_HORIZON_DAYS": "14",
+    // Limits the Worker enforces however the assistant is talked to: lookups per call, holds per call,
+    // pending holds per caller number, and pending holds in total.
+    "FIND_TIMES_MAX_PER_CALL": "2",
+    "HOLD_MAX_PER_CALL": "1",
+    "HOLD_MAX_PER_NUMBER": "2",
+    "HOLD_MAX_PENDING": "5",
+    // A hold the owner does not confirm or decline is deleted after this many hours.
+    "HOLD_EXPIRY_HOURS": "24",
+    "GOOGLE_CALENDAR_ID": "primary",
+    // The Hub web app's address (https://..., no trailing slash needed). When set, every email and the
+    // call page link "Open in call history" to the call there; empty means the emails link the signed
+    // call page instead.
+    "HUB_URL": "https://hub.n8builds.workers.dev",
+    // This Worker's own address (https://...). Only the cron job needs it, because it has no request to
+    // learn it from: the "Hold expired" email then shows the brand icon and links the call page. Empty
+    // means that email has a text-only brand and links the call only through HUB_URL.
+    "WORKER_URL": "https://comms-hub-calls.n8builds.workers.dev"
   },
+  // Every 15 minutes, one run of every scheduled job (src/scheduled.ts): expire unanswered holds, and
+  // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS, and send the daily list of calls
+  // once a day at DIGEST_TIME (CALL_EMAILS daily or both).
+  "triggers": { "crons": ["*/15 * * * *"] },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
+  // Optional secrets are not listed here (a listed one would make every deploy fail until it is set):
+  // APP_SIP_URI and OWNER_CELL (ringing the owner first), GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and
+  // GOOGLE_REFRESH_TOKEN (Google contacts and calendar). They are declared in src/optional-secrets.d.ts.
+  // The Hub and its API add more (see README, "Owner API and the Hub"): ACCESS_TEAM_DOMAIN, ACCESS_AUD
+  // and OWNER_EMAIL (the Hub and its API refuse everyone until all three are set), WEBRTC_CREDENTIAL_ID
+  // (calling shows "not set up yet" without it), and for the Android app GOOGLE_SERVER_CLIENT_ID,
+  // GOOGLE_ANDROID_CLIENT_ID (its sign-in is refused until both and OWNER_EMAIL are set) and
+  // BUSINESS_NUMBER (the number its outgoing calls show).
   "secrets": {
     "required": [
       "TELNYX_PUBLIC_KEY",

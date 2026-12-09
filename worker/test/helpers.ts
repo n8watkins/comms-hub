@@ -68,6 +68,8 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     DND: "off",
     CELL_CALLER_ID: "caller",
     RING_PROMPT_VOICE: "",
+    // No Hub address unless a test sets one, whatever the live value in wrangler.jsonc is.
+    HUB_URL: "",
     // Lets every request through; the sign-in tests pass a counting one.
     AUTH_LIMITER: { limit: () => Promise.resolve({ success: true }) },
     ...vars,

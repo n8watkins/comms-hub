@@ -119,7 +119,7 @@
     // The Hub web app's address (https://..., no trailing slash needed). When set, every email and the
     // call page link "Open in call history" to the call there; empty means the emails link the signed
     // call page instead.
-    "HUB_URL": "",
+    "HUB_URL": "https://hub.n8builds.workers.dev",
     // This Worker's own address (https://...). Only the cron job needs it, because it has no request to
     // learn it from: the "Hold expired" email then shows the brand icon and links the call page. Empty
     // means that email has a text-only brand and links the call only through HUB_URL.

@@ -53,6 +53,32 @@ class HubResponsesTest {
     }
 
     @Test
+    fun `reads the one-time nonce only in the shape the server issues`() {
+        val nonce = "N".repeat(43)
+        assertEquals(nonce, HubResponses.nonce("""{"nonce":"$nonce","expiresAt":"2030-03-17T17:46:40.000Z"}"""))
+        assertNull(HubResponses.nonce("""{"nonce":"short"}"""))
+        assertNull(HubResponses.nonce("""{"nonce":"${"N".repeat(44)}"}"""))
+        assertNull(HubResponses.nonce("""{"nonce":"${"N".repeat(42)} "}"""))
+        assertNull(HubResponses.nonce("""{"nonce":42}"""))
+        assertNull(HubResponses.nonce("""{}"""))
+        assertNull(HubResponses.nonce("[]"))
+        assertNull(HubResponses.nonce(null))
+    }
+
+    @Test
+    fun `nonce refusals are shown with the server's sentence, and a busy server is a retry`() {
+        assertEquals(
+            HubError.Refused("google_nonce_invalid", "Try again."),
+            HubResponses.error(401, err("google_nonce_invalid", "Try again.")),
+        )
+        assertEquals(
+            HubError.Refused("google_nonce_expired", "Too slow."),
+            HubResponses.error(401, err("google_nonce_expired", "Too slow.")),
+        )
+        assertEquals(HubError.Unreachable, HubResponses.error(503, err("unavailable")))
+    }
+
+    @Test
     fun `reads a calling token and its expiry`() {
         val token = HubResponses.callingToken("""{"token":"aaa.bbb.ccc","expiresAt":"2030-03-17T17:46:40.000Z"}""", nowMillis = 0)!!
         assertEquals("aaa.bbb.ccc", token.token)

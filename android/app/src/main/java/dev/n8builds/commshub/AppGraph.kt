@@ -139,9 +139,13 @@ class AppGraph(private val context: Context) {
         if (BuildConfig.HUB_URL.isEmpty() || BuildConfig.GOOGLE_SERVER_CLIENT_ID.isEmpty()) {
             return SignInProblem.NotSetUp(context.getString(R.string.sign_in_error_build_not_set_up))
         }
-        // Ask the server first, so the person is not sent to Google only to fail afterwards.
-        (api.ping() as? HubResult.Failed)?.let { return SignInProblem.from(it.error) }
-        val google = google.signIn(activityContext)
+        // Ask the server first, so the person is not sent to Google only to fail afterwards. The one-time nonce
+        // it hands out goes into Google's ID request, so the token that comes back can be used once only.
+        val nonce = when (val answer = api.signInNonce()) {
+            is HubResult.Failed -> return SignInProblem.from(answer.error)
+            is HubResult.Ok -> answer.value
+        }
+        val google = google.signIn(activityContext, nonce)
         SignInProblem.from(google)?.let { return it }
         val idToken = (google as GoogleSignInResult.Token).idToken
         return when (val answer = api.signInWithGoogle(idToken, deviceName())) {

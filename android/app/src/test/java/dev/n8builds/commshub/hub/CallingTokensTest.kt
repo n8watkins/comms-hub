@@ -19,7 +19,7 @@ class CallingTokensTest {
     private class FakeApi : HubApi {
         val answers = ArrayDeque<HubResult<CallingToken>>()
         var calls = 0
-        override suspend fun ping(): HubResult<Unit> = HubResult.Ok(Unit)
+        override suspend fun signInNonce(): HubResult<String> = error("not used")
         override suspend fun signInWithGoogle(idToken: String, deviceName: String): HubResult<SignInAnswer> = error("not used")
         override suspend fun callingToken(session: AppSession): HubResult<CallingToken> {
             calls++

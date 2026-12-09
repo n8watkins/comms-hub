@@ -48,8 +48,11 @@ data class SignInAnswer(val session: AppSession, val callingConfigured: Boolean)
 
 /** The few calls the app makes to the Comms Hub server (worker/README.md, "Owner API"). */
 interface HubApi {
-    /** Checks that the server answers at all, before the user is sent to Google. */
-    suspend fun ping(): HubResult<Unit>
+    /**
+     * A one-time nonce for the next Google sign-in (`GET /api/auth/google`). Asking for it also checks that the
+     * server answers and is set up, before the user is sent to Google.
+     */
+    suspend fun signInNonce(): HubResult<String>
 
     suspend fun signInWithGoogle(idToken: String, deviceName: String): HubResult<SignInAnswer>
 
@@ -99,6 +102,10 @@ object HubResponses {
         )
     }
 
+    /** The nonce of a `GET /api/auth/google` answer, when it has the shape the server issues. */
+    fun nonce(body: String?): String? =
+        parse(body)?.stringOrNull("nonce")?.takeIf { NONCE.matches(it) }
+
     fun callingToken(body: String?, nowMillis: Long): CallingToken? {
         val root = parse(body) ?: return null
         val token = root.stringOrNull("token")?.takeIf { it.isNotBlank() && it.length <= 8192 } ?: return null
@@ -129,7 +136,8 @@ object HubResponses {
         get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
     private val TOKEN = Regex("^chd_[A-Za-z0-9_-]{43}$")
-    private val E164 = Regex("^\\+[1-9]\\d{6,14}$")
+    private val NONCE = Regex("^[A-Za-z0-9_-]{43}$")
+    private val E164 =Regex("^\\+[1-9]\\d{6,14}$")
     const val FALLBACK_LIFETIME_MILLIS = 60 * 60 * 1000L
 }
 
@@ -145,12 +153,8 @@ class HttpHubApi(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : HubApi {
 
-    override suspend fun ping(): HubResult<Unit> =
-        when (val result = request("GET", "/health", session = null, body = null) { _, _ -> Unit }) {
-            is HubResult.Ok -> result
-            // Any answer short of a server error means the server can be reached.
-            is HubResult.Failed -> if (result.error is HubError.Refused || result.error == HubError.SessionRevoked) HubResult.Ok(Unit) else result
-        }
+    override suspend fun signInNonce(): HubResult<String> =
+        request("GET", "/api/auth/google", session = null, body = null) { _, body -> HubResponses.nonce(body) }
 
     override suspend fun signInWithGoogle(idToken: String, deviceName: String): HubResult<SignInAnswer> =
         request("POST", "/api/auth/google", session = null, body = HubResponses.json(mapOf("idToken" to idToken, "deviceName" to deviceName))) { _, body ->

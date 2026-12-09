@@ -42,8 +42,9 @@ sealed interface GoogleSignInResult {
  */
 class GoogleSignIn(private val serverClientId: String) {
 
-    suspend fun signIn(activityContext: Context): GoogleSignInResult {
-        val option = GetSignInWithGoogleOption.Builder(serverClientId = serverClientId).build()
+    /** [nonce] is the server's one-time nonce; Google copies it into the ID token's `nonce` claim. */
+    suspend fun signIn(activityContext: Context, nonce: String): GoogleSignInResult {
+        val option = GetSignInWithGoogleOption.Builder(serverClientId = serverClientId).setNonce(nonce).build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
         return try {
             val credential = CredentialManager.create(activityContext).getCredential(activityContext, request).credential

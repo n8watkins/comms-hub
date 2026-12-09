@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Badge
@@ -72,12 +73,16 @@ fun HomeScreen(
     onOpenSetup: () -> Unit,
     onReturnToCall: () -> Unit,
     snackbarHostState: SnackbarHostState,
+    onOpenCalls: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.app_name)) },
                 actions = {
+                    IconButton(onClick = onOpenCalls) {
+                        Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.history_open))
+                    }
                     IconButton(onClick = onOpenSetup) {
                         BadgedBox(badge = { if (setupItemsMissing > 0) Badge() }) {
                             Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.setup_title))

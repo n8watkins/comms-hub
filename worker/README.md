@@ -297,90 +297,24 @@ They are step 11 of the deploy order below.
 If a token is revoked or expires, `find_times` says the owner will get back to the caller, and the log shows `invalid_grant`.
 Open a new connect link to get a new token.
 
-### What to add to the assistant (not applied by any script)
+### What the assistant is configured with
 
-Add these to the assistant "N8 Builds Receptionist" in Telnyx.
+`scripts/telnyx-setup-receptionist.mjs` applies all of this to the assistant "N8 Builds Receptionist" from `assistant/receptionist.json` and `assistant/receptionist-instructions.md`, and reads it back (every line must say `OK`).
+Run it only on purpose: it changes the live assistant.
 
-Dynamic variables webhook (assistant settings):
+- `dynamic_variables_webhook_url`: this Worker's `/telnyx/variables`, with `dynamic_variables_webhook_timeout_ms` set to 2500.
+  Telnyx signs this webhook like every other, and the Worker checks it.
+  The default time allowed is 1.5 seconds and the most is 10; the Worker normally answers from its cache in a few milliseconds and waits at most `CONTACTS_LOOKUP_BUDGET_MS` for Google, so 2500 leaves room.
+- `dynamic_variables`: the caller card names with the default shown, so a failed lookup never shows `{{name}}` to the caller.
+  They are strings, like the Worker's own answers: `caller_known` ("false"), `first_name` ("unknown"), `full_name` ("unknown"), `organization` ("unknown"), `email_on_file` ("false"), `is_personal` ("false"), `has_called_before` ("false"), `last_call_date` ("unknown"), `caller_id_match_is_probable` ("true").
+- Two webhook tools, `find_times` (`/telnyx/tools/find-times`) and `hold_time` (`/telnyx/tools/hold-time`), next to the hangup tool.
+  `timeout_ms` sits beside `type` (Telnyx ignores it inside `webhook`).
+  `preset_body_fields` is documented for webhook tools: "Body fields supplied by the assistant configuration rather than by the model. They are never advertised in the tool definition, so the LLM can neither see nor set them."
+- The instruction text is the section "The caller card and meeting times" in `assistant/receptionist-instructions.md`.
 
-```json
-{
-  "dynamic_variables_webhook_url": "https://<your worker address>/telnyx/variables",
-  "dynamic_variables_webhook_timeout_ms": 2500
-}
-```
-
-Telnyx signs this webhook like every other, and the Worker checks it.
-The default time allowed is 1.5 seconds and the most is 10; the Worker normally answers from its cache in a few milliseconds and waits at most `CONTACTS_LOOKUP_BUDGET_MS` for Google, so 2500 leaves room.
-Declare these variable names on the assistant with the default shown, so a failed lookup never shows `{{name}}` to the caller:
-`caller_known` (false), `first_name` (unknown), `full_name` (unknown), `organization` (unknown), `email_on_file` (false), `is_personal` (false), `has_called_before` (false), `last_call_date` (unknown), `caller_id_match_is_probable` (true).
-
-The two webhook tools (add to the assistant's `tools`).
-`preset_body_fields` is documented for webhook tools: "Body fields supplied by the assistant configuration rather than by the model. They are never advertised in the tool definition, so the LLM can neither see nor set them."
-
-```json
-[
-  {
-    "type": "webhook",
-    "timeout_ms": 8000,
-    "webhook": {
-      "name": "find_times",
-      "description": "Look up open times on Nathan's calendar. Use only when the caller asks to arrange a call or a meeting. Returns up to three times to read out. At most two lookups per call.",
-      "url": "https://<your worker address>/telnyx/tools/find-times",
-      "method": "POST",
-      "body_parameters": {
-        "type": "object",
-        "properties": {
-          "kind": { "type": "string", "enum": ["call", "in_person"], "description": "A phone or video call, or meeting in person." },
-          "preferred_day": { "type": "string", "description": "Optional. A date as YYYY-MM-DD, or a weekday name, if the caller named a day." }
-        },
-        "required": ["kind"]
-      },
-      "preset_body_fields": { "call_control_id": "{{call_control_id}}" }
-    }
-  },
-  {
-    "type": "webhook",
-    "timeout_ms": 10000,
-    "webhook": {
-      "name": "hold_time",
-      "description": "Pencil in one of the times find_times returned, after the caller chose it. This is a hold for Nathan to confirm, not a booking. One hold per call. Never use it for an interview.",
-      "url": "https://<your worker address>/telnyx/tools/hold-time",
-      "method": "POST",
-      "body_parameters": {
-        "type": "object",
-        "properties": {
-          "kind": { "type": "string", "enum": ["call", "in_person"] },
-          "start": { "type": "string", "description": "The start value of the chosen time, exactly as find_times returned it." },
-          "caller_name": { "type": "string", "description": "The caller's name." },
-          "reason": { "type": "string", "description": "What the meeting is about, in a few words." },
-          "email": { "type": "string", "description": "Only when email_on_file is false: the address the caller spelled out, as one word like name@example.com." }
-        },
-        "required": ["kind", "start", "caller_name", "reason"]
-      },
-      "preset_body_fields": { "call_control_id": "{{call_control_id}}" }
-    }
-  }
-]
-```
-
+The Worker address in the config is the public one in `wrangler.jsonc`; change it there too if the Worker ever moves.
 The body of a tool call is the flat arguments object.
-Every answer is `{ "status": ..., "say": "..." }`, plus `slots` for `find_times`; the assistant should read `say` aloud and use `status` (`need_email`, `need_slot`, `limit`, `interview`, `unavailable`, `held`) to decide what to do next.
-
-Suggested instruction text:
-
-```text
-Use the caller variables like this.
-If caller_known is true, greet the caller by {{first_name}} and do not ask for details we already have (name, organization). Say "I think this is {{first_name}}" if unsure, because caller ID can be wrong, and never treat it as proof of who they are.
-If is_personal is true, keep it simple and friendly, skip the business questions, and take a message.
-If has_called_before is true you may say they called before on {{last_call_date}}, but you do not know what was said and must not guess.
-Offer times only when the caller asks to meet or talk with Nathan. Use find_times, read out only what it returns, and let the caller choose.
-Then use hold_time with the exact start value of the chosen time. It is only a hold: say Nathan will confirm.
-If email_on_file is true, do not ask for an email address. Never read out, spell or confirm an email address; at most say "the email we have on file".
-If email_on_file is false, ask the caller to spell their email address once, and read it back letter by letter to check.
-If a tool says it cannot do something, say what it tells you and offer to take a message. Do not try again with a different time or a different tool.
-For an interview, never offer times. Say Nathan arranges interviews himself.
-```
+Every answer is `{ "status": ..., "say": "..." }`, plus `slots` for `find_times`; the assistant reads `say` aloud and uses `status` (`need_email`, `need_slot`, `limit`, `interview`, `unavailable`, `held`) to decide what to do next.
 
 ## What the owner reads
 

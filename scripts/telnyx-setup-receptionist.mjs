@@ -67,6 +67,33 @@ console.log(`  model: ${assistant.model}`);
 console.log(`  voice: ${assistant.voice_settings?.voice}`);
 console.log(`  recording: ${JSON.stringify(assistant.telephony_settings?.recording_settings)}`);
 
+// Read back the caller card and calendar settings: what Telnyx stored must equal what the config asked for.
+const problems = [];
+function expectEqual(label, got, want) {
+  const same = JSON.stringify(got ?? null) === JSON.stringify(want ?? null);
+  console.log(`  ${label}: ${same ? "OK" : "MISMATCH"}`);
+  if (!same) problems.push(label);
+}
+expectEqual("dynamic variables webhook", assistant.dynamic_variables_webhook_url, definition.dynamic_variables_webhook_url);
+expectEqual("dynamic variables timeout", assistant.dynamic_variables_webhook_timeout_ms, definition.dynamic_variables_webhook_timeout_ms);
+expectEqual("dynamic variable defaults", assistant.dynamic_variables, definition.dynamic_variables);
+const storedTools = assistant.tools ?? [];
+for (const want of definition.tools) {
+  const name = want.webhook?.name ?? want.type;
+  const got = storedTools.find((t) => t.type === want.type && (t.webhook?.name ?? t.type) === name);
+  expectEqual(`tool ${name} present`, Boolean(got), true);
+  if (want.type === "webhook") {
+    expectEqual(`tool ${name} url`, got?.webhook?.url, want.webhook.url);
+    expectEqual(`tool ${name} timeout_ms`, got?.timeout_ms, want.timeout_ms);
+    expectEqual(`tool ${name} preset_body_fields`, got?.webhook?.preset_body_fields, want.webhook.preset_body_fields);
+    expectEqual(`tool ${name} body_parameters`, got?.webhook?.body_parameters, want.webhook.body_parameters);
+  }
+}
+if (problems.length > 0) {
+  console.error(`Telnyx did not store: ${problems.join(", ")}`);
+  process.exit(1);
+}
+
 const appId = assistant.telephony_settings?.default_texml_app_id;
 console.log(`  call app id: ${appId ?? "MISSING"}`);
 if (noAssign) process.exit(0);

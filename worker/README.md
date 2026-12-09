@@ -637,15 +637,21 @@ There are two ways in, and no other.
 
 The app signs in with the owner's Google account, the same account the browser uses through Access, and never asks for a Telnyx credential.
 
-1. The app runs Credential Manager's "Sign in with Google" and gets a Google ID token issued for `GOOGLE_SERVER_CLIENT_ID`.
-2. It sends `POST /api/auth/google` with `{idToken, deviceName}`, once.
-3. The Worker checks the token in `src/google-signin.ts`: an RS256 signature against Google's keys at `https://www.googleapis.com/oauth2/v3/certs` (cached, refreshed for an unknown key id), the issuer `accounts.google.com` or `https://accounts.google.com`, the audience `GOOGLE_SERVER_CLIENT_ID`, the authorized party (`azp`) `GOOGLE_ANDROID_CLIENT_ID`, the expiry with one minute of tolerance, `email_verified`, and the email, which must equal `OWNER_EMAIL`.
+1. The app asks `GET /api/auth/google` for a one-time nonce: `{nonce, expiresAt}`.
+   The nonce is 32 random bytes, valid for five minutes and for one sign-in, and stored only as a SHA-256 hash (`google_nonces`, migration 0012).
+   At most 200 unexpired nonces exist at once, and the route shares the sign-in's rate limit.
+2. The app runs Credential Manager's "Sign in with Google" with that nonce (`setNonce`), so Google puts it in the ID token's `nonce` claim, and gets a token issued for `GOOGLE_SERVER_CLIENT_ID`.
+3. It sends `POST /api/auth/google` with `{idToken, deviceName}`, once.
+4. The Worker checks the token in `src/google-signin.ts`: an RS256 signature against Google's keys at `https://www.googleapis.com/oauth2/v3/certs` (cached, refreshed for an unknown key id), the issuer `accounts.google.com` or `https://accounts.google.com`, the audience `GOOGLE_SERVER_CLIENT_ID`, the authorized party (`azp`) `GOOGLE_ANDROID_CLIENT_ID`, the expiry with one minute of tolerance, `email_verified`, and the email, which must equal `OWNER_EMAIL`.
    The owner check is the browser's own (`readOwnerEmail` and `isOwnerEmail` in `src/access.ts`), so both apps follow one identity rule.
-4. When it passes, the Worker creates a device token named after the phone and answers `{session: {token, device: {id, name}}, account: {email}, businessNumber, assistantName, calling: {configured}}`.
+   Last, the token's `nonce` claim must be one the Worker issued and has not used: the nonce is deleted in the same statement that finds it, so a captured token cannot be replayed.
+   A token with no nonce, an unknown or already used one gets 401 `google_nonce_invalid`, an expired one 401 `google_nonce_expired`.
+   A token that fails any earlier check does not use its nonce up.
+5. When it passes, the Worker creates a device token named after the phone and answers `{session: {token, device: {id, name}}, account: {email}, businessNumber, assistantName, calling: {configured}}`.
    The app keeps the token in its Keystore-encrypted storage.
-5. Whenever the app needs to register with Telnyx (opening, coming back online, woken by a call push, declining a pushed call), it asks `POST /api/calling/token` with its device token for a Telnyx login token (valid 24 hours) and logs the Telnyx SDK in with it.
+6. Whenever the app needs to register with Telnyx (opening, coming back online, woken by a call push, declining a pushed call), it asks `POST /api/calling/token` with its device token for a Telnyx login token (valid 24 hours) and logs the Telnyx SDK in with it.
    It may keep that login token until shortly before it expires; it never holds the SIP password.
-6. Sign-out in the app calls `DELETE /api/devices/<its id>`, which deletes the session at once.
+7. Sign-out in the app calls `DELETE /api/devices/<its id>`, which deletes the session at once.
    The owner can also remove the phone from the Hub (Settings, Devices).
 
 What keeps this path from weakening the browser's:
@@ -675,7 +681,8 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 
 | Route | Answer |
 | --- | --- |
-| `POST /api/auth/google` | The Android app's sign-in, the one route that needs no session. Body `{idToken, deviceName?}`. 201 with a new device token; see "Google sign-in for the Android app". |
+| `GET /api/auth/google` | A one-time nonce for the app's next sign-in (no session needed). 200 `{nonce, expiresAt}`; see "Google sign-in for the Android app". |
+| `POST /api/auth/google` | The Android app's sign-in, the one route that needs no session. Body `{idToken, deviceName?}`; the token must carry the nonce from the GET. 201 with a new device token; see "Google sign-in for the Android app". |
 | `GET /api/session` | `{signedInAs, assistantName, calling: {configured}, businessNumber}`. `signedInAs` is `{kind: "access", email}` or `{kind: "device", id, name}`. `businessNumber` is `BUSINESS_NUMBER` in E.164, or null. |
 | `GET /api/calls?filter=&cursor=&limit=` | `{calls: CallListItem[], nextCursor}`, newest first, 30 per page by default (at most 100). |
 | `GET /api/calls/<id>` | `{call: CallDetail}`, or 404. |
@@ -912,6 +919,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0009_voicemail_transcript.sql` | Adds `calls.voicemail_transcript`, `voicemail_transcript_status` (`pending`, `ready`, `empty` or `failed`) and `voicemail_transcript_at`, all NULL while voicemail transcripts are off. |
 | `0010_call_seen.sql` | Adds `calls.seen_at` (when the owner first opened the call in the Hub) and sets it to `received_at` for every call already stored, so the history does not open as all new. |
 | `0011_call_digests.sql` | `call_digests` (one row per Los Angeles day: the claim, when the daily list was sent, its window and how many calls it held); changes nothing else. |
+| `0012_google_nonces.sql` | Adds `google_nonces` (hash and expiry of the one-time nonces for the app's Google sign-in). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.

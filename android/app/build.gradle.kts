@@ -106,8 +106,8 @@ android {
         applicationId = appId
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
 
         // Phones only: the calling engine ships one native library per chip type, and the two
         // emulator ones (x86, x86_64) would make the app file about twice as large.

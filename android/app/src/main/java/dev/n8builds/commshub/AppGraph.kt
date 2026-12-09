@@ -30,7 +30,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The app's objects, created once per process, and the rules that tie them together.
@@ -193,6 +195,22 @@ class AppGraph(private val context: Context) {
         session.connect()
     }
 
+    /**
+     * For an outgoing call: waits for the socket login (starting it if the app was idle or
+     * the last try failed). The home screen shows "ready" from push alone, so a quick tap
+     * can come before the login finishes. Returns whether the phone is connected.
+     */
+    suspend fun awaitConnected(): Boolean {
+        when (session.status.value) {
+            RegistrationStatus.Connected, RegistrationStatus.Connecting -> Unit
+            else -> reconnect()
+        }
+        val settled = withTimeoutOrNull(CONNECT_WAIT_MS) {
+            session.status.first { it == RegistrationStatus.Connected || it is RegistrationStatus.Offline }
+        }
+        return settled == RegistrationStatus.Connected
+    }
+
     private fun connectIfSignedIn() {
         if (sessionStore.load() == null) return
         if (session.isConnectedOrConnecting || callController.state.value != null) return
@@ -238,5 +256,6 @@ class AppGraph(private val context: Context) {
 
     private companion object {
         const val TAG = "AppGraph"
+        const val CONNECT_WAIT_MS = 15_000L
     }
 }

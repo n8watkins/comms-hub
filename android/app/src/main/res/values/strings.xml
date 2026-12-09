@@ -31,10 +31,11 @@
     <!-- Status line -->
     <string name="status_connected">Ready for calls on %1$s</string>
     <string name="status_connected_no_number">Ready for incoming calls. No business number is set for calling out.</string>
-    <string name="status_connecting">Connecting to Telnyx…</string>
+    <string name="status_ready_hint">Calls ring even when the app is closed.</string>
+    <string name="status_no_push">Calls will not ring when the app is closed. Push is not set up on this phone.</string>
+    <string name="status_notifications_off">Calls cannot ring. Notifications are turned off for this app.</string>
     <string name="status_offline">Offline: %1$s</string>
-    <string name="status_idle">Not connected</string>
-    <string name="status_retry">Retry</string>
+        <string name="status_retry">Retry</string>
 
     <!-- Home -->
     <string name="home_dial_hint">Enter a number</string>

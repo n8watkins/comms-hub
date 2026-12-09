@@ -3,6 +3,7 @@ package dev.n8builds.commshub.ui.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -24,26 +25,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.phone.PhoneNumbers
-import dev.n8builds.commshub.telnyx.RegistrationStatus
 import dev.n8builds.commshub.ui.theme.LocalCallColors
 
-/** "Connected", "Connecting" or "Offline and why", with a colored dot. */
+/** "Ready for calls", or the plain reason the phone would not ring, with a colored dot. */
 @Composable
 fun StatusLine(
-    status: RegistrationStatus,
+    status: HomeStatus,
     callerIdNumber: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalCallColors.current
     val (dot, text) = when (status) {
-        RegistrationStatus.Connected -> colors.connected to (
+        HomeStatus.Ready -> colors.connected to (
             callerIdNumber?.let { stringResource(R.string.status_connected, PhoneNumbers.formatForDisplay(it)) }
                 ?: stringResource(R.string.status_connected_no_number)
             )
-        RegistrationStatus.Connecting -> colors.connecting to stringResource(R.string.status_connecting)
-        is RegistrationStatus.Offline -> colors.offline to stringResource(R.string.status_offline, status.reason)
-        RegistrationStatus.Idle -> MaterialTheme.colorScheme.outline to stringResource(R.string.status_idle)
+        is HomeStatus.Offline -> colors.offline to stringResource(R.string.status_offline, status.reason)
+        is HomeStatus.Blocked -> colors.offline to stringResource(
+            when (status.blocker) {
+                RingBlocker.NO_PUSH -> R.string.status_no_push
+                RingBlocker.NOTIFICATIONS_OFF -> R.string.status_notifications_off
+            },
+        )
     }
     Row(
         modifier = modifier
@@ -54,15 +58,23 @@ fun StatusLine(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Dot(dot)
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (status is RegistrationStatus.Offline || status == RegistrationStatus.Idle) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (status == HomeStatus.Ready) {
+                Text(
+                    text = stringResource(R.string.status_ready_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (status is HomeStatus.Offline) {
             TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.status_retry))
             }

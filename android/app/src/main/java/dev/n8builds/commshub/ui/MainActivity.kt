@@ -30,9 +30,11 @@ import dev.n8builds.commshub.CommsHubApp
 import dev.n8builds.commshub.call.CallController
 import dev.n8builds.commshub.system.DeviceReadiness
 import dev.n8builds.commshub.system.Fix
+import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
 import dev.n8builds.commshub.ui.call.CallActivity
 import dev.n8builds.commshub.ui.home.HomeScreen
+import dev.n8builds.commshub.ui.home.HomeStatusResolver
 import dev.n8builds.commshub.ui.home.rememberSnackbarHostState
 import dev.n8builds.commshub.ui.setup.SetupScreen
 import dev.n8builds.commshub.ui.signin.SignInScreen
@@ -91,12 +93,20 @@ class MainActivity : ComponentActivity() {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { requirements = readiness.check() }
 
         fun placeCall() {
-            when (val result = graph.callController.placeCall(dialed)) {
-                CallController.PlaceCallResult.Started -> {
-                    dialed = ""
-                    startActivity(Intent(this, CallActivity::class.java))
+            scope.launch {
+                // The home screen can show "ready" while the socket login is still running;
+                // an outgoing call waits for it (and starts it if the app was idle).
+                if (!graph.awaitConnected()) {
+                    snackbar.showSnackbar("Not connected to Telnyx yet")
+                    return@launch
                 }
-                is CallController.PlaceCallResult.Refused -> scope.launch { snackbar.showSnackbar(result.reason) }
+                when (val result = graph.callController.placeCall(dialed)) {
+                    CallController.PlaceCallResult.Started -> {
+                        dialed = ""
+                        startActivity(Intent(this@MainActivity, CallActivity::class.java))
+                    }
+                    is CallController.PlaceCallResult.Refused -> snackbar.showSnackbar(result.reason)
+                }
             }
         }
 
@@ -138,8 +148,14 @@ class MainActivity : ComponentActivity() {
             )
         } else {
             val missing = requirements.count { !it.satisfied && !it.optional } + if (BuildConfig.PUSH_CONFIGURED) 0 else 1
+            val homeStatus = HomeStatusResolver.resolve(
+                registration = status,
+                pushConfigured = BuildConfig.PUSH_CONFIGURED,
+                hasPushToken = !graph.sessionStore.fcmToken.isNullOrEmpty(),
+                notificationsAllowed = requirements.firstOrNull { it.requirement == Requirement.NOTIFICATIONS }?.satisfied ?: true,
+            )
             HomeScreen(
-                status = status,
+                status = homeStatus,
                 callerIdNumber = graph.sessionStore.load()?.businessNumber,
                 activeCall = call,
                 setupItemsMissing = missing,

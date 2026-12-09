@@ -51,7 +51,6 @@ import dev.n8builds.commshub.R
 import dev.n8builds.commshub.call.CallSession
 import dev.n8builds.commshub.call.CallText
 import dev.n8builds.commshub.phone.PhoneNumbers
-import dev.n8builds.commshub.telnyx.RegistrationStatus
 import dev.n8builds.commshub.ui.components.Dialpad
 import dev.n8builds.commshub.ui.theme.LocalCallColors
 
@@ -62,7 +61,7 @@ import dev.n8builds.commshub.ui.theme.LocalCallColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    status: RegistrationStatus,
+    status: HomeStatus,
     callerIdNumber: String?,
     activeCall: CallSession?,
     setupItemsMissing: Int,

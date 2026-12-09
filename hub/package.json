@@ -1,0 +1,13 @@
+{
+  "name": "comms-hub-hub-address",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "^4.169.0"
+  }
+}

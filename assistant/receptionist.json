@@ -2,7 +2,9 @@
   "name": "N8 Builds Receptionist",
   "model": "zai-org/GLM-5.3-Flash",
   "greeting": "Hi, you've reached Nathan Watkins. I'm Hazel, his AI assistant, on a recorded line. How can I help?",
-  "enabled_features": ["telephony"],
+  "enabled_features": [
+    "telephony"
+  ],
   "voice_settings": {
     "voice": "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877",
     "voice_speed": 1.2
@@ -31,6 +33,99 @@
       "hangup": {
         "description": "End the call after the message is confirmed and you have said goodbye."
       }
+    },
+    {
+      "type": "webhook",
+      "timeout_ms": 8000,
+      "webhook": {
+        "name": "find_times",
+        "description": "Look up open times on Nathan's calendar. Use only when the caller asks to arrange a call or a meeting. Returns up to three times to read out. At most two lookups per call.",
+        "url": "https://comms-hub-calls.n8builds.workers.dev/telnyx/tools/find-times",
+        "method": "POST",
+        "body_parameters": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "call",
+                "in_person"
+              ],
+              "description": "A phone or video call, or meeting in person."
+            },
+            "preferred_day": {
+              "type": "string",
+              "description": "Optional. A date as YYYY-MM-DD, or a weekday name, if the caller named a day."
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        "preset_body_fields": {
+          "call_control_id": "{{call_control_id}}"
+        }
+      }
+    },
+    {
+      "type": "webhook",
+      "timeout_ms": 10000,
+      "webhook": {
+        "name": "hold_time",
+        "description": "Pencil in one of the times find_times returned, after the caller chose it. This is a hold for Nathan to confirm, not a booking. One hold per call. Never use it for an interview.",
+        "url": "https://comms-hub-calls.n8builds.workers.dev/telnyx/tools/hold-time",
+        "method": "POST",
+        "body_parameters": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "call",
+                "in_person"
+              ]
+            },
+            "start": {
+              "type": "string",
+              "description": "The start value of the chosen time, exactly as find_times returned it."
+            },
+            "caller_name": {
+              "type": "string",
+              "description": "The caller's name."
+            },
+            "reason": {
+              "type": "string",
+              "description": "What the meeting is about, in a few words."
+            },
+            "email": {
+              "type": "string",
+              "description": "Only when email_on_file is false: the address the caller spelled out, as one word like name@example.com."
+            }
+          },
+          "required": [
+            "kind",
+            "start",
+            "caller_name",
+            "reason"
+          ]
+        },
+        "preset_body_fields": {
+          "call_control_id": "{{call_control_id}}"
+        }
+      }
     }
-  ]
+  ],
+  "dynamic_variables_webhook_url": "https://comms-hub-calls.n8builds.workers.dev/telnyx/variables",
+  "dynamic_variables_webhook_timeout_ms": 2500,
+  "dynamic_variables": {
+    "caller_known": "false",
+    "first_name": "unknown",
+    "full_name": "unknown",
+    "organization": "unknown",
+    "email_on_file": "false",
+    "is_personal": "false",
+    "has_called_before": "false",
+    "last_call_date": "unknown",
+    "caller_id_match_is_probable": "true"
+  }
 }

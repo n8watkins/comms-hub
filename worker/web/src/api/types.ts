@@ -173,6 +173,16 @@ export interface Device {
   current: boolean;
 }
 
+/** The newest Android app build (GET /api/app/latest). */
+export interface AppBuild {
+  versionCode: number;
+  versionName: string;
+  sizeBytes: number;
+  sha256: string;
+  notes: string;
+  publishedAt: string;
+}
+
 export interface CallingToken {
   token: string;
   expiresAt: string;

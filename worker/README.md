@@ -636,6 +636,8 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/voicemail-list` | `{numbers: [{number, note, createdAt, lastCallAt, calls}]}`: numbers sent straight to voicemail. |
 | `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
 | `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
+| `GET /api/app/latest` | The newest Android app build: `{versionCode, versionName, sizeBytes, sha256, notes, publishedAt}`, or 404 `{"error": "no_build"}` when none is published. See "App builds". |
+| `GET`, `HEAD /api/app/download/<versionCode>` | The APK from R2 (`application/vnd.android.package-archive`, `Content-Length`, `Content-Disposition: attachment; filename="comms-hub-<versionName>.apk"`), with range requests. 404 for an unknown version. |
 
 Filters: `all`, `missed` (the voicemail route, with or without a message), `voicemail` (with a recording), `assistant`, `human` (answered by the owner, once the human-first routing is deployed), `blocked`, `flagged` (any flag in `insight_flags`).
 The cursor is opaque; it encodes the last row's time and id, so pages never repeat or skip a call.
@@ -758,6 +760,42 @@ Playwright runs on a phone, a phone held sideways (844 by 390) and a desktop; `e
 4. Check that `curl <workers.dev url>/health` prints `ok` and `curl -i <workers.dev url>/api/calls` answers 401.
 5. Set up Access as above, then the four optional secrets.
 
+### App builds
+
+The owner installs the Android app directly, not from a store, so new builds are kept here and the app and the Hub fetch the newest one.
+Both routes need a session like every other `/api` route: the app's device token, or the Hub's Access login.
+Without one they answer 401.
+
+- Files: the R2 bucket `comms-hub-app-builds` (binding `APP_BUILDS`), one object per build, `builds/<versionCode>.apk`.
+- Descriptions: the D1 table `app_builds` (migration 0013).
+  D1 was chosen over KV because every other small record this Worker keeps is a D1 row, the newest build is one indexed `ORDER BY version_code DESC` query, and a build is inserted in one statement after its file is uploaded, so a build is never advertised before its file exists.
+- Routes: `GET /api/app/latest` and `GET`/`HEAD /api/app/download/<versionCode>` (see "Routes"), in `src/api/appbuilds.ts`.
+  Download answers range requests, so an interrupted download can resume.
+- The Hub: Settings, "Get the app" (`/settings/app`) shows the newest version, size in MB, date and notes, and one Download button.
+  The browser's own Access session covers the download link, so it works from the phone browser.
+- Publishing: `node scripts/publish-app-build.mjs <apk> [--notes "text"] [--dry-run]` from the repository root.
+  It reads versionCode and versionName from the APK with `aapt2 dump badging` (newest `build-tools` under `ANDROID_HOME`, or `~/.local/share/android/sdk`; it stops with a clear message when `aapt2` is missing), refuses a versionCode that is not higher than the newest published one, uploads the APK, then inserts the row.
+  Afterwards it prints which builds beyond the newest 3 would be removed.
+  It removes nothing; delete those objects and rows by hand once you are sure (`npx wrangler r2 object delete comms-hub-app-builds/builds/<code>.apk --remote`, then `DELETE FROM app_builds WHERE version_code = <code>`).
+  The script handles no secrets: wrangler uses the Cloudflare login it already has.
+
+Go live, run by the owner, in this order (the bucket must exist before a deploy that binds it, and the migration before the deploy because the deep health check probes the new table):
+
+1. `cd worker && npx wrangler r2 bucket create comms-hub-app-builds`
+2. `npx wrangler d1 migrations apply comms-hub-calls --remote`
+3. `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (from the repository root)
+4. Check: `curl -i <workers.dev url>/api/app/latest` answers 401, and `curl <workers.dev url>/health/deep` with the health token has `migrations` true.
+5. `node scripts/publish-app-build.mjs <path to the APK> --dry-run`, then the same without `--dry-run` and with `--notes "..."`.
+6. Open the Hub on the phone, Settings, Get the app: the version shows and Download fetches the APK.
+
+Cost: nothing new while the owner stays inside R2's free allowance.
+Cloudflare's R2 pricing page (https://developers.cloudflare.com/r2/pricing/, read 2026-12-09) lists a monthly free tier on Standard storage of 10 GB-month storage, 1 million Class A operations and 10 million Class B operations, and free egress.
+Three builds of about 100 MB are 0.3 GB, a publish is a handful of Class A operations, and each download is one Class B read.
+It would only cost money beyond 10 GB stored (then $0.015 per GB-month), 1 million writes a month, or 10 million reads a month (then $4.50 and $0.36 per million), none of which one owner and one phone come near.
+The bucket must stay Standard storage, because Infrequent Access has no free tier.
+The free allowance is shared with the recordings bucket (call audio, kept 90 days), which also counts against the 10 GB.
+`wrangler r2 object put` uploads in one request, which suits an APK of this size; a build of several hundred MB would need a multipart upload instead.
+
 ### Test with real accounts
 
 - Open the Hub's hostname on the phone: Access asks for the sign-in, then the calls appear, the same as in the emails.
@@ -854,6 +892,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0010_call_seen.sql` | Adds `calls.seen_at` (when the owner first opened the call in the Hub) and sets it to `received_at` for every call already stored, so the history does not open as all new. |
 | `0011_call_digests.sql` | `call_digests` (one row per Los Angeles day: the claim, when the daily list was sent, its window and how many calls it held); changes nothing else. |
 | `0012_google_nonces.sql` | Adds `google_nonces` (hash and expiry of the one-time nonces for the app's Google sign-in). |
+| `0013_app_builds.sql` | Adds `app_builds` (one row per published Android build: versionCode, versionName, size, SHA-256, notes, time, R2 key). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -938,6 +977,7 @@ To remove a secret, use `npx wrangler secret delete <NAME>`.
 | --- | --- |
 | `DB` | D1 database `comms-hub-calls`. |
 | `RECORDINGS` | R2 bucket `comms-hub-recordings` (90-day lifecycle rule on `recordings/`). |
+| `APP_BUILDS` | R2 bucket `comms-hub-app-builds`: the Android app's APKs (`builds/<versionCode>.apk`). See "App builds". |
 | `EMAIL` | Cloudflare Email Sending. |
 | `AI` | Workers AI, for voicemail transcripts. Used only while `VOICEMAIL_TRANSCRIPTION` is `on`; marked `remote` because Workers AI always runs on Cloudflare. |
 | `ASSETS` | The built Hub web app (`web/dist`). No setup. |

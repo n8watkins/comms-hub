@@ -104,6 +104,19 @@ export const fakeApi: Api = {
     state.devices = state.devices.filter((d) => d.id !== id);
     return wait(undefined);
   },
+  // The preview has no real build; this one is made up and its download button says so.
+  latestBuild: () =>
+    demo === "empty"
+      ? wait(null)
+      : wait({
+          versionCode: 3,
+          versionName: "0.1.2",
+          sizeBytes: 98_353_896,
+          sha256: "0".repeat(64),
+          notes: "Rings faster when the app is closed.",
+          publishedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+        }),
+  appDownloadUrl: () => "#hub-settings-app",
   callingToken: () => Promise.reject(new ApiError(503, "calling_not_configured", "The preview does not place real calls.")),
   bookings: () =>
     wait(

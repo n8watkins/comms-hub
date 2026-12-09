@@ -30,6 +30,7 @@ export type IconName =
   | "chevron"
   | "plus"
   | "device"
+  | "download"
   | "signOut"
   | "backspace"
   | "line"
@@ -160,6 +161,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="7" y="2.5" width="10" height="19" rx="2.2" />
       <path d="M11 18.5h2" />
+    </>
+  ),
+  download: (
+    <>
+      <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" />
+      <path d="M5 19.5h14" />
     </>
   ),
   signOut: (

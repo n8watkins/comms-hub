@@ -9,7 +9,7 @@ import { clearCache, useResource } from "../app/data";
 import { useCalling, useHub } from "../app/hub";
 import type { DemoEngine } from "../calling/demo";
 import type { CallingEngine } from "../calling/types";
-import { ago, dollars, dollarsPerMinute, fullTime } from "../lib/format";
+import { ago, dollars, dollarsPerMinute, fullTime, megabytes } from "../lib/format";
 import { COPY_BLOCKED, copyText, selectText } from "../lib/copy";
 import { go, hrefFor, type SettingsSection } from "../lib/router";
 import { applyTheme, readTheme, type Theme } from "../lib/theme";
@@ -24,11 +24,12 @@ export const SECTION_INFO: Record<SettingsSection, { label: string; icon: IconNa
   google: { label: "Contacts and calendar", icon: "calendar", lede: "Google contacts name your callers; your calendar is where Hazel holds proposed meetings." },
   calling: { label: "Calling", icon: "phone", lede: "Take and place calls in this browser while the Hub is open." },
   devices: { label: "Devices", icon: "device", lede: "The Android app signs in with a device token. Create one here, paste it into the app once, and revoke it if the phone is lost." },
+  app: { label: "Get the app", icon: "download", lede: "Install or update the Android app on your phone. Open this page on the phone and tap Download." },
   display: { label: "Display", icon: "sun", lede: "How the Hub looks on this device." },
   account: { label: "Account", icon: "human", lede: "Who is signed in, and what this device keeps." },
 };
 
-const ORDER: SettingsSection[] = ["line", "google", "calling", "devices", "display", "account"];
+const ORDER: SettingsSection[] = ["line", "google", "calling", "devices", "app", "display", "account"];
 
 /** Cloudflare Access ends the session at this path on the app's own hostname. The preview has no session. */
 export const SIGN_OUT_URL = __PREVIEW__ ? "#calls" : "/cdn-cgi/access/logout";
@@ -463,6 +464,52 @@ function DevicesSection() {
   );
 }
 
+function AppSection() {
+  const { api } = useHub();
+  const res = useResource("app-build", () => api.latestBuild());
+  const build = res.data;
+  return (
+    <section aria-labelledby="sec-app">
+      <SectionHead id="app" />
+      {res.error ? (
+        <Notice tone="error">{res.error.message}</Notice>
+      ) : !res.loading && !build ? (
+        <Group title="Newest version" icon="download">
+          <p className="quiet">No build is published yet.</p>
+        </Group>
+      ) : !build ? (
+        <LoadingBlock label="Loading the newest version" height={140} />
+      ) : (
+        <Group title="Newest version" icon="download">
+          <dl className="kv">
+            <dt>Version</dt>
+            <dd>{build.versionName}</dd>
+            <dt>Size</dt>
+            <dd>{megabytes(build.sizeBytes)}</dd>
+            <dt>Published</dt>
+            <dd>{fullTime(build.publishedAt)}</dd>
+            {build.notes ? (
+              <>
+                <dt>What changed</dt>
+                <dd>{build.notes}</dd>
+              </>
+            ) : null}
+          </dl>
+          {__PREVIEW__ ? (
+            <p className="group-text">
+              <span className="fake-mark">Preview: a made-up build. The button downloads nothing.</span>
+            </p>
+          ) : null}
+          <a className="btn btn-primary" href={api.appDownloadUrl(build.versionCode)} download>
+            <Icon name="download" size={18} /> Download {build.versionName}
+          </a>
+          <p className="group-text">After it downloads, open the file to install it. Android may ask once to allow installs from your browser.</p>
+        </Group>
+      )}
+    </section>
+  );
+}
+
 function DisplaySection() {
   const [theme, setTheme] = useState<Theme>(readTheme);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -525,12 +572,14 @@ function useSectionHints(): Partial<Record<SettingsSection, string>> {
   const { api, session } = useHub();
   const calling = useCalling();
   const status = useResource("status", () => api.status());
+  const build = useResource("app-build", () => api.latestBuild());
   const g = status.data?.google;
   const who = session.status === "ready" ? session.session.signedInAs : null;
   return {
     line: status.data?.spend ? `${dollars(status.data.spend.today.cents)} today` : undefined,
     google: g ? (g.connected ? "Connected" : "Not connected") : undefined,
     calling: calling.line === "ready" ? "Ready" : calling.line === "not_configured" ? "Not set up" : calling.line === "error" ? "Problem" : calling.line === "offline" ? "Offline" : "Connecting",
+    app: build.data ? `Version ${build.data.versionName}` : undefined,
     display: { system: "System", light: "Light", dark: "Dark" }[readTheme()],
     account: who ? (who.kind === "access" ? who.email : who.name) : undefined,
   };
@@ -594,6 +643,7 @@ export function SettingsPanel({ section }: { section: SettingsSection | null }) 
       {shown === "google" ? <GoogleSection /> : null}
       {shown === "calling" ? <CallingSection /> : null}
       {shown === "devices" ? <DevicesSection /> : null}
+      {shown === "app" ? <AppSection /> : null}
       {shown === "display" ? <DisplaySection /> : null}
       {shown === "account" ? <AccountSection /> : null}
     </div>

@@ -149,6 +149,11 @@ export function meetingTime(start: string, end?: string | null, timeZone?: strin
 }
 
 /** Money is always dollars and cents: "$0.17", "$3.00". */
+/** A file size as people read it: "93.8 MB" (megabytes of 1,000,000 bytes, as Android shows them). */
+export function megabytes(bytes: number): string {
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
 export function dollars(cents: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 }

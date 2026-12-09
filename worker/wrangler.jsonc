@@ -32,6 +32,12 @@
       "binding": "RECORDINGS",
       // Create it first: `wrangler r2 bucket create comms-hub-recordings` (see README).
       "bucket_name": "comms-hub-recordings"
+    },
+    // The Android app's builds, installed directly rather than from a store (see README, "App builds").
+    {
+      "binding": "APP_BUILDS",
+      // Create it first: `wrangler r2 bucket create comms-hub-app-builds` (see README).
+      "bucket_name": "comms-hub-app-builds"
     }
   ],
   "send_email": [{ "name": "EMAIL" }],

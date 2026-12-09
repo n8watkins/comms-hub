@@ -17,7 +17,7 @@ const APP_ROUTES: RegExp[] = [
   /^\/meetings\/?$/,
   /^\/blocked\/?$/,
   /^\/keypad\/?$/,
-  /^\/settings(?:\/(?:line|google|calling|devices|display|account))?\/?$/,
+  /^\/settings(?:\/(?:line|google|calling|devices|app|display|account))?\/?$/,
   /^\/call\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/?$/,
 ];
 

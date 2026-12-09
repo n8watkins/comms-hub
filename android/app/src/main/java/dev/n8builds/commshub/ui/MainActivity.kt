@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
     private fun MainContent() {
         val status by graph.session.status.collectAsStateWithLifecycle()
         val call by graph.callController.state.collectAsStateWithLifecycle()
+        val stayConnected by graph.stayConnected.collectAsStateWithLifecycle()
+        val backgroundConnection by graph.backgroundConnection.collectAsStateWithLifecycle()
         val handedNumber by pendingDial.collectAsStateWithLifecycle()
         var showSetup by rememberSaveable { mutableStateOf(false) }
         var dialed by rememberSaveable { mutableStateOf("") }
@@ -138,6 +140,8 @@ class MainActivity : ComponentActivity() {
             SetupScreen(
                 requirements = requirements,
                 pushConfigured = BuildConfig.PUSH_CONFIGURED,
+                stayConnected = stayConnected,
+                onStayConnectedChange = graph::setStayConnected,
                 account = graph.sessionStore.load(),
                 onFix = ::fix,
                 onSignOut = {
@@ -153,6 +157,7 @@ class MainActivity : ComponentActivity() {
                 pushConfigured = BuildConfig.PUSH_CONFIGURED,
                 hasPushToken = !graph.sessionStore.fcmToken.isNullOrEmpty(),
                 notificationsAllowed = requirements.firstOrNull { it.requirement == Requirement.NOTIFICATIONS }?.satisfied ?: true,
+                backgroundConnection = backgroundConnection,
             )
             HomeScreen(
                 status = homeStatus,

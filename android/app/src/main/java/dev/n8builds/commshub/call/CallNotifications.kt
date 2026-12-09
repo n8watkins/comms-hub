@@ -55,7 +55,44 @@ class CallNotifications(private val context: Context) {
             .setName(context.getString(R.string.channel_missed_name))
             .setDescription(context.getString(R.string.channel_missed_description))
             .build()
-        manager.createNotificationChannelsCompat(listOf(incoming, ongoing, missed))
+        // The background connection's ongoing notification: minimized (no status bar icon,
+        // collapsed at the bottom of the shade), never makes a sound, vibrates or badges.
+        val connection = NotificationChannelCompat.Builder(CHANNEL_CONNECTION, NotificationManagerCompat.IMPORTANCE_MIN)
+            .setName(context.getString(R.string.channel_connection_name))
+            .setDescription(context.getString(R.string.channel_connection_description))
+            .setSound(null, null)
+            .setVibrationEnabled(false)
+            .setLightsEnabled(false)
+            .setShowBadge(false)
+            .build()
+        manager.createNotificationChannelsCompat(listOf(incoming, ongoing, missed, connection))
+    }
+
+    /** "Ready for calls": the background connection service's notification. Opens the app. */
+    fun connection(): Notification {
+        val open = PendingIntent.getActivity(
+            context,
+            REQUEST_CONNECTION_OPEN,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_CONNECTION)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setColor(ContextCompat.getColor(context, R.color.brand))
+            .setContentTitle(context.getString(R.string.notification_connection_title))
+            .setContentText(context.getString(R.string.notification_connection_text))
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setNumber(0)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+            .setContentIntent(open)
+            .build()
     }
 
     fun incoming(call: CallSession): Notification {
@@ -143,7 +180,7 @@ class CallNotifications(private val context: Context) {
         manager.notify(id, notification)
     }
 
-    private fun canNotify(): Boolean {
+    fun canNotify(): Boolean {
         val permitted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
@@ -175,15 +212,18 @@ class CallNotifications(private val context: Context) {
         const val CHANNEL_INCOMING = "incoming_calls_v1"
         const val CHANNEL_ONGOING = "ongoing_calls_v1"
         const val CHANNEL_MISSED = "missed_calls_v1"
+        const val CHANNEL_CONNECTION = "background_connection_v1"
 
         const val ID_INCOMING = 1001
         const val ID_ONGOING = 1002
+        const val ID_CONNECTION = 1003
         private const val MISSED_ID_BASE = 2000
 
         private const val REQUEST_FULL_SCREEN = 10
         private const val REQUEST_ANSWER = 11
         private const val REQUEST_OPEN = 12
         private const val REQUEST_MISSED_OPEN = 13
+        private const val REQUEST_CONNECTION_OPEN = 14
         private const val REQUEST_MISSED_CALL_BACK = 100
     }
 }

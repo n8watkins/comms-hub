@@ -12,6 +12,10 @@ import dev.n8builds.commshub.auth.GoogleSignInResult
 import dev.n8builds.commshub.auth.SignInProblem
 import dev.n8builds.commshub.call.CallController
 import dev.n8builds.commshub.call.CallNotifications
+import dev.n8builds.commshub.connection.ConnectionPolicy
+import dev.n8builds.commshub.connection.ReconnectBackoff
+import dev.n8builds.commshub.connection.StayConnectedService
+import dev.n8builds.commshub.data.AppSettings
 import dev.n8builds.commshub.data.KeystoreSecretCipher
 import dev.n8builds.commshub.data.SessionStore
 import dev.n8builds.commshub.data.SharedPreferencesStore
@@ -25,7 +29,9 @@ import dev.n8builds.commshub.telnyx.RegistrationStatus
 import dev.n8builds.commshub.telnyx.TelnyxSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,15 +39,19 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.random.Random
 
 /**
  * The app's objects, created once per process, and the rules that tie them together.
  *
- * Connection policy:
- * - App in the foreground and signed in: stay registered with Telnyx over the socket.
- * - App in the background with no call: disconnect, so Telnyx sends the next call
- *   as a push. That makes background ringing take one well-tested path.
- * - A call in progress keeps the connection whatever the app's state.
+ * Connection policy ([ConnectionPolicy]): there is one socket, owned by [TelnyxSession].
+ * - Signed in with "Stay connected in the background" on: [StayConnectedService] keeps the app
+ *   running and the socket stays up while the app is closed; it starts again after a restart
+ *   or an update. Push stays registered as the backup for when the socket is down.
+ * - Switched off: the app holds the socket only while it is on screen or in a call, and
+ *   Telnyx sends calls to the closed app as a push.
+ * - While the socket is wanted and the login failed, the app retries with a growing,
+ *   capped wait ([ReconnectBackoff]), and at once when the network comes back.
  *
  * Sign-in: the owner signs in with Google; the Comms Hub server checks the account and gives
  * this phone a session. Every Telnyx login uses a short-lived login token from the server
@@ -53,6 +63,7 @@ class AppGraph(private val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val sessionStore = SessionStore(KeystoreSecretCipher(), SharedPreferencesStore(context))
+    private val settings = AppSettings(SharedPreferencesStore(context, SETTINGS_FILE))
     val notifications = CallNotifications(context)
     private val network = NetworkMonitor(context)
 
@@ -85,6 +96,7 @@ class AppGraph(private val context: Context) {
         sessionStore = sessionStore,
         logins = callingTokens,
         notifications = notifications,
+        backgroundConnectionRunning = { backgroundConnection.value },
     )
 
     private val _signedIn = MutableStateFlow(sessionStore.load() != null)
@@ -94,29 +106,46 @@ class AppGraph(private val context: Context) {
     private val _signedOutNotice = MutableStateFlow<SignInProblem?>(null)
     val signedOutNotice: StateFlow<SignInProblem?> = _signedOutNotice.asStateFlow()
 
+    /** The Settings switch "Stay connected in the background". */
+    private val _stayConnected = MutableStateFlow(settings.stayConnected)
+    val stayConnected: StateFlow<Boolean> = _stayConnected.asStateFlow()
+
+    /** True while [StayConnectedService] is running, so the status line can say how calls arrive. */
+    private val _backgroundConnection = MutableStateFlow(false)
+    val backgroundConnection: StateFlow<Boolean> = _backgroundConnection.asStateFlow()
+
     private var inForeground = false
+    private val backoff = ReconnectBackoff(jitter = { wait -> Random.nextLong(wait / JITTER_DIVISOR + 1) })
+    private var retryAttempt = 0
+    private var retryJob: Job? = null
 
     fun start() {
         notifications.createChannels()
         network.start()
-        callController.onCallCleared = { if (!inForeground) session.disconnect() }
+        callController.onCallCleared = {
+            disconnectIfUnwanted()
+            // A call push may have woken the app; this is a chance to start holding the socket.
+            syncBackgroundConnection()
+        }
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 inForeground = true
+                syncBackgroundConnection()
                 connectIfSignedIn()
                 refreshBusinessNumber()
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 inForeground = false
-                if (callController.state.value == null) session.disconnect()
+                disconnectIfUnwanted()
             }
         })
 
         scope.launch {
             network.online.drop(1).collect { online ->
                 if (online) {
+                    retryAttempt = 0
                     session.onNetworkAvailable()
                     revokePendingSession()
                 } else {
@@ -124,8 +153,93 @@ class AppGraph(private val context: Context) {
                 }
             }
         }
+        scope.launch { session.status.collect(::onRegistrationStatus) }
         scope.launch { revokePendingSession() }
+        // Covers a process started by a push or by Android restarting it; boot and app updates
+        // come through StartAtBootReceiver.
+        syncBackgroundConnection()
     }
+
+    // region Background connection
+
+    /** Whether [StayConnectedService] should be running now. */
+    fun backgroundConnectionWanted(): Boolean =
+        ConnectionPolicy.serviceShouldRun(signedIn = sessionStore.load() != null, stayConnected = settings.stayConnected)
+
+    /** Starts or stops [StayConnectedService] to match sign-in and the Settings switch. */
+    fun syncBackgroundConnection() {
+        if (backgroundConnectionWanted()) {
+            if (!_backgroundConnection.value) StayConnectedService.start(context)
+        } else {
+            StayConnectedService.stop(context)
+        }
+    }
+
+    /** The Settings switch. Off stops the service and returns to push-only ringing. */
+    fun setStayConnected(enabled: Boolean) {
+        settings.stayConnected = enabled
+        _stayConnected.value = enabled
+        syncBackgroundConnection()
+    }
+
+    /** Called by [StayConnectedService] once it is in the foreground. */
+    fun onBackgroundConnectionStarted() {
+        _backgroundConnection.value = true
+        connectIfSignedIn()
+    }
+
+    /** Called by [StayConnectedService] when it stops, or Android stops it. */
+    fun onBackgroundConnectionStopped() {
+        _backgroundConnection.value = false
+        disconnectIfUnwanted()
+    }
+
+    private fun socketWanted(): Boolean = ConnectionPolicy.socketWanted(
+        signedIn = sessionStore.load() != null,
+        inForeground = inForeground,
+        callInProgress = callController.state.value != null,
+        serviceRunning = _backgroundConnection.value,
+    )
+
+    private fun disconnectIfUnwanted() {
+        if (!socketWanted()) {
+            cancelRetry()
+            session.disconnect()
+        }
+    }
+
+    /**
+     * Retries a failed login by itself while the socket is wanted. The SDK already retries a
+     * dropped socket for about a minute; this covers what it gives up on, and a login token the
+     * server could not hand out. The wait is a coroutine delay: no wakelock, so in Doze it may
+     * run late, and the network callback or a push gets there first.
+     */
+    private fun onRegistrationStatus(status: RegistrationStatus) {
+        when {
+            status == RegistrationStatus.Connected -> {
+                retryAttempt = 0
+                cancelRetry()
+            }
+            ConnectionPolicy.shouldRetry(status, network.online.value) && socketWanted() -> {
+                if (retryJob?.isActive == true) return
+                val wait = backoff.delayFor(retryAttempt++)
+                Log.i(TAG, "Login failed; trying again in ${wait / 1000} s")
+                retryJob = scope.launch {
+                    delay(wait)
+                    if (socketWanted() && !session.isConnectedOrConnecting && callController.state.value == null) {
+                        session.connect()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelRetry() {
+        retryJob?.cancel()
+        retryJob = null
+    }
+
+    // endregion
 
     /** Runs [block] on the main thread; for callbacks that arrive on other threads. */
     fun onMain(block: AppGraph.() -> Unit) {
@@ -158,6 +272,7 @@ class AppGraph(private val context: Context) {
                 _signedOutNotice.value = null
                 _signedIn.value = true
                 if (inForeground) connectIfSignedIn()
+                syncBackgroundConnection()
                 null
             }
         }
@@ -166,9 +281,11 @@ class AppGraph(private val context: Context) {
     /** Signs out here and ends the session on the server (now, or as soon as it can be reached). */
     fun signOut() {
         val current = sessionStore.load()
+        cancelRetry()
         session.disconnect()
         sessionStore.clear()
         _signedIn.value = false
+        syncBackgroundConnection()
         if (current != null) {
             sessionStore.pendingRevoke = current
             scope.launch { revokePendingSession() }
@@ -181,7 +298,7 @@ class AppGraph(private val context: Context) {
         if (!pushTokens.onToken(token)) return
         if (sessionStore.load() == null) return
         // A login already on its way picks the new token up by itself.
-        if (inForeground && callController.state.value == null && session.status.value == RegistrationStatus.Connected) {
+        if (socketWanted() && callController.state.value == null && session.status.value == RegistrationStatus.Connected) {
             session.disconnect()
             session.connect()
         }
@@ -191,6 +308,8 @@ class AppGraph(private val context: Context) {
     fun reconnect() {
         if (sessionStore.load() == null) return
         if (callController.state.value != null) return
+        retryAttempt = 0
+        cancelRetry()
         session.disconnect()
         session.connect()
     }
@@ -238,10 +357,12 @@ class AppGraph(private val context: Context) {
     /** The server no longer knows this session (removed in the Hub): sign out here too. */
     private fun onSessionRevoked() {
         if (sessionStore.load() == null) return
+        cancelRetry()
         session.disconnect()
         sessionStore.clear()
         _signedOutNotice.value = SignInProblem.SignedOutRemotely
         _signedIn.value = false
+        syncBackgroundConnection()
     }
 
     private fun deviceName(): String {
@@ -257,5 +378,11 @@ class AppGraph(private val context: Context) {
     private companion object {
         const val TAG = "AppGraph"
         const val CONNECT_WAIT_MS = 15_000L
+
+        /** Settings live in their own file, apart from the encrypted session. */
+        const val SETTINGS_FILE = "commshub_settings"
+
+        /** Retries are spread by up to a fifth of the wait. */
+        const val JITTER_DIVISOR = 5L
     }
 }

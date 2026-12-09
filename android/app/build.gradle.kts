@@ -155,6 +155,8 @@ android {
         // targetSdk stays at 36 until the app has been tried on an Android 17 phone;
         // raising it opts in to behavior changes that need a device test.
         disable += "OldTargetApi"
+        // Phones only on purpose (see abiFilters): the app is not meant for ChromeOS or x86.
+        disable += "ChromeOsAbiSupport"
     }
 
     testOptions {

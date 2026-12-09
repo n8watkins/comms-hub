@@ -14,7 +14,7 @@ import com.telnyx.webrtc.sdk.verto.receive.ByeResponse
 import com.telnyx.webrtc.sdk.verto.receive.InviteResponse
 import com.telnyx.webrtc.sdk.verto.receive.LoginResponse
 import com.telnyx.webrtc.sdk.verto.receive.RingingResponse
-import dev.n8builds.commshub.hub.CallingTokens
+import dev.n8builds.commshub.connection.TokenRefresh
 import dev.n8builds.commshub.hub.LoginResult
 import dev.n8builds.commshub.hub.LoginSource
 import kotlinx.coroutines.CoroutineScope
@@ -136,7 +136,7 @@ class TelnyxSession(
         }
     }
 
-    /** Disconnects on purpose (signed out, or the app went to the background with no call). */
+    /** Disconnects on purpose (signed out, or nothing needs the socket: see ConnectionPolicy). */
     fun disconnect() {
         intentionallyDisconnected = true
         connectJob?.cancel()
@@ -208,7 +208,9 @@ class TelnyxSession(
     private fun scheduleRefresh(expiresAtMillis: Long) {
         refreshJob?.cancel()
         refreshJob = scope.launch {
-            delay((expiresAtMillis - CallingTokens.REFRESH_BEFORE_MILLIS - clock()).coerceAtLeast(MIN_REFRESH_DELAY_MILLIS))
+            // A coroutine delay, not an alarm: in Doze it may run late. A token that expired
+            // meanwhile does not drop a live socket; the next login gets a fresh one.
+            delay(TokenRefresh.delayMillis(expiresAtMillis, clock()))
             while (client.getActiveCalls().isNotEmpty()) delay(CALL_CHECK_MILLIS)
             if (intentionallyDisconnected) return@launch
             Log.i(TAG, "Login token expires soon; logging in again")
@@ -297,7 +299,6 @@ class TelnyxSession(
     companion object {
         private const val TAG = "TelnyxSession"
         private const val DECLINE_TIMEOUT_MS = 10_000L
-        private const val MIN_REFRESH_DELAY_MILLIS = 60_000L
         private const val CALL_CHECK_MILLIS = 60_000L
 
         fun tokenConfig(login: LoginResult.Ready, fcmToken: String?) = TokenConfig(

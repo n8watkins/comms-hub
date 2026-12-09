@@ -54,6 +54,12 @@ class CallController(
     private val sessionStore: SessionStore,
     private val logins: LoginSource,
     private val notifications: CallNotifications,
+    /**
+     * True while the background connection service keeps the app running. A socket invite can
+     * then ring with a plain full-screen notification when Android refuses a second foreground
+     * service from the background.
+     */
+    private val backgroundConnectionRunning: () -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow<CallSession?>(null)
@@ -77,29 +83,57 @@ class CallController(
 
     // region Starting calls
 
-    /** A push announced a call. Called by [CallService] after it went to the foreground. */
+    /**
+     * A push announced a call. Called by [CallService] after it went to the foreground.
+     *
+     * With the background connection on, the same call may already have arrived as a socket
+     * invite: it then rings once ([IncomingPushRouting.match]).
+     */
     fun onIncomingPush(push: PushMessage.IncomingCall) {
         val current = _state.value
-        if (current != null) {
-            if (current.pushCallId != push.pushCallId) declineBusyPush(push)
-            return
+        val callerNumber = push.callerNumber?.let { PhoneNumbers.toE164(it) ?: it }
+        when (IncomingPushRouting.match(current, push.pushCallId, callerNumber)) {
+            PushMatch.SAME_CALL -> {
+                reduce(CallEvent.PushJoined(push.pushCallId, push.metadataJson))
+                return
+            }
+            PushMatch.OTHER_CALL -> {
+                declineBusyPush(push)
+                return
+            }
+            PushMatch.NEW_CALL -> Unit
         }
         if (sessionStore.load() == null) {
             Log.w(TAG, "Call push received while signed out")
             return
         }
         clearJob?.cancel()
+        _state.value = null
         answerWhenInviteArrives = false
+        val localId = UUID.randomUUID().toString()
         reduce(
             CallEvent.IncomingPush(
-                localId = UUID.randomUUID().toString(),
+                localId = localId,
                 pushCallId = push.pushCallId,
                 pushMetadata = push.metadataJson,
                 callerName = push.callerName,
-                callerNumber = push.callerNumber?.let { PhoneNumbers.toE164(it) ?: it },
+                callerNumber = callerNumber,
             ),
         )
-        session.connect(pushMetadata = push.metadataJson)
+        when (IncomingPushRouting.connectFor(session.status.value)) {
+            PushConnect.CONNECT_WITH_METADATA -> session.connect(pushMetadata = push.metadataJson)
+            PushConnect.WAIT_FOR_INVITE -> scope.launch {
+                // The socket is up, so the invite should come on it. If it does not (the socket was
+                // half dead, which may be why Telnyx pushed), log in again so Telnyx re-sends it.
+                delay(IncomingPushRouting.INVITE_GRACE_MILLIS)
+                val call = _state.value
+                if (call != null && call.localId == localId && call.isWaitingForInvite) {
+                    Log.i(TAG, "No invite on the open socket; logging in again for the pushed call")
+                    session.disconnect()
+                    session.connect(pushMetadata = push.metadataJson)
+                }
+            }
+        }
         registerWithTelecom()
     }
 
@@ -163,6 +197,9 @@ class CallController(
         val call = _state.value ?: return
         if (!call.isIncoming || !call.isRinging) return
         reduce(CallEvent.AnswerRequested)
+        // Usually already running; when a socket invite rang without it, answering is the
+        // moment Android lets it start (the call screen is open).
+        CallService.start(context)
         if (!requestedBySystem) telecomActions?.trySend(TelecomAction.Answer)
         val telnyxId = call.telnyxCallId
         if (telnyxId == null) {
@@ -265,11 +302,20 @@ class CallController(
                     ),
                 )
                 if (!CallService.start(context)) {
-                    // Android did not let the app ring from the background: reject so the
-                    // call falls back to the receptionist at once instead of ringing nowhere.
-                    endTelnyx(callId)
-                    reduce(CallEvent.Ended(EndReason.FAILED, clock(), callId))
-                    return
+                    val ringing = _state.value
+                    if (backgroundConnectionRunning() && ringing != null && notifications.canNotify()) {
+                        // The background connection keeps the app alive, so ring with the same
+                        // notification the call service would show. Answering opens the call
+                        // screen, and from there the call service can start.
+                        Log.i(TAG, "Ringing a socket invite without the call service")
+                        notifications.update(CallNotifications.ID_INCOMING, notifications.incoming(ringing))
+                    } else {
+                        // Android did not let the app ring from the background: reject so the
+                        // call falls back to the receptionist at once instead of ringing nowhere.
+                        endTelnyx(callId)
+                        reduce(CallEvent.Ended(EndReason.FAILED, clock(), callId))
+                        return
+                    }
                 }
                 registerWithTelecom()
                 // The app is on screen, where Android shows only a heads-up notification:
@@ -486,6 +532,8 @@ class CallController(
 
     private fun onEnded(call: CallSession) {
         answerWhenInviteArrives = false
+        // Stops a ringing notification that was shown without the call service.
+        notifications.cancel(CallNotifications.ID_INCOMING)
         val reason = (call.phase as CallPhase.Ended).reason
         telecomActions?.trySend(TelecomAction.Disconnect(disconnectCauseFor(reason)))
         if (reason == EndReason.MISSED) notifications.showMissedCall(call.remoteNumber, call.remoteName)

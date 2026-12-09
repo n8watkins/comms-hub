@@ -32,10 +32,12 @@
     <string name="status_connected">Ready for calls on %1$s</string>
     <string name="status_connected_no_number">Ready for incoming calls. No business number is set for calling out.</string>
     <string name="status_ready_hint">Calls ring even when the app is closed.</string>
+    <string name="status_ready_hint_background">Connected in the background. Push is the backup.</string>
+    <string name="status_ready_hint_background_no_push">Connected in the background. Push is not set up, so calls ring only while this connection is up.</string>
     <string name="status_no_push">Calls will not ring when the app is closed. Push is not set up on this phone.</string>
     <string name="status_notifications_off">Calls cannot ring. Notifications are turned off for this app.</string>
     <string name="status_offline">Offline: %1$s</string>
-        <string name="status_retry">Retry</string>
+    <string name="status_retry">Retry</string>
 
     <!-- Home -->
     <string name="home_dial_hint">Enter a number</string>
@@ -53,6 +55,8 @@
     <string name="setup_section_calls">Ringing and calls</string>
     <string name="setup_section_account">Account</string>
     <string name="setup_intro">Your business calls ring here first. Android must allow each of these, or a call can be missed and go to the receptionist.</string>
+    <string name="setup_stay_connected_title">Stay connected in the background</string>
+    <string name="setup_stay_connected_body">Calls ring at once over a quiet connection. When it is off, calls still ring through push.</string>
     <string name="setup_allow">Allow</string>
     <string name="setup_open_settings">Open settings</string>
     <string name="setup_done">Allowed</string>
@@ -112,6 +116,10 @@
     <string name="channel_ongoing_description">Shows the call in progress.</string>
     <string name="channel_missed_name">Missed calls</string>
     <string name="channel_missed_description">Calls to your business number that you did not answer.</string>
+    <string name="channel_connection_name">Background connection</string>
+    <string name="channel_connection_description">A quiet notice that the app stays connected for calls. Never makes a sound.</string>
+    <string name="notification_connection_title">Ready for calls</string>
+    <string name="notification_connection_text">Connected in the background</string>
     <string name="notification_incoming_text">Business line</string>
     <string name="notification_missed_title">Missed call</string>
     <string name="action_call_back">Call back</string>

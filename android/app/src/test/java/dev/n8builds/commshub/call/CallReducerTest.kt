@@ -191,6 +191,27 @@ class CallReducerTest {
     }
 
     @Test
+    fun `a push for a call that came by socket joins it without ringing again`() {
+        val socketCall = reduce(invite.copy(localId = "local-socket"))!!
+        val joined = reduce(CallEvent.PushJoined("push-9", """{"call_id":"push-9"}"""), start = socketCall)!!
+        assertEquals("local-socket", joined.localId)
+        assertEquals(CallPhase.Ringing, joined.phase)
+        assertEquals("telnyx-1", joined.telnyxCallId)
+        assertEquals("push-9", joined.pushCallId)
+        // The missed-call push for it now matches by its push id.
+        val missed = reduce(CallEvent.Ended(EndReason.MISSED, 5, "push-9"), start = joined)!!
+        assertEquals(CallPhase.Ended(EndReason.MISSED), missed.phase)
+    }
+
+    @Test
+    fun `a joining push never replaces the first push id, and ended calls stay ended`() {
+        val pushed = reduce(push, invite)!!
+        assertEquals("push-1", reduce(CallEvent.PushJoined("push-2", "{}"), start = pushed)!!.pushCallId)
+        val ended = reduce(CallEvent.Ended(EndReason.DECLINED, 2), start = pushed)!!
+        assertSame(ended, CallReducer.reduce(ended, CallEvent.PushJoined("push-2", "{}")))
+    }
+
+    @Test
     fun `toString leaves out push metadata`() {
         val state = reduce(push.copy(pushMetadata = """{"secret":"routing"}"""))!!
         assertTrue(!state.toString().contains("routing"))

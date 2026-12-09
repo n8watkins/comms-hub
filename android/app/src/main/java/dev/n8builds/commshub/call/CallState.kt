@@ -115,6 +115,12 @@ sealed interface CallEvent {
         val callerNumber: String?,
     ) : CallEvent
 
+    /**
+     * A push announced the call that is already here (it came first by socket): keep the push
+     * id and metadata, so cleanup pushes match and a decline can still go through push.
+     */
+    data class PushJoined(val pushCallId: String, val pushMetadata: String) : CallEvent
+
     data class OutgoingStarted(
         val localId: String,
         val telnyxCallId: String,
@@ -179,6 +185,11 @@ object CallReducer {
             )
             else -> state
         }
+
+        is CallEvent.PushJoined -> state?.takeIf { it.isIncoming && !it.isEnded }?.copy(
+            pushCallId = state.pushCallId ?: event.pushCallId,
+            pushMetadata = state.pushMetadata ?: event.pushMetadata,
+        ) ?: state
 
         is CallEvent.OutgoingStarted -> state ?: CallSession(
             localId = event.localId,

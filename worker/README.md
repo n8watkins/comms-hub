@@ -76,7 +76,7 @@ The link is signed over `lists`, `owner` and the expiry, so no other signature i
 Caller ID can be faked, so the carrier's STIR/SHAKEN verdict is the owner's only outside signal that a number is real.
 Telnyx's Call Control webhook schema documents two fields on `call.initiated`: `shaken_stir_attestation` ("SHAKEN/STIR attestation level", for example `A`) and `shaken_stir_validated` ("Whether attestation was successfully validated or not").
 Telnyx sends them only when the Call Control application has inbound `shaken_stir_enabled` ("When enabled Telnyx will include Shaken/Stir data in the Webhook for new inbound calls", default `false`).
-Turn it on for "N8 Builds Calls" (in the portal, or `inbound.shaken_stir_enabled: true` through the API); `scripts/telnyx-setup-routing.mjs` does not set it yet.
+`scripts/telnyx-setup-routing.mjs` turns it on for "N8 Builds Calls" (`inbound.shaken_stir_enabled: true`, sending the other inbound settings back unchanged) and reads it back.
 
 The Worker stores the first values it sees in `calls.caller_attestation` (`A`, `B` or `C`, upper-cased; anything else is dropped) and `caller_attestation_validated` (1, 0 or empty), on every route including blocked calls.
 Emails, the call page and the plain text show it beside the number the call came from, in plain words:
@@ -108,7 +108,7 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0006, 0008 and 0009 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0011 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
 
@@ -246,7 +246,8 @@ Until the owner connects Google, every part degrades: callers are "unknown", and
    The summary email offers "Save contact" for a caller who is not in the contacts and gave a name, and "Add this email to <name>" for a known contact who gave a different address, as quiet links.
    Save contact keeps everything known: the name, the company and the caller's job title (one `organizations` entry with `name` and `title`), the number they called from, a different callback number (typed "Callback"), the email (given, or said with the callback) and the label.
    Its confirm page lists exactly those fields.
-   The job title comes from a `caller_title` (or `job_title`) field of the summary; the insight schema in `scripts/telnyx-setup-routing.mjs` does not ask for one yet, so until it does the title is empty (the recruiter `role` is the job discussed, not the caller's title, and is not used).
+   The job title comes from the summary's `caller_title` (or an older `job_title`), which the insight schema in `scripts/telnyx-setup-routing.mjs` asks for; it is empty until the routing setup has been run again (the recruiter `role` is the job discussed, not the caller's title, and is not used).
+   The emails and the call page also show it beside the caller type ("Recruiter · Talent partner · Example Recruiting").
    Both are signed links: GET shows a page, only POST acts, and nothing is ever saved automatically.
 
 ### What the assistant is given, and what it is not
@@ -424,6 +425,8 @@ The inbox preview line is the line, "Flagged: ..." when there are flags, the out
 
 ### The emails
 
+`CALL_EMAILS` decides which of these go out per call; see "Daily list of calls" below.
+
 - Summary email, once per assistant call (claimed in `insights`).
   The subject is `<Caller type>: <Name> (<Organization>) <very short gist>`, cut at a word boundary to about 70 characters, with a flag prefix for block-first, crisis and official calls.
   A call where nobody spoke gets "No message: silent call from <number>", says what happened, and shows only the number actions.
@@ -432,6 +435,53 @@ The inbox preview line is the line, "Flagged: ..." when there are flags, the out
 - Hold-expired email, once per cron run that expired holds (each hold is claimed by an atomic status change), with a panel per hold, a `tel:` Call back button and "Open in call history" for each call.
   It has no Block or Send to voicemail: these are people the owner chose to meet.
   The cron job has no request origin, so the brand icon and the call page link need `WORKER_URL`; without it the brand is text only and only the Hub can be linked.
+- "Today's calls", once a day with `CALL_EMAILS` `daily` or `both` (see below).
+
+### Calls in another language
+
+Hazel understands callers in other languages, and the summary is always in English.
+The insight writes every field in English (it is told to translate faithfully and keep names, numbers and addresses as given), and names the caller's language in `spoken_language` as an English name ("Spanish").
+When that is not English, the summary email shows "Spoken in Spanish, translated" as a quiet line right under the gist, in HTML and plain text; the call page shows the same line, and its transcript, which stays as spoken, starts with "As spoken, in Spanish. The summary above is in English."
+The daily list shows the line under that call, and the owner API sends it as `summary.spokenLanguage`.
+Only a language name is accepted (letters, spaces, hyphens, apostrophes, commas, at most 40 characters); English, "not given" and anything else show nothing, and a summary stored before the field existed reads as English.
+A silent call never shows it.
+Voicemail transcripts are not translated: Whisper writes them in the language spoken (see "Voicemail transcripts").
+
+### Daily list of calls
+
+The owner asked for "a daily list of summary emails at the end of the day ... as opposed to after each call", with a notification in the app for each call.
+`CALL_EMAILS` (in `wrangler.jsonc`) chooses:
+
+| Value | Per call | Daily list |
+| --- | --- | --- |
+| `each` (default) | The summary email and the voicemail email, as before. | No. |
+| `daily` | Only flagged calls: any red, block-worthy flag (sales pitch, robocall, abusive, would not identify, possible AI caller) or a crisis or official call. Every other call and every voicemail waits for the list. | Yes. |
+| `both` | Every call, as with `each`. | Yes. |
+
+In `daily` the insight is still stored as always, so the call page, the Hub and the list have it; the insight webhook answers `deferred` instead of `emailed`.
+Amber notes alone (off topic, silent, wrong number and the rest) do not make a call go out at once.
+A voicemail carries no flags, so in `daily` it is always on the list.
+
+The list is sent by the cron job (`daily_digest`, `src/digest.ts`) on its first run at or after `DIGEST_TIME` (default `18:00`, America/Los_Angeles, daylight time included).
+It goes out exactly once a day:
+
+1. The run claims the day in D1 (`call_digests`, migration 0011, one row per Los Angeles day, `INSERT OR IGNORE`), so a second run, at the same moment or later the same day, gets nothing.
+2. A run that is late (any time before midnight) still sends it.
+3. A failed email releases the claim and the next run, 15 minutes later, tries again; a claim left by a run that died is taken over after two minutes.
+4. A day without calls is marked done (`call_count` 0) and sends nothing.
+
+The list covers every incoming call with a route (assistant, voicemail, blocked, answered by the owner) received since the end of the previous list (at most seven days back; the first list covers 24 hours), up to ten minutes before the run, so a call that has just ended is listed the next day with its summary.
+If a day's list could not be sent at all, the next one covers that day too.
+At most 60 calls are shown; the rest are counted in a "More" panel.
+
+What it looks like, with the same kit, brand and tokens as the call emails:
+
+- Subject "Today's calls: 4 calls, 1 flagged"; the inbox preview names the line, the count and the first callers.
+- The brand row and time, then "4 calls" with "Since Mon, Dec 7, 5:55 PM PST" and "about $0.34 in all".
+- One panel per call, in the order they came in, titled with the time and what happened ("1:00 PM · Hazel ended the call early"; a call from an earlier day gets its weekday).
+  Inside: the flags as pills (the panel red, violet or amber as the call's Flagged block would be), the name in bold, a one-line summary (the gist, a voicemail's first words in quotes, or what happened on a silent call), then a quiet line with the length and, for an answered assistant call, its estimated cost ("2 min 30 s call · about $0.17"), and "Spoken in Spanish, translated" when it applies.
+- "Open in call history" under each panel: the Hub when `HUB_URL` is set, otherwise the signed call page, which needs `WORKER_URL` (the cron job has no request origin); without either there is no link, and without `WORKER_URL` the brand is text only.
+- The plain text has the same blocks, one per call.
 
 The icons are small PNGs served by this Worker under `/brand/` (public, cached for a year); Gmail fetches them through its image proxy.
 
@@ -823,6 +873,7 @@ A job that throws is logged as `scheduled_job_failed` with its name and never st
 | --- | --- |
 | `contacts_refresh` | When Google is connected and the contacts cache is older than `CONTACTS_REFRESH_HOURS`, refreshes it. |
 | `hold_expiry` | Deletes calendar holds nobody decided on within `HOLD_EXPIRY_HOURS`, and sends one "Hold expired" email. |
+| `daily_digest` | With `CALL_EMAILS` `daily` or `both`, sends "Today's calls" once a day at or after `DIGEST_TIME` (see "Daily list of calls"). Does nothing with `each`. |
 
 ## Authentication
 
@@ -860,6 +911,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0008_voicemail_list_caller_checks.sql` | `voicemail_numbers` (the voicemail list); adds `calls.caller_attestation` and `caller_attestation_validated` (the carrier's verdict), and `contact_suggestions.job_title` and `callback_phone`. |
 | `0009_voicemail_transcript.sql` | Adds `calls.voicemail_transcript`, `voicemail_transcript_status` (`pending`, `ready`, `empty` or `failed`) and `voicemail_transcript_at`, all NULL while voicemail transcripts are off. |
 | `0010_call_seen.sql` | Adds `calls.seen_at` (when the owner first opened the call in the Hub) and sets it to `received_at` for every call already stored, so the history does not open as all new. |
+| `0011_call_digests.sql` | `call_digests` (one row per Los Angeles day: the claim, when the daily list was sent, its window and how many calls it held); changes nothing else. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -878,6 +930,8 @@ A missing or unusable value falls back to its default and is logged.
 | `DAILY_LIMIT_CENTS`, `MONTHLY_LIMIT_CENTS` | `300`, `2500` | Spending limits, US cents. |
 | `RING_MODE` | `off` | `off`, `app`, `app_then_cell` or `cell`. Anything else is `off`. |
 | `VOICEMAIL_TRANSCRIPTION` | `off` | `on` writes each voicemail's words into its email and call page with Workers AI; anything else is `off`. Costs money past the daily free allowance: see "Voicemail transcripts". |
+| `CALL_EMAILS` | `each` | `each` (an email per call and voicemail), `daily` (only flagged calls at once, the rest in one daily list) or `both`. Anything else is `each`. See "Daily list of calls". |
+| `DIGEST_TIME` | `18:00` | When the daily list goes out, America/Los_Angeles, 24-hour. |
 | `RING_APP_SECS`, `RING_CELL_SECS` | `15`, `20` | How long each phone rings, 5 to 45. Keep the cell shorter than its carrier's voicemail delay. |
 | `QUIET_START`, `QUIET_END` | `21:00`, `08:00` | No ringing in this window, America/Los_Angeles, 24-hour. Equal values mean never quiet. |
 | `DND` | `off` | `on` skips ringing always. |
@@ -984,7 +1038,7 @@ The Worker is already live with migrations 0001 and 0002; skip a step whose resu
 5. Create the failover Worker's KV namespace (skip if `../failover/wrangler.jsonc` already has a real id): `npx wrangler kv namespace create comms-hub-failover-state`.
 6. Fill the placeholders and commit them: the printed KV id into `kv_namespaces[0].id` in `../failover/wrangler.jsonc`, and this Worker's address into `vars.MAIN_URL` there.
    `database_id` in `wrangler.jsonc` is already the live database.
-7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (0003 to 0006, then 0008 and 0009, in order).
+7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (every one not applied yet, up to 0011, in order).
    The running code keeps working against the new schema.
    Check with `npx wrangler d1 migrations list comms-hub-calls --remote`: nothing left to apply.
 8. Switch voicemail transcripts on (the owner's decision): set `VOICEMAIL_TRANSCRIPTION` to `on` in `wrangler.jsonc` before deploying.
@@ -994,7 +1048,7 @@ The Worker is already live with migrations 0001 and 0002; skip a step whose resu
 9. Check it: `curl <url>/health` prints `ok`, `curl <url>/health/deep` answers 401, and the same request with `Authorization: Bearer <HEALTH_TOKEN>` answers `{"ok":true,...}` with `migrations`, `ring_config` and `transcription_config` true.
    Use your own copy of the token, and never paste it into a chat or a file.
 10. Deploy the failover Worker: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs failover` (see `../failover/README.md`).
-11. Run the routing setup, which updates the insight schema (the flags) and sets the failover webhook: `pass-env run -- node scripts/telnyx-setup-routing.mjs <url> <last 4 digits> <failover url>`.
+11. Run the routing setup, which updates the insight schema (the flags, `caller_title`, `spoken_language` and English-only summaries), switches on the carrier's SHAKEN/STIR data and sets the failover webhook: `pass-env run -- node scripts/telnyx-setup-routing.mjs <url> <last 4 digits> <failover url>`.
     Every line of its read-back must say `OK`.
 12. Test the emails, the call page and the recordings with real calls (below).
 13. Ringing the owner: run `pass-env run -- node scripts/telnyx-setup-calling.mjs` (every line `OK`), store `OWNER_CELL` (and later `APP_SIP_URI`) with `pass-env set comms-hub/OWNER_CELL`, uncomment its line in `../.env.pass`, and send it with `cd worker && pass-env pipe comms-hub/OWNER_CELL -- npx wrangler secret put OWNER_CELL`.
@@ -1052,6 +1106,12 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
   The email must arrive within a few seconds of hanging up, with "What they said" holding the words (or "not ready yet"), and the call page must show them.
   `SELECT voicemail_transcript_status, voicemail_transcript_at FROM calls ORDER BY received_at DESC LIMIT 1` says `ready`; the log line `voicemail_transcribed` gives the time Whisper took (`ms`).
   Leave a full 2-minute message once and check the email still came within a few seconds.
+- Another language (after the routing setup, step 11): call and leave a message in Spanish.
+  The summary email must be in English with "Spoken in Spanish, translated" under the gist, and the call page must show the same line and the transcript as spoken.
+- Daily list: set `CALL_EMAILS` to `daily` (and `DIGEST_TIME` a little ahead for the test) and deploy.
+  An ordinary call and a voicemail must send no email; a sales pitch must still email at once.
+  On the first cron run after `DIGEST_TIME`, one "Today's calls" email must list both calls (and the pitch), and no second one may come that day; `SELECT * FROM call_digests` shows the day with `sent_at` and `call_count`.
+  Put `DIGEST_TIME` back to the time you want.
 - Call page: press Read transcript, then go back and press Listen: the page opens on each section, outlined, and the audio plays and seeks.
   Open the link with one character changed: a plain 403.
 - Recording copy: `SELECT call_session_id, size_bytes, stored_at, attempts, last_error FROM call_recordings ORDER BY created_at DESC LIMIT 5` shows the copies and any failure.

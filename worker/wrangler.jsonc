@@ -126,7 +126,8 @@
     "WORKER_URL": ""
   },
   // Every 15 minutes, one run of every scheduled job (src/scheduled.ts): expire unanswered holds, and
-  // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS.
+  // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS, and send the daily list of calls
+  // once a day at DIGEST_TIME (CALL_EMAILS daily or both).
   "triggers": { "crons": ["*/15 * * * *"] },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
   // Optional secrets are not listed here (a listed one would make every deploy fail until it is set):

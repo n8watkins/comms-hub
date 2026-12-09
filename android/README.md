@@ -102,23 +102,80 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | Package | What it holds |
 | --- | --- |
 | `AppGraph`, `CommsHubApp` | The objects for the whole process and the connection policy (below). No DI framework: the graph is small and explicit. |
-| `telnyx` | `TelnyxSession` wraps the one `TelnyxClient`: connect, status for the status line, call events, and decline-from-push. `RegistrationStatus` and `TelnyxErrors` turn SDK errors into plain sentences. The home status line is `HomeStatusResolver` (ui/home): "ready" means the phone will ring (push token and notifications), not that the socket is up. |
-| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing and missed-call notifications), `CallActionReceiver` (Decline and Hang up from the notification). |
+| `telnyx` | `TelnyxSession` wraps the one `TelnyxClient`: connect, status for the status line, call events, and decline-from-push. `RegistrationStatus` and `TelnyxErrors` turn SDK errors into plain sentences. The home status line is `HomeStatusResolver` (ui/home): "ready" means the phone will ring (by push, or over the background connection while it is logged in), not that the socket is up. |
+| `connection` | `StayConnectedService` (the quiet foreground service that keeps the app running so the socket stays up while the app is closed), `StartAtBootReceiver` (starts it after a restart or an update), and `ConnectionPolicy.kt` (when the service runs and the socket is wanted, the retry backoff, the token refresh timing). |
+| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `IncomingPushRouting` (the duplicate-call guard), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing, missed-call and background-connection notifications), `CallActionReceiver` (Decline and Hang up from the notification). |
 | `push` | `CommsHubMessagingService` (FCM), `PushMessageParser`, `FirebasePushTokens`. |
 | `auth` | `GoogleSignIn` (Credential Manager) and `SignInProblem` (what the sign-in screen explains). |
 | `hub` | `HubApi` and `HttpHubApi` (the Worker's sign-in, calling token, session and sign-out routes) and `CallingTokens` (Telnyx login tokens, cached until shortly before expiry). |
-| `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. |
+| `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. `AppSettings`: the Settings switches, in a separate plain file. |
 | `phone` | `PhoneNumbers`: E.164 conversion and US display form. |
 | `system` | `DeviceReadiness` (permissions, full-screen intent, battery) and `NetworkMonitor`. |
 | `ui` | Compose screens: sign-in (one "Sign in with Google" button), home (status line and dial pad), settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
 
-Connection policy:
+Connection policy (`ConnectionPolicy`):
 
-- App on screen and signed in: registered with Telnyx over the socket.
-- App in the background with no call: disconnected, so Telnyx delivers the next call as a push.
-  Background ringing therefore always takes one path.
+- There is one socket, owned by `TelnyxSession`; nothing else logs in, except the short-lived decline client for declining a pushed call.
+- Signed in with "Stay connected in the background" on (the default): `StayConnectedService` keeps the app running, so the socket stays up while the app is closed.
+- Switched off: the socket is up only while the app is on screen or in a call, and Telnyx delivers calls to the closed app as a push, as before.
 - A call in progress keeps the connection, whatever the app's state.
 - When the network comes back, or the user taps Retry, the app connects again.
+- While the socket is wanted and the login failed, the app tries again by itself (see "Staying connected in the background").
+
+## Staying connected in the background
+
+The owner asked for the app to be connected all the time, and to stay light while it is.
+Settings has the switch "Stay connected in the background", on by default.
+
+What happens while it is on:
+
+1. `StayConnectedService` runs as a foreground service with a quiet notification, "Ready for calls", on its own channel ("Background connection").
+   The channel is minimized (`IMPORTANCE_MIN`): no status bar icon, no sound, no vibration, no badge, hidden on the lock screen; tapping it opens the app.
+2. The service holds no socket of its own.
+   It only tells `AppGraph` that the socket may stay up while the app is closed; `TelnyxSession` keeps its one login, as when the app is on screen.
+3. Push stays registered (the FCM token goes with every login), so when Android stops the service, or the socket is down, the next call still comes as a push.
+4. The service starts when the app opens, after sign-in, when the switch is turned on, after a phone restart (`BOOT_COMPLETED`) and after an app update (`MY_PACKAGE_REPLACED`).
+   It stops on sign-out, when the Hub removes the phone, and when the switch is turned off.
+   If Android kills it, it asks to be restarted (`START_STICKY`); if Android then refuses the restart, calls ring through push until the app is next opened.
+
+Foreground service type: `specialUse`, with `FOREGROUND_SERVICE_SPECIAL_USE` and a `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` that says what it is for.
+Checked against the Android documentation on 2026-12-09:
+
+- [Foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types): `phoneCall` is "Continue an ongoing call using the ConnectionService APIs", so it fits a call, not an idle connection between calls (`CallService` keeps using it for calls).
+  `dataSync` is for data transfer, and `remoteMessaging` for text messages.
+  `specialUse` "covers any valid foreground service use cases that aren't covered by the other foreground service types"; its stated reason is reviewed only in the Play Console, and this app is installed outside Play.
+- [Android 15 behavior changes](https://developer.android.com/about/versions/15/behavior-changes-15): `dataSync` may run 6 hours in 24, and `BOOT_COMPLETED` receivers may not start `dataSync`, `camera`, `mediaPlayback`, `phoneCall`, `mediaProjection` or `microphone` services.
+  `specialUse` has no time limit and is not on that list, so it can start at boot.
+- [Starting from the background](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start): `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED` and high-priority FCM messages allow a foreground service to start from the background, and so does turning battery optimization off for the app.
+
+One call, one ring:
+
+- A call can reach the app twice: as an invite on the live socket and as a push.
+  Telnyx does not document whether it pushes to a phone whose socket is up, so the app handles both.
+- Whichever comes first creates the call; `IncomingPushRouting.match` makes a later push join it (`CallEvent.PushJoined`) instead of ringing again or being declined as a second call.
+  It matches on the call id and, because Telnyx does not promise that the push `call_id` equals the invite's id, on the caller's number for a socket call that has no push yet.
+- A push that comes first while the socket is up does not log in again: the invite comes on the open socket.
+  If it has not come within 4 seconds (the socket was half dead, which may be why Telnyx pushed), the app logs in again with the push metadata, so Telnyx re-sends it.
+- An invite on the socket while the app is closed starts `CallService` as before.
+  If Android refuses that from the background, the app rings with the same full-screen notification without the service (the background connection keeps the app running), and starts the service once the call is answered.
+
+Reconnecting and the login token:
+
+- The Telnyx SDK retries a dropped socket by itself for about a minute, and follows network changes.
+- What it gives up on, the app retries: after 10 seconds, then doubling up to 10 minutes between tries, with a little random spread (`ReconnectBackoff`).
+  It does not try while there is no network; the `ConnectivityManager` callback (`NetworkMonitor`) reconnects at once when a network comes back, and starts the waits again from 10 seconds.
+- The waits are coroutine delays, with no wakelock and no alarm, so in Doze they may run late.
+- The login token is refreshed 10 minutes before it expires, through the same `POST /api/calling/token` path and the same encrypted cache, never during a call (`TokenRefresh`, `TelnyxSession`).
+  A token that expires while the socket is up does not drop it; the next login fetches a new one.
+
+Memory:
+
+- The service keeps no Activity, Compose state, call history or cache.
+  While the app is closed, the process holds the app graph (the session store, the server client, the one `TelnyxClient`, Core-Telecom's `CallsManager` and the call controller) and nothing from the screens, which Android frees with the Activity.
+- The Telnyx SDK keeps, while connected: one OkHttp WebSocket client (a new `OkHttpClient`, with its own thread pool, is built for every socket), its network callback, the last socket message and the last WebSocket frame (its flows replay one item, and two deprecated LiveData copies hold the same), short ping timing lists (30 entries), and a debug data collector.
+  Media (the WebRTC peer connection and audio) exists only during a call.
+- The service runs in the app's one process on purpose: the socket, the call controller and Telecom must live together, and a separate process would mean two owners of the login.
+  The cost is that code already loaded for the screens stays mapped until Android ends the process; it is not heap Android can reclaim from the app.
 
 ### What was taken from the Telnyx sample, and what changed
 
@@ -141,7 +198,7 @@ These facts are from the SDK source at 3.8.3 and Telnyx's docs (`docs-markdown/p
 
 1. At login the app passes its FCM token in `TokenConfig(fcmToken = ...)`.
    The SDK sends it as `push_device_token`, and Telnyx stores it for this SIP user (up to five devices).
-2. A call to the SIP user while the app has no socket makes Telnyx send a high-priority FCM data message with `message` and `metadata` (a JSON string with `call_id`, `caller_name`, `caller_number`, `voice_sdk_id` and routing fields).
+2. A call to the SIP user while the app has no socket (the background connection is off or down) makes Telnyx send a high-priority FCM data message with `message` and `metadata` (a JSON string with `call_id`, `caller_name`, `caller_number`, `voice_sdk_id` and routing fields).
 3. `CommsHubMessagingService` starts `CallService`, which posts the ringing notification, registers the call with Android Telecom, and calls `TelnyxClient.connect(tokenConfig, txPushMetaData = metadata)` with the cached login token (or a new one from the Worker when it is close to expiry).
 4. After login the SDK sends `attachCall`, and Telnyx sends the invite on the new socket.
    If no invite arrives within 10 seconds, the SDK ends the pending call itself.
@@ -319,10 +376,17 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Outgoing call from the dial pad: the other phone shows the professional number; "Calling…", "Ringing…", then the timer.
 - [ ] A cellular call arrives during a Comms Hub call, and the reverse: neither call breaks silently.
 - [ ] Airplane mode on and off with the app open: the status line goes Offline with the reason, then back to Ready.
+- [ ] Background connection: after sign-in, a "Ready for calls" notice sits at the bottom of the shade with no status bar icon and no sound; the status line says "Connected in the background. Push is the backup."
+- [ ] Background connection: swipe the app away, wait ten minutes, call: it rings at once, and only once.
+- [ ] Background connection: restart the phone, unlock it, do not open the app, call: it rings.
+- [ ] Background connection: turn the switch off in Settings: the notice goes away, the line under Ready says calls ring even when the app is closed, and a call to the closed app still rings by push.
+- [ ] Background connection: a full day closed and unplugged: note the battery use for Comms Hub in Android's battery screen, and that it still rings.
 
 ## Not settled yet
 
-- Whether the push call's `call_id` equals the socket invite's call id: the app does not rely on it (it binds the first invite after a push), and cleanup pushes are matched on the push `call_id`.
+- Whether the push call's `call_id` equals the socket invite's call id: the app does not rely on it (it binds the first invite after a push, and joins a push to a socket call by id or caller number), and cleanup pushes are matched on the push `call_id`.
+- Whether Telnyx pushes at all while this phone's socket is up, and in which order the push and the invite arrive: the app handles either order, but only a device test shows what happens.
+- What the background connection costs in battery and memory, and how it behaves in Doze and under Samsung's battery manager ("Sleeping apps"): only a week on the owner's phone shows it.
 - Whether Telnyx sends "Missed call!" to a phone that declined: the app ignores it then, because the call is no longer ringing.
 - How quickly a push arrives on the owner's phone under Doze with the battery exemption: only a device test shows it.
 - The Worker change in "Then: make the Worker ring the app first" is described, not built: it belongs to the `worker/` lane.

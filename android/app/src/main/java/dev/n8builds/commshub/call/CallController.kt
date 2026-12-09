@@ -108,10 +108,12 @@ class CallController(
             return
         }
         clearJob?.cancel()
-        _state.value = null
         answerWhenInviteArrives = false
         val localId = UUID.randomUUID().toString()
-        reduce(
+        // Replaces an ended call still on screen in one step, so the call service never sees
+        // "no call" in between and stops itself while this one starts ringing.
+        _state.value = CallReducer.reduce(
+            null,
             CallEvent.IncomingPush(
                 localId = localId,
                 pushCallId = push.pushCallId,

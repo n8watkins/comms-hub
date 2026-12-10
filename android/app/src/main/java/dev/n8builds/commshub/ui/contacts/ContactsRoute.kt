@@ -16,6 +16,7 @@ import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.hub.HubResult
 import dev.n8builds.commshub.ui.block.BlockController
 import dev.n8builds.commshub.ui.history.CallDetailRoute
+import dev.n8builds.commshub.ui.shell.TabChrome
 import kotlinx.coroutines.delay
 
 /**
@@ -26,7 +27,7 @@ import kotlinx.coroutines.delay
  * [onCallBack] hands a number to the dial pad; null hides the call buttons.
  */
 @Composable
-fun ContactsRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -> Unit)?) {
+fun ContactsRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> Unit)?) {
     var contactId by rememberSaveable { mutableStateOf<String?>(null) }
     var callId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -45,11 +46,12 @@ fun ContactsRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) ->
         loader.search(query)
     }
 
-    BackHandler {
+    // On the list itself Back is the tab shell's; only an open contact or call is closed here.
+    BackHandler(enabled = callId != null || contactId != null) {
         when {
             callId != null -> callId = null
             contactId != null -> contactId = null
-            else -> onClose()
+            else -> Unit
         }
     }
 
@@ -69,7 +71,7 @@ fun ContactsRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) ->
             ContactListScreen(
                 // The box shows what is typed now, not the query of the answer on screen.
                 state = state.copy(query = query),
-                onBack = onClose,
+                chrome = chrome,
                 onQueryChange = { query = it },
                 onRefresh = loader::refresh,
                 onOpen = { contactId = it.id },

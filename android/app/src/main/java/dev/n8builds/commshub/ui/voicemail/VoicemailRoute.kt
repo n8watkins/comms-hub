@@ -2,21 +2,18 @@ package dev.n8builds.commshub.ui.voicemail
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,38 +24,41 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.AppGraph
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.CallItem
 import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.hub.HubResult
+import dev.n8builds.commshub.ui.components.CallIconButton
+import dev.n8builds.commshub.ui.components.CardRow
 import dev.n8builds.commshub.ui.history.CallDetailRoute
 import dev.n8builds.commshub.ui.history.CallListLoader
 import dev.n8builds.commshub.ui.history.CallListScreen
-import dev.n8builds.commshub.ui.history.DayKind
+import dev.n8builds.commshub.ui.history.CallerAvatar
 import dev.n8builds.commshub.ui.history.HistoryText
+import dev.n8builds.commshub.ui.shell.TabChrome
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
 /**
- * The voicemail section: the messages callers left, newest first, and one message opened from the
+ * The Voicemail tab: the messages callers left, newest first, and one message opened from the
  * list. It is the call history filtered to voicemails on the server, so it looks and behaves like
  * the Calls list, and a message opens in the same screen with the same player.
  *
  * [onCallBack] hands a number to the dial pad; null hides the button.
  */
 @Composable
-fun VoicemailRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -> Unit)?) {
+fun VoicemailRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> Unit)?) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val loader = remember {
@@ -73,9 +73,8 @@ fun VoicemailRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -
     LaunchedEffect(loader) { loader.start() }
     val listState = rememberLazyListState()
 
-    BackHandler {
-        if (openId != null) openId = null else onClose()
-    }
+    // On the list itself Back is the tab shell's; only an open message is closed here.
+    BackHandler(enabled = openId != null) { openId = null }
 
     val id = openId
     if (id == null) {
@@ -83,19 +82,16 @@ fun VoicemailRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -
         CallListScreen(
             state = state,
             listState = listState,
-            onBack = onClose,
+            chrome = chrome,
             onRefresh = loader::refresh,
             onLoadMore = loader::loadMore,
             onOpen = { openId = it.id },
-            title = R.string.voicemail_title,
             emptyTitle = R.string.voicemail_empty_title,
             emptyBody = R.string.voicemail_empty_body,
-            row = { call, now, zone, locale ->
-                VoicemailRow(
+            row = { call, _, zone, locale ->
+                VoicemailCard(
                     call = call,
-                    now = now,
-                    zone = zone,
-                    locale = locale,
+                    time = HistoryText.timeOfDay(call.startedAt, zone, locale),
                     onClick = { openId = call.id },
                     onMarkHeard = {
                         scope.launch {
@@ -108,7 +104,6 @@ fun VoicemailRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -
                         }
                     },
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
             },
         )
     } else {
@@ -116,67 +111,56 @@ fun VoicemailRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -
     }
 }
 
+/** One voicemail as a card: who, how long and when, the start of the words, and "Mark heard" while it is new. */
 @Composable
-private fun VoicemailRow(
+fun VoicemailCard(
     call: CallItem,
-    now: Instant,
-    zone: ZoneId,
-    locale: Locale,
+    time: String?,
     onClick: () -> Unit,
     onMarkHeard: () -> Unit,
 ) {
     val title = HistoryText.title(call, stringResource(R.string.unknown_caller))
-    val whenText = HistoryText.whenText(call.startedAt, now, zone, locale)?.let { w ->
-        if (w.day == DayKind.YESTERDAY) stringResource(R.string.history_yesterday) else w.label
-    }.orEmpty()
     val length = VoicemailText.length(call)
     val preview = VoicemailText.preview(call.voicemailTranscript)
     val unheard = !call.seen
     val newLabel = stringResource(R.string.history_new)
     val noWords = stringResource(R.string.voicemail_no_transcript)
-    val details = listOfNotNull(HistoryText.numberLine(call), length).joinToString(" · ")
+    val details = listOfNotNull(length, time).joinToString(" · ")
     val description = buildString {
         if (unheard) append(newLabel).append(". ")
         append(title)
-        if (whenText.isNotEmpty()) append(", ").append(whenText)
+        if (time != null) append(", ").append(time)
         if (length != null) append(", ").append(length)
         append(". ").append(preview ?: noWords)
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .heightIn(min = 72.dp)
-            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    CardRow(
+        leading = { CallerAvatar(call) },
+        onClick = onClick,
+        trailing = { CallIconButton(number = call.from, label = title) },
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .then(if (unheard) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier),
-        )
         Column(
-            modifier = Modifier.weight(1f).clearAndSetSemantics { contentDescription = description },
+            modifier = Modifier.clearAndSetSemantics { contentDescription = description },
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (unheard) FontWeight.Bold else null,
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                    fontWeight = if (unheard) FontWeight.Bold else FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                Text(whenText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                if (unheard) {
+                    Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                }
             }
             if (details.isNotEmpty()) {
                 Text(
                     details,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -191,9 +175,11 @@ private fun VoicemailRow(
             )
         }
         if (unheard) {
-            TextButton(onClick = onMarkHeard, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.voicemail_mark_heard))
-            }
+            AssistChip(
+                onClick = onMarkHeard,
+                label = { Text(stringResource(R.string.voicemail_mark_heard)) },
+                modifier = Modifier.padding(top = 6.dp).heightIn(min = 40.dp),
+            )
         }
     }
 }

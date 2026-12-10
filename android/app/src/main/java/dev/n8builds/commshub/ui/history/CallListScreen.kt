@@ -1,13 +1,11 @@
 package dev.n8builds.commshub.ui.history
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,18 +16,20 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.automirrored.outlined.CallMade
+import androidx.compose.material.icons.automirrored.outlined.CallMissed
+import androidx.compose.material.icons.automirrored.outlined.CallReceived
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Voicemail
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,45 +43,52 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.CallItem
+import dev.n8builds.commshub.data.CallKind
 import dev.n8builds.commshub.hub.HubError
+import dev.n8builds.commshub.ui.components.AvatarIcon
+import dev.n8builds.commshub.ui.components.AvatarLetter
+import dev.n8builds.commshub.ui.components.CallIconButton
+import dev.n8builds.commshub.ui.components.CardRow
+import dev.n8builds.commshub.ui.components.SectionHeading
+import dev.n8builds.commshub.ui.shell.TabChrome
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
-/** The recent calls, newest first, with pull to refresh and more as the list is scrolled. */
+/**
+ * The calls (or the voicemails) as cards grouped under day headings, newest first, with pull to refresh and
+ * more as the list is scrolled.
+ *
+ * [header] scrolls with the list and stays visible while it is loading, empty or failed (the Calls tab keeps its
+ * connection status, update card and filter chips there). [filter] narrows the pages loaded so far.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallListScreen(
     state: CallListState,
     listState: LazyListState,
-    onBack: () -> Unit,
+    chrome: TabChrome,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onOpen: (CallItem) -> Unit,
-    /** The screen's title and its words for an empty list; the voicemail list passes its own. */
-    title: Int = R.string.history_title,
+    /** The words for an empty list; the voicemail list passes its own. */
     emptyTitle: Int = R.string.history_empty_title,
     emptyBody: Int = R.string.history_empty_body,
-    /** How one row looks; null is the call row. */
+    header: @Composable () -> Unit = {},
+    filter: CallFilter = CallFilter.ALL,
+    /** How one row looks; null is the call card. */
     row: (@Composable (call: CallItem, now: Instant, zone: ZoneId, locale: Locale) -> Unit)? = null,
 ) {
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
-                },
-            )
-        },
+        topBar = chrome.topBar,
+        bottomBar = chrome.bottomBar,
+        snackbarHost = chrome.snackbarHost,
         containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         val mode = CallListReducer.mode(state)
@@ -91,7 +98,7 @@ fun CallListScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             when (mode) {
-                CallListMode.Loading -> Centered {
+                CallListMode.Loading -> Centered(header) {
                     CircularProgressIndicator()
                     Text(
                         stringResource(R.string.history_loading),
@@ -99,7 +106,7 @@ fun CallListScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                CallListMode.Empty -> Centered {
+                CallListMode.Empty -> Centered(header) {
                     Text(stringResource(emptyTitle), style = MaterialTheme.typography.titleMedium)
                     Text(
                         stringResource(emptyBody),
@@ -107,24 +114,31 @@ fun CallListScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                is CallListMode.Failed -> Centered {
+                is CallListMode.Failed -> Centered(header) {
                     Text(problemText(mode.error), style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = onRefresh, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.history_retry))
                     }
                 }
-                CallListMode.Content -> CallRows(state, listState, onLoadMore, onRefresh, onOpen, row)
+                CallListMode.Content -> CallRows(state, listState, header, filter, onLoadMore, onOpen, row)
             }
         }
     }
+}
+
+/** One item of the list: a day heading or a call. */
+private sealed interface Entry {
+    data class Heading(val key: String, val text: String) : Entry
+    data class Call(val item: CallItem) : Entry
 }
 
 @Composable
 private fun CallRows(
     state: CallListState,
     listState: LazyListState,
+    header: @Composable () -> Unit,
+    filter: CallFilter,
     onLoadMore: () -> Unit,
-    onRefresh: () -> Unit,
     onOpen: (CallItem) -> Unit,
     row: (@Composable (call: CallItem, now: Instant, zone: ZoneId, locale: Locale) -> Unit)?,
 ) {
@@ -132,6 +146,12 @@ private fun CallRows(
     val now = remember { Instant.now() }
     val zone = remember { ZoneId.systemDefault() }
     val locale = LocalConfiguration.current.locales[0]
+    val today = stringResource(R.string.history_today)
+    val yesterday = stringResource(R.string.history_yesterday)
+    val shown = remember(state.items, filter) { state.items.filter(filter::matches) }
+    val entries = remember(shown, now, zone, locale, today, yesterday) {
+        groupByDay(shown, now, zone, locale, today, yesterday)
+    }
 
     val nearEnd by remember(listState) {
         derivedStateOf {
@@ -144,7 +164,8 @@ private fun CallRows(
         if (nearEnd && CallListReducer.canLoadMore(state)) onLoadMore()
     }
 
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
+        item(key = "header") { header() }
         val error = state.error
         if (error != null && !state.moreFailed) {
             item(key = "banner") {
@@ -154,21 +175,65 @@ private fun CallRows(
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                         .clip(MaterialTheme.shapes.medium)
                         .background(MaterialTheme.colorScheme.errorContainer)
                         .padding(12.dp),
                 )
             }
         }
-        items(state.items, key = { it.id }) { call ->
-            if (row != null) row(call, now, zone, locale) else CallRow(call, now, zone, locale, onClick = { onOpen(call) })
-            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        if (shown.isEmpty()) {
+            item(key = "filter-empty") {
+                Text(
+                    stringResource(
+                        if (filter == CallFilter.MISSED) R.string.filter_empty_missed else R.string.filter_empty_voicemail,
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                )
+            }
+        }
+        items(entries, key = { if (it is Entry.Call) it.item.id else (it as Entry.Heading).key }) { entry ->
+            when (entry) {
+                is Entry.Heading -> SectionHeading(entry.text)
+                is Entry.Call -> if (row != null) {
+                    row(entry.item, now, zone, locale)
+                } else {
+                    CallCard(entry.item, zone, locale, onClick = { onOpen(entry.item) })
+                }
+            }
         }
         item(key = "footer") {
             Footer(state, onLoadMore)
         }
     }
+}
+
+private fun groupByDay(
+    calls: List<CallItem>,
+    now: Instant,
+    zone: ZoneId,
+    locale: Locale,
+    today: String,
+    yesterday: String,
+): List<Entry> {
+    val out = ArrayList<Entry>(calls.size + 8)
+    var lastDay: DayGroup? = null
+    for (call in calls) {
+        val day = HistoryText.dayOf(call.startedAt, now, zone)
+        if (day != null && day.date != lastDay?.date) {
+            val text = when (day.kind) {
+                DayKind.TODAY -> today
+                DayKind.YESTERDAY -> yesterday
+                else -> HistoryText.dateHeading(day.date, now, zone, locale)
+            }
+            out += Entry.Heading("day-${day.date}", text)
+            lastDay = day
+        }
+        out += Entry.Call(call)
+    }
+    return out
 }
 
 @Composable
@@ -196,91 +261,117 @@ private fun Footer(state: CallListState, onLoadMore: () -> Unit) {
     }
 }
 
+/** The big type of a card's first line: a name or a number, as in the phone's own call list. */
+internal val CardTitleSize = 20.sp
+
+/** A card of the calls list: avatar, who, a direction arrow with how it went and when, and a call button. */
 @Composable
-private fun CallRow(call: CallItem, now: Instant, zone: ZoneId, locale: Locale, onClick: () -> Unit) {
-    val unknown = stringResource(R.string.unknown_caller)
-    val title = HistoryText.title(call, unknown)
+private fun CallCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Unit) {
+    val title = HistoryText.title(call, stringResource(R.string.unknown_caller))
     val outcome = outcomeLabel(HistoryText.outcome(call.kind))
-    val whenText = HistoryText.whenText(call.startedAt, now, zone, locale)?.let { w ->
-        if (w.day == DayKind.YESTERDAY) stringResource(R.string.history_yesterday) else w.label
-    }.orEmpty()
-    val numberLine = HistoryText.numberLine(call)
+    val time = HistoryText.timeOfDay(call.startedAt, zone, locale)
+    val direction = HistoryText.direction(call.kind)
+    val missed = direction == Direction.MISSED
     val recording = HistoryText.hasAudio(call)
-    val recordingLabel = stringResource(R.string.history_has_recording)
-    val newLabel = stringResource(R.string.history_new)
-    val spamLabel = stringResource(R.string.history_spam)
     val unseen = !call.seen
     val description = buildString {
-        if (unseen) append(newLabel).append(". ")
+        if (unseen) append(stringResource(R.string.history_new)).append(". ")
         append(title).append(". ").append(outcome)
-        if (whenText.isNotEmpty()) append(", ").append(whenText)
-        if (recording) append(". ").append(recordingLabel)
-        if (call.isSpam) append(". ").append(spamLabel)
+        if (time != null) append(", ").append(time)
+        if (recording) append(". ").append(stringResource(R.string.history_has_recording))
+        if (call.isSpam) append(". ").append(stringResource(R.string.history_spam))
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .heightIn(min = 72.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .clearAndSetSemantics { contentDescription = description },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    CardRow(
+        leading = { CallAvatar(call) },
+        onClick = onClick,
+        trailing = { CallIconButton(number = call.from, label = title) },
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .then(if (unseen) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier),
-        )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (unseen) FontWeight.Bold else null,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                listOfNotNull(numberLine, outcome).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                whenText,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-            if (recording) {
-                Icon(
-                    Icons.Outlined.GraphicEq,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+        Column(
+            modifier = Modifier.clearAndSetSemantics { contentDescription = description },
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    title,
+                    fontSize = CardTitleSize,
+                    lineHeight = 26.sp,
+                    fontWeight = if (unseen) FontWeight.Bold else FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-            } else {
-                Spacer(Modifier.size(20.dp))
+                if (unseen) {
+                    Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                }
+            }
+            val lineColor = if (missed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(directionIcon(direction), contentDescription = null, tint = lineColor, modifier = Modifier.padding(top = 3.dp).size(18.dp))
+                Text(
+                    listOfNotNull(outcome, time).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = lineColor,
+                    // Two lines, so a long outcome ("Handled by the receptionist") or a large font wraps instead of cutting the time.
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                // A voicemail's recording is what the card already says; the icon marks the other recordings.
+                if (recording && call.kind != CallKind.VOICEMAIL) {
+                    Icon(
+                        Icons.Outlined.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 3.dp).size(18.dp),
+                    )
+                }
             }
         }
     }
 }
 
+/** The avatar of a call card: a voicemail icon for voicemails, else the caller's initial, else a person for numbers. */
 @Composable
-private fun Centered(content: @Composable () -> Unit) {
+private fun CallAvatar(call: CallItem) {
+    val letter = HistoryText.avatarLetter(call)
+    when {
+        call.kind == CallKind.VOICEMAIL -> AvatarIcon(Icons.Outlined.Voicemail, tinted = true)
+        letter != null -> AvatarLetter(letter)
+        else -> AvatarIcon(Icons.Outlined.Person)
+    }
+}
+
+/** The avatar for rows that are all of one kind (the voicemail list): the initial, else a person. */
+@Composable
+internal fun CallerAvatar(call: CallItem) {
+    val letter = HistoryText.avatarLetter(call)
+    if (letter != null) AvatarLetter(letter) else AvatarIcon(Icons.Outlined.Person)
+}
+
+internal fun directionIcon(direction: Direction) = when (direction) {
+    Direction.INCOMING -> Icons.AutoMirrored.Outlined.CallReceived
+    Direction.OUTGOING -> Icons.AutoMirrored.Outlined.CallMade
+    Direction.MISSED -> Icons.AutoMirrored.Outlined.CallMissed
+    Direction.BLOCKED -> Icons.Outlined.Block
+}
+
+@Composable
+private fun Centered(header: @Composable () -> Unit, content: @Composable () -> Unit) {
     // Scrollable so pull to refresh also works on the empty and error screens.
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        contentPadding = PaddingValues(32.dp),
+        contentPadding = PaddingValues(bottom = 32.dp),
     ) {
-        item { Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) { content() } }
+        item { header() }
+        item {
+            Column(
+                modifier = Modifier.padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) { content() }
+        }
     }
 }
 

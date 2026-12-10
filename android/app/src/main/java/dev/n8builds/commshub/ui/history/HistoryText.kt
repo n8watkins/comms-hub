@@ -8,6 +8,7 @@ import dev.n8builds.commshub.phone.PhoneNumbers
 import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -21,6 +22,9 @@ enum class DayKind { TODAY, YESTERDAY, WEEKDAY, DATE }
 
 /** When a call happened. [label] is the clock time for [DayKind.TODAY], the weekday or date otherwise; empty for yesterday. */
 data class WhenText(val day: DayKind, val label: String)
+
+/** One day heading of a list. [kind] is [DayKind.DATE] for every day older than yesterday. */
+data class DayGroup(val kind: DayKind, val date: LocalDate)
 
 /** Which sentence explains a failed request. */
 enum class ProblemKind { OFFLINE, UNREACHABLE, OTHER }
@@ -37,6 +41,17 @@ object HistoryText {
         CallKind.OUTGOING -> Outcome.OUTGOING
         CallKind.OTHER -> Outcome.OTHER
     }
+
+    fun direction(kind: CallKind): Direction = when (kind) {
+        CallKind.OUTGOING -> Direction.OUTGOING
+        CallKind.MISSED -> Direction.MISSED
+        CallKind.BLOCKED -> Direction.BLOCKED
+        else -> Direction.INCOMING
+    }
+
+    /** The letter inside an avatar: the first letter of the name, upper case; null when there is no name or it starts with a digit or symbol (a number is not a person). */
+    fun avatarLetter(item: CallItem): String? =
+        item.name?.trim()?.firstOrNull()?.takeIf { it.isLetter() }?.uppercaseChar()?.toString()
 
     fun problem(error: HubError): ProblemKind = when (error) {
         HubError.NoNetwork -> ProblemKind.OFFLINE
@@ -81,6 +96,30 @@ object HistoryText {
             thenDay.year == today.year -> WhenText(DayKind.DATE, DateTimeFormatter.ofPattern("MMM d", locale).withZone(zone).format(then))
             else -> WhenText(DayKind.DATE, DateTimeFormatter.ofPattern("MMM d, yyyy", locale).withZone(zone).format(then))
         }
+    }
+
+    /** The clock time alone ("6:39 PM"), for rows that sit under a day heading; null when the time cannot be read. */
+    fun timeOfDay(startedAt: String, zone: ZoneId, locale: Locale): String? {
+        val then = parse(startedAt) ?: return null
+        return DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).withZone(zone).format(then)
+    }
+
+    /** The day a call fell on, for the day headings of a list; null when the time cannot be read. */
+    fun dayOf(startedAt: String, now: Instant, zone: ZoneId): DayGroup? {
+        val then = parse(startedAt) ?: return null
+        val date = then.atZone(zone).toLocalDate()
+        val today = now.atZone(zone).toLocalDate()
+        return when (Duration.between(date.atStartOfDay(), today.atStartOfDay()).toDays()) {
+            0L -> DayGroup(DayKind.TODAY, date)
+            1L -> DayGroup(DayKind.YESTERDAY, date)
+            else -> DayGroup(DayKind.DATE, date)
+        }
+    }
+
+    /** The heading text for a day other than today and yesterday: "Wednesday, Dec 2", with the year when it is not this year. */
+    fun dateHeading(date: LocalDate, now: Instant, zone: ZoneId, locale: Locale): String {
+        val pattern = if (date.year == now.atZone(zone).year) "EEEE, MMM d" else "EEEE, MMM d, yyyy"
+        return DateTimeFormatter.ofPattern(pattern, locale).format(date)
     }
 
     /** The full date and time for the detail header, or null when it cannot be read. */

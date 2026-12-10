@@ -219,6 +219,24 @@
     <string name="contacts_no_match">No contact matches</string>
     <string name="contacts_cut">Showing %1$d of %2$d. Search to narrow the list.</string>
     <string name="contacts_personal">Personal</string>
+
+    <!-- Bottom navigation, filters and the restyled lists -->
+    <string name="tab_calls">Calls</string>
+    <string name="tab_keypad">Keypad</string>
+    <string name="tab_voicemail">Voicemail</string>
+    <string name="tab_contacts">Contacts</string>
+    <string name="filter_all">All</string>
+    <string name="filter_missed">Missed</string>
+    <string name="filter_voicemail">Voicemail</string>
+    <string name="filter_empty_missed">No missed calls</string>
+    <string name="filter_empty_voicemail">No voicemails</string>
+    <string name="history_today">Today</string>
+    <string name="call_number_action">Call %1$s</string>
+    <string name="keypad_from_business">From your business number</string>
+    <string name="keypad_from_business_number">From your business number, %1$s</string>
+    <string name="setup_version">Version %1$s (%2$d)</string>
+    <string name="direction_incoming">Incoming</string>
+    <string name="direction_outgoing">Outgoing</string>
     <string name="contact_title">Contact</string>
     <string name="contact_loading">Loading the contact…</string>
     <string name="contact_numbers">Numbers</string>

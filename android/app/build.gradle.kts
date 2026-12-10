@@ -182,6 +182,10 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric needs the app's resources for the screenshot tests.
+        unitTests.isIncludeAndroidResources = true
+        // The screenshot tests write their PNGs (app/build/screenshots); nothing is compared.
+        unitTests.all { it.systemProperty("roborazzi.test.record", "true") }
     }
 
     packaging {
@@ -211,6 +215,8 @@ dependencies {
     implementation(libs.googleid)
 
     debugImplementation(libs.compose.ui.tooling)
+    // Screenshot tests (Robolectric + Roborazzi) need the empty test activity in the debug manifest.
+    debugImplementation(libs.compose.ui.test.manifest)
 
     constraints {
         // The Telnyx SDK pulls appcompat 1.2.0, which brings fragment 1.1.0. That version
@@ -222,4 +228,9 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 }

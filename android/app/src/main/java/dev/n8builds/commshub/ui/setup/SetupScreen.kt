@@ -27,7 +27,7 @@ import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,7 +49,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.R
+import dev.n8builds.commshub.ui.components.ListCardShape
 import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.phone.PhoneNumbers
 import dev.n8builds.commshub.system.Requirement
@@ -68,6 +70,8 @@ fun SetupScreen(
     onFix: (RequirementState) -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit,
+    /** "Version 0.1.4 (5)": the build's versionName and versionCode. */
+    versionText: String = stringResource(R.string.setup_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -96,57 +100,69 @@ fun SetupScreen(
                 text = stringResource(R.string.setup_intro),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
-            SwitchRow(
-                icon = Icons.Outlined.Sync,
-                title = stringResource(R.string.setup_stay_connected_title),
-                body = stringResource(R.string.setup_stay_connected_body),
-                checked = stayConnected,
-                onCheckedChange = onStayConnectedChange,
-            )
-            if (!pushConfigured) {
-                RequirementRow(
-                    icon = Icons.Outlined.CloudOff,
-                    title = stringResource(R.string.setup_push_title),
-                    body = stringResource(R.string.setup_push_body),
-                    satisfied = false,
-                    optional = false,
-                    action = null,
-                    onAction = {},
+            SetupCard {
+                SwitchRow(
+                    icon = Icons.Outlined.Sync,
+                    title = stringResource(R.string.setup_stay_connected_title),
+                    body = stringResource(R.string.setup_stay_connected_body),
+                    checked = stayConnected,
+                    onCheckedChange = onStayConnectedChange,
                 )
-            }
-            requirements.forEach { state ->
-                val copy = copyFor(state.requirement)
-                RequirementRow(
-                    icon = copy.icon,
-                    title = stringResource(copy.title),
-                    body = stringResource(copy.body),
-                    satisfied = state.satisfied,
-                    optional = state.optional,
-                    action = stringResource(copy.action),
-                    onAction = { onFix(state) },
-                )
+                if (!pushConfigured) {
+                    RequirementRow(
+                        icon = Icons.Outlined.CloudOff,
+                        title = stringResource(R.string.setup_push_title),
+                        body = stringResource(R.string.setup_push_body),
+                        satisfied = false,
+                        optional = false,
+                        action = null,
+                        onAction = {},
+                    )
+                }
+                requirements.forEach { state ->
+                    val copy = copyFor(state.requirement)
+                    RequirementRow(
+                        icon = copy.icon,
+                        title = stringResource(copy.title),
+                        body = stringResource(copy.body),
+                        satisfied = state.satisfied,
+                        optional = state.optional,
+                        action = stringResource(copy.action),
+                        onAction = { onFix(state) },
+                    )
+                }
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
+            Spacer(Modifier.height(8.dp))
             SectionHeader(stringResource(R.string.setup_section_account))
-            account?.let {
-                if (it.email.isNotBlank()) AccountLine(stringResource(R.string.setup_account_google), it.email)
-                AccountLine(
-                    stringResource(R.string.setup_account_caller_id),
-                    it.businessNumber?.let(PhoneNumbers::formatForDisplay) ?: stringResource(R.string.setup_account_no_number),
-                )
+            SetupCard {
+                account?.let {
+                    if (it.email.isNotBlank()) AccountLine(stringResource(R.string.setup_account_google), it.email)
+                    AccountLine(
+                        stringResource(R.string.setup_account_caller_id),
+                        it.businessNumber?.let(PhoneNumbers::formatForDisplay) ?: stringResource(R.string.setup_account_no_number),
+                    )
+                }
+                OutlinedButton(
+                    onClick = { confirmSignOut = true },
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.setup_sign_out))
+                }
             }
-            OutlinedButton(
-                onClick = { confirmSignOut = true },
-                modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.setup_sign_out))
-            }
+
+            // Which build this is, so a report ("it does X on 0.1.4") can be matched to an update.
+            Text(
+                text = versionText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+            )
         }
     }
 
@@ -314,10 +330,20 @@ private fun SwitchRow(
 
 @Composable
 private fun AccountLine(label: String, value: String) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-        }
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+/** A rounded card holding a group of settings rows, in the same style as the call cards. */
+@Composable
+private fun SetupCard(content: @Composable () -> Unit) {
+    Surface(
+        shape = ListCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+    ) {
+        Column { content() }
     }
 }

@@ -10,7 +10,7 @@ Texting and chat are for later lanes.
 
 ## Call history
 
-The clock icon on the home screen opens Recent calls, newest first, and a tap opens one call: the receptionist's summary and conversation, the voicemail words, and the recording or voicemail to play.
+The Calls tab (the home tab, with the connection status, the update card and the All, Missed and Voicemail chips) lists recent calls as cards under day headings, newest first, and a tap opens one call: the receptionist's summary and conversation, the voicemail words, and the recording or voicemail to play.
 The app uses the Worker's existing owner API with its device token, so the server needs no change: `GET /api/calls` (paged by `nextCursor`), `GET /api/calls/:id`, `GET /api/calls/:id/audio` (streamed with the token in the `Authorization` header, range requests) and `POST /api/calls/:id/seen`.
 The server stays the only history.
 The one thing kept on the phone is the first page of the list, encrypted like the session and deleted on sign-out, so the list still opens without a connection.
@@ -21,7 +21,7 @@ Nothing from the history is written to the log.
 
 ## Voicemail, contacts and blocking
 
-Two more icons on the home screen open Voicemail and Contacts.
+The Voicemail and Contacts tabs in the bottom navigation (Calls, Keypad, Voicemail, Contacts) open these lists as the same kind of cards; Setup opens from the gear in the top bar and shows the version at the bottom.
 There is no texting of any kind.
 
 - **Voicemail** is the call history filtered on the server (`GET /api/calls?filter=voicemail`), in the same list screen as Recent calls: who, when, length, the start of the words (when the server has them), a dot for messages not heard yet and a "Mark heard" button on those (`POST /api/calls/:id/seen`).
@@ -172,7 +172,7 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. `AppSettings`: the Settings switches, in a separate plain file. |
 | `phone` | `PhoneNumbers`: E.164 conversion and US display form. |
 | `system` | `DeviceReadiness` (permissions, full-screen intent, battery) and `NetworkMonitor`. |
-| `ui` | Compose screens: sign-in (one "Sign in with Google" button), home (status line and dial pad), settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
+| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Keypad, Voicemail, Contacts), Setup with the version, settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
 | `update` | The in-app updater, `direct` flavor only (`src/direct`): `UpdatePolicy` (every decision, pure and unit tested), `UpdateServer` (the two server routes), `UpdateInstaller` and `UpdateInstallReceiver` (Android's PackageInstaller), `AppUpdates` (wires them together) and `UpdateRow` (the home screen card). `src/store` has a no-op `AppUpdates` and an empty `UpdateRow` with the same names. |
 
 Connection policy (`ConnectionPolicy`):
@@ -516,3 +516,8 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
   A real release key, kept outside the repository, settles this, and is needed for Google Play anyway (where Play App Signing holds the key).
 - Whether the server answers a `Range` request for `GET /api/app/download/<versionCode>`: the app resumes when it does and starts over when it does not; the first real download shows which.
 - Whether Android 12+ ever skips its install confirm screen for this app: `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` only works when Comms Hub itself installed the current version, so the first in-app update always asks, and later ones may not.
+
+## Screenshot tests
+
+`ScreenshotTest` (Robolectric with Roborazzi) draws the main screens with obviously fake data to PNG files in `app/build/screenshots`, in dark and light, at 360 dp wide and at font scale 1.3.
+It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.

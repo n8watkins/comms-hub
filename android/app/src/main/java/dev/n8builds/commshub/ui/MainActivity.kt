@@ -35,7 +35,10 @@ import dev.n8builds.commshub.ui.call.CallActivity
 import dev.n8builds.commshub.ui.contacts.ContactsRoute
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
 import dev.n8builds.commshub.ui.dialer.rememberStartCall
-import dev.n8builds.commshub.ui.home.HomeScreen
+import dev.n8builds.commshub.ui.home.CallsHeader
+import dev.n8builds.commshub.ui.keypad.KeypadScreen
+import dev.n8builds.commshub.ui.shell.MainTab
+import dev.n8builds.commshub.ui.shell.TabChrome
 import dev.n8builds.commshub.ui.home.HomeStatusResolver
 import dev.n8builds.commshub.ui.history.CallHistoryRoute
 import dev.n8builds.commshub.ui.home.rememberSnackbarHostState
@@ -91,9 +94,7 @@ class MainActivity : ComponentActivity() {
         val handedNumber by pendingDial.collectAsStateWithLifecycle()
         var showSetup by rememberSaveable { mutableStateOf(false) }
         var dialed by rememberSaveable { mutableStateOf("") }
-        var showCalls by rememberSaveable { mutableStateOf(false) }
-        var showVoicemail by rememberSaveable { mutableStateOf(false) }
-        var showContacts by rememberSaveable { mutableStateOf(false) }
+        var tab by rememberSaveable { mutableStateOf(MainTab.CALLS) }
         var requirements by remember { mutableStateOf(readiness.check()) }
         val snackbar = rememberSnackbarHostState()
 
@@ -113,8 +114,13 @@ class MainActivity : ComponentActivity() {
             handedNumber?.let {
                 pendingDial.value = null
                 showSetup = false
-                showCalls = false
-                if (it.place) startCall(it.number) else dialed = it.number
+                if (it.place) {
+                    startCall(it.number)
+                } else {
+                    // A number handed in without placing the call fills the keypad.
+                    dialed = it.number
+                    tab = MainTab.KEYPAD
+                }
             }
         }
 
@@ -139,29 +145,14 @@ class MainActivity : ComponentActivity() {
         }
 
         BackHandler(enabled = showSetup) { showSetup = false }
+        // Back from another tab goes to Calls first; from Calls it leaves the app. An open call or
+        // contact closes first, because its own handler is registered later.
+        BackHandler(enabled = !showSetup && tab != MainTab.CALLS) { tab = MainTab.CALLS }
 
         // Screens reach the same starter through LocalStartCall (for example the contacts list).
         CompositionLocalProvider(LocalStartCall provides startCall) {
-            if (showVoicemail) {
-                VoicemailRoute(
-                    graph = graph,
-                    onClose = { showVoicemail = false },
-                    onCallBack = startCall,
-                )
-            } else if (showContacts) {
-                ContactsRoute(
-                    graph = graph,
-                    onClose = { showContacts = false },
-                    onCallBack = startCall,
-                )
-            } else if (showCalls) {
-                CallHistoryRoute(
-                    graph = graph,
-                    onClose = { showCalls = false },
-                    // "Call back" calls the number at once, from the business number.
-                    onCallBack = startCall,
-                )
-            } else if (showSetup) {
+            val missing = requirements.count { !it.satisfied && !it.optional } + if (BuildConfig.PUSH_CONFIGURED) 0 else 1
+            if (showSetup) {
                 SetupScreen(
                     requirements = requirements,
                     pushConfigured = BuildConfig.PUSH_CONFIGURED,
@@ -176,31 +167,51 @@ class MainActivity : ComponentActivity() {
                     onBack = { showSetup = false },
                 )
             } else {
-                val missing = requirements.count { !it.satisfied && !it.optional } + if (BuildConfig.PUSH_CONFIGURED) 0 else 1
-                val homeStatus = HomeStatusResolver.resolve(
-                    registration = status,
-                    pushConfigured = BuildConfig.PUSH_CONFIGURED,
-                    hasPushToken = !graph.sessionStore.fcmToken.isNullOrEmpty(),
-                    notificationsAllowed = requirements.firstOrNull { it.requirement == Requirement.NOTIFICATIONS }?.satisfied ?: true,
-                    backgroundConnection = backgroundConnection,
-                )
-                HomeScreen(
-                    status = homeStatus,
-                    callerIdNumber = graph.sessionStore.load()?.businessNumber,
-                    activeCall = call,
+                val chrome = TabChrome.standard(
+                    selected = tab,
+                    onSelect = { tab = it },
                     setupItemsMissing = missing,
-                    dialed = dialed,
-                    onDialedChange = { dialed = it },
-                    onCall = { startCall(dialed) },
-                    onRetry = graph::reconnect,
                     onOpenSetup = { showSetup = true },
-                    onOpenCalls = { showCalls = true },
-                    onOpenVoicemail = { showVoicemail = true },
-                    onOpenContacts = { showContacts = true },
+                    activeCall = call,
                     onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
                     snackbarHostState = snackbar,
-                    updateRow = { UpdateRow(graph.updates) },
                 )
+                when (tab) {
+                    MainTab.CALLS -> {
+                        val homeStatus = HomeStatusResolver.resolve(
+                            registration = status,
+                            pushConfigured = BuildConfig.PUSH_CONFIGURED,
+                            hasPushToken = !graph.sessionStore.fcmToken.isNullOrEmpty(),
+                            notificationsAllowed = requirements.firstOrNull { it.requirement == Requirement.NOTIFICATIONS }?.satisfied ?: true,
+                            backgroundConnection = backgroundConnection,
+                        )
+                        CallHistoryRoute(
+                            graph = graph,
+                            chrome = chrome,
+                            header = {
+                                CallsHeader(
+                                    status = homeStatus,
+                                    callerIdNumber = graph.sessionStore.load()?.businessNumber,
+                                    setupItemsMissing = missing,
+                                    onRetry = graph::reconnect,
+                                    onOpenSetup = { showSetup = true },
+                                    updateRow = { UpdateRow(graph.updates) },
+                                )
+                            },
+                            // "Call back" calls the number at once, from the business number.
+                            onCallBack = startCall,
+                        )
+                    }
+                    MainTab.KEYPAD -> KeypadScreen(
+                        chrome = chrome,
+                        callerIdNumber = graph.sessionStore.load()?.businessNumber,
+                        dialed = dialed,
+                        onDialedChange = { dialed = it },
+                        onCall = { startCall(dialed) },
+                    )
+                    MainTab.VOICEMAIL -> VoicemailRoute(graph = graph, chrome = chrome, onCallBack = startCall)
+                    MainTab.CONTACTS -> ContactsRoute(graph = graph, chrome = chrome, onCallBack = startCall)
+                }
             }
         }
     }

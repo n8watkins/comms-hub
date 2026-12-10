@@ -29,17 +29,24 @@ import dev.n8builds.commshub.ui.block.BlockButton
 import dev.n8builds.commshub.ui.block.BlockController
 import dev.n8builds.commshub.ui.block.BlockError
 import dev.n8builds.commshub.hub.HubResult
+import dev.n8builds.commshub.ui.shell.TabChrome
 import kotlinx.coroutines.delay
 
 /**
- * The call history section: the list, and one call opened from it. Everything it holds (the
- * loaded pages, the open call, the player) belongs to this composition and is dropped when the
- * section closes.
+ * The Calls tab: the list, and one call opened from it. Everything it holds (the loaded pages, the
+ * open call, the player) belongs to this composition and is dropped when the tab is left.
  *
- * [onCallBack] hands a number to the dial pad; null hides the button.
+ * [header] is the connection status and the update card above the list. [onCallBack] hands a number
+ * to the dial pad; null hides the button.
  */
 @Composable
-fun CallHistoryRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -> Unit)?) {
+fun CallHistoryRoute(
+    graph: AppGraph,
+    chrome: TabChrome,
+    header: @Composable () -> Unit,
+    onCallBack: ((String) -> Unit)?,
+) {
+    var filter by rememberSaveable { mutableStateOf(CallFilter.ALL) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val loader = remember {
@@ -54,9 +61,8 @@ fun CallHistoryRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String)
     LaunchedEffect(loader) { loader.start() }
     val listState = rememberLazyListState()
 
-    BackHandler {
-        if (openId != null) openId = null else onClose()
-    }
+    // On the list itself Back is the tab shell's; only an open call is closed here.
+    BackHandler(enabled = openId != null) { openId = null }
 
     val id = openId
     if (id == null) {
@@ -64,7 +70,12 @@ fun CallHistoryRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String)
         CallListScreen(
             state = state,
             listState = listState,
-            onBack = onClose,
+            chrome = chrome,
+            header = {
+                header()
+                CallFilterChips(filter = filter, onChange = { filter = it })
+            },
+            filter = filter,
             onRefresh = loader::refresh,
             onLoadMore = loader::loadMore,
             onOpen = { openId = it.id },

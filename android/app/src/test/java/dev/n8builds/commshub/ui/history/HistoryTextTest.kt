@@ -122,6 +122,39 @@ class HistoryTextTest {
     }
 
     @Test
+    fun `days group as today, yesterday and older dates`() {
+        val zone = ZoneId.of("UTC")
+        val now = Instant.parse("2026-03-04T10:00:00Z")
+        assertEquals(DayKind.TODAY, HistoryText.dayOf("2026-03-04T01:00:00Z", now, zone)?.kind)
+        assertEquals(DayKind.YESTERDAY, HistoryText.dayOf("2026-03-03T23:59:00Z", now, zone)?.kind)
+        assertEquals(DayKind.DATE, HistoryText.dayOf("2026-03-01T12:00:00Z", now, zone)?.kind)
+        assertNull(HistoryText.dayOf("not a time", now, zone))
+        val older = HistoryText.dayOf("2026-03-01T12:00:00Z", now, zone)!!
+        assertEquals("Sunday, Mar 1", HistoryText.dateHeading(older.date, now, zone, Locale.US))
+        val lastYear = HistoryText.dayOf("2025-12-24T12:00:00Z", now, zone)!!
+        assertEquals("Wednesday, Dec 24, 2025", HistoryText.dateHeading(lastYear.date, now, zone, Locale.US))
+        assertEquals("3:42 PM", HistoryText.timeOfDay("2026-03-04T15:42:00Z", zone, Locale.US)?.replace(' ', ' '))
+    }
+
+    @Test
+    fun `direction and avatar letter follow the call`() {
+        assertEquals(Direction.OUTGOING, HistoryText.direction(CallKind.OUTGOING))
+        assertEquals(Direction.MISSED, HistoryText.direction(CallKind.MISSED))
+        assertEquals(Direction.INCOMING, HistoryText.direction(CallKind.VOICEMAIL))
+        assertEquals("T", HistoryText.avatarLetter(item(name = "test contact")))
+        assertNull(HistoryText.avatarLetter(item(name = "+15555550100")))
+        assertNull(HistoryText.avatarLetter(item()))
+    }
+
+    @Test
+    fun `filters keep only their kind`() {
+        assertTrue(CallFilter.ALL.matches(item()))
+        assertTrue(CallFilter.MISSED.matches(item(kind = CallKind.MISSED)))
+        assertFalse(CallFilter.MISSED.matches(item(kind = CallKind.VOICEMAIL)))
+        assertTrue(CallFilter.VOICEMAIL.matches(item(kind = CallKind.VOICEMAIL)))
+    }
+
+    @Test
     fun `seek bar maths stays inside the recording`() {
         assertEquals(0f, PlaybackMath.fraction(5, 0), 0f)
         assertEquals(0.5f, PlaybackMath.fraction(500, 1000), 0f)

@@ -71,4 +71,14 @@ class MeetingsParserTest {
         )!!
         assertNull(detail.booking)
     }
+
+    @Test
+    fun `reads the booking a confirm or decline answers with`() {
+        val answer = """{"booking":{"id":"b_1","status":"confirmed","kind":"call","startsAt":"2026-12-11T15:30:00.000Z","guestName":"Alex Example","callId":"call-1"}}"""
+        val meeting = MeetingsParser.decided(answer)!!
+        assertEquals("b_1", meeting.id)
+        assertEquals(MeetingStatus.CONFIRMED, meeting.status)
+        assertNull(MeetingsParser.decided("""{"booking":"x"}"""))
+        assertNull(MeetingsParser.decided(null))
+    }
 }

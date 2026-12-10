@@ -222,15 +222,39 @@
 
     <!-- Bottom navigation, filters and the restyled lists -->
     <string name="tab_calls">Calls</string>
+    <string name="tab_messages">Messages</string>
+    <string name="tab_meetings">Meetings</string>
     <string name="tab_keypad">Keypad</string>
-    <string name="tab_voicemail">Voicemail</string>
-    <string name="tab_contacts">Contacts</string>
     <string name="filter_all">All</string>
     <string name="filter_missed">Missed</string>
     <string name="filter_voicemail">Voicemail</string>
-    <string name="filter_meetings">Meetings</string>
+    <string name="filter_receptionist">Receptionist</string>
+    <!-- Messages: calls the receptionist handled and voicemails, as one inbox -->
+    <string name="messages_empty_title">No messages yet</string>
+    <string name="messages_empty_body">Conversations the receptionist handled and voicemails callers left show up here.</string>
+    <string name="messages_filter_empty_receptionist">No receptionist conversations</string>
+    <string name="messages_filter_empty_voicemail">No voicemails</string>
+    <string name="message_type_receptionist">Receptionist</string>
+    <string name="message_type_voicemail">Voicemail</string>
+    <string name="message_no_summary">No summary yet</string>
+    <string name="message_unread">Unread</string>
+    <string name="thread_voicemail_heading">Message</string>
+    <string name="thread_no_words">There is no transcript for this call.</string>
+    <string name="thread_voicemail_no_words">There are no words for this voicemail yet.</string>
+    <string name="calls_search_contacts">Search contacts</string>
+    <string name="keypad_suggestion_action">Dial %1$s</string>
     <!-- Meetings -->
     <string name="meetings_loading">Loading meetings…</string>
+    <string name="meetings_waiting_heading">Waiting for your OK</string>
+    <string name="meetings_confirm">Confirm</string>
+    <string name="meetings_decline">Decline</string>
+    <string name="meetings_working">Working…</string>
+    <string name="meetings_confirm_description">Confirm the meeting with %1$s</string>
+    <string name="meetings_decline_description">Decline the meeting with %1$s</string>
+    <string name="meetings_decline_title">Decline the meeting with %1$s?</string>
+    <string name="meetings_decline_body">The hold is removed from your calendar. %1$s is not notified.</string>
+    <string name="meetings_decline_cancel">Keep it</string>
+    <string name="meetings_decision_failed">Nothing was changed. %1$s</string>
     <string name="meetings_empty_title">No upcoming meetings</string>
     <string name="meetings_empty_body">Calls and meetings the receptionist books for you show up here. They are also in your Google Calendar.</string>
     <string name="meetings_saved_banner">Showing the list from earlier. %1$s</string>

@@ -151,7 +151,6 @@ class HistoryTextTest {
         assertTrue(CallFilter.ALL.matches(item()))
         assertTrue(CallFilter.MISSED.matches(item(kind = CallKind.MISSED)))
         assertFalse(CallFilter.MISSED.matches(item(kind = CallKind.VOICEMAIL)))
-        assertTrue(CallFilter.VOICEMAIL.matches(item(kind = CallKind.VOICEMAIL)))
     }
 
     @Test

@@ -15,34 +15,38 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.n8builds.commshub.R
 
-/** All, Missed, Voicemail and Meetings chips above the calls. */
+/** A row of filter chips: [options] with the words [label] gives, one of them selected. */
 @Composable
-fun CallFilterChips(filter: CallFilter, onChange: (CallFilter) -> Unit) {
+fun <T> FilterChipRow(options: List<T>, selected: T, label: (T) -> Int, onChange: (T) -> Unit) {
     Row(
         modifier = Modifier
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        CallFilter.entries.forEach { option ->
+        options.forEach { option ->
             FilterChip(
-                selected = option == filter,
+                selected = option == selected,
                 onClick = { onChange(option) },
-                label = {
-                    Text(
-                        stringResource(
-                            when (option) {
-                                CallFilter.ALL -> R.string.filter_all
-                                CallFilter.MISSED -> R.string.filter_missed
-                                CallFilter.VOICEMAIL -> R.string.filter_voicemail
-                                CallFilter.MEETINGS -> R.string.filter_meetings
-                            },
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                },
+                label = { Text(stringResource(label(option)), style = MaterialTheme.typography.labelLarge) },
                 modifier = Modifier.heightIn(min = 40.dp),
             )
         }
     }
+}
+
+/** All and Missed chips above the calls. */
+@Composable
+fun CallFilterChips(filter: CallFilter, onChange: (CallFilter) -> Unit) {
+    FilterChipRow(
+        options = CallFilter.entries,
+        selected = filter,
+        label = {
+            when (it) {
+                CallFilter.ALL -> R.string.filter_all
+                CallFilter.MISSED -> R.string.filter_missed
+            }
+        },
+        onChange = onChange,
+    )
 }

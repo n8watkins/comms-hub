@@ -101,4 +101,11 @@ class HubResponsesTest {
         assertNull(SignInProblem.from(GoogleSignInResult.Token("id-token")))
         assertFalse(GoogleSignInResult.Token("id-token").toString().contains("id-token"))
     }
+
+    @Test
+    fun `a booking decision Google refused keeps its sentence instead of reading as unreachable`() {
+        assertEquals(HubError.Refused("google_refused", "Try again."), HubResponses.error(502, err("google_refused", "Try again.")))
+        assertEquals(HubError.Refused("hold_not_deleted", "Delete it."), HubResponses.error(502, err("hold_not_deleted", "Delete it.")))
+        assertEquals(HubError.Unreachable, HubResponses.error(500, err("server_error")))
+    }
 }

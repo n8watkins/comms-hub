@@ -23,7 +23,17 @@ import dev.n8builds.commshub.data.MeetingStatus
 import dev.n8builds.commshub.data.TranscriptLine
 import dev.n8builds.commshub.ui.history.CallDetailScreen
 import dev.n8builds.commshub.ui.history.DetailState
+import dev.n8builds.commshub.hub.HubError
+import dev.n8builds.commshub.ui.block.BlockButton
+import dev.n8builds.commshub.ui.contacts.ContactSearchEntry
+import dev.n8builds.commshub.ui.history.PlaybackPhase
+import dev.n8builds.commshub.ui.history.PlayerState
+import dev.n8builds.commshub.ui.keypad.KeypadSuggestion
+import dev.n8builds.commshub.ui.meetings.Decision
+import dev.n8builds.commshub.ui.meetings.DecisionFailure
 import dev.n8builds.commshub.ui.meetings.MeetingsScreen
+import dev.n8builds.commshub.ui.messages.MessageFilter
+import dev.n8builds.commshub.ui.messages.MessagesScreen
 import dev.n8builds.commshub.ui.meetings.MeetingsState
 import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
@@ -44,7 +54,6 @@ import dev.n8builds.commshub.ui.setup.SetupScreen
 import dev.n8builds.commshub.ui.shell.MainTab
 import dev.n8builds.commshub.ui.shell.TabChrome
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
-import dev.n8builds.commshub.ui.voicemail.VoicemailCard
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,7 +62,6 @@ import org.robolectric.annotation.Config
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 
 /**
  * Renders the main screens with obviously fake data to PNGs under `app/build/screenshots`, so a change to
@@ -108,9 +116,10 @@ class ScreenshotTest {
         audio: AudioStatus = AudioStatus.NONE,
         words: String? = null,
         secs: Int? = null,
+        gist: String? = null,
     ) = CallItem(
         id = id, from = from, name = name, kind = kind, startedAt = at, durationSecs = secs, audio = audio,
-        gist = null, isSpam = false, seen = seen, recordingSecs = secs.takeIf { audio != AudioStatus.NONE },
+        gist = gist, isSpam = false, seen = seen, recordingSecs = secs.takeIf { audio != AudioStatus.NONE },
         voicemailTranscript = words,
     )
 
@@ -146,9 +155,10 @@ class ScreenshotTest {
                     onRetry = {},
                     onOpenSetup = {},
                 )
+                ContactSearchEntry(onClick = {})
                 CallFilterChips(filter = filter, onChange = {})
             },
-            filter = filter,
+            show = filter::matches,
         )
     }
 
@@ -161,15 +171,28 @@ class ScreenshotTest {
     @Test fun callsMissedFilter() = shot("calls-dark-missed", fontScale = 1f) { CallsScreen(CallFilter.MISSED) }
 
     @Composable
-    private fun Keypad(dialed: String) {
+    private fun Keypad(dialed: String, suggestions: List<KeypadSuggestion> = emptyList()) {
         KeypadScreen(
             chrome = chrome(MainTab.KEYPAD),
             callerIdNumber = business,
             dialed = dialed,
             onDialedChange = {},
             onCall = {},
+            suggestions = suggestions,
         )
     }
+
+    private val suggested = listOf(
+        KeypadSuggestion("Alex Example", "+15555550101"),
+        KeypadSuggestion("Blake Sample", "+15555550103"),
+        KeypadSuggestion("Casey Placeholder", "+15555550104"),
+    )
+
+    @Test fun keypadSuggestions() = shot("keypad-suggestions-dark") { Keypad("", suggested) }
+
+    @Test fun keypadSuggestionsLargeFont() = shot("keypad-suggestions-dark-font1.3", fontScale = 1.3f) { Keypad("", suggested) }
+
+    @Test fun keypadSuggestionsLight() = shot("keypad-suggestions-light", dark = false) { Keypad("", suggested) }
 
     @Test fun keypadEmpty() = shot("keypad-empty-dark") { Keypad("") }
 
@@ -183,33 +206,38 @@ class ScreenshotTest {
 
     @Test fun keypadLongLargeFont() = shot("keypad-long-dark-font1.3", fontScale = 1.3f) { Keypad("+15555550123456") }
 
+    // Messages: the receptionist's conversations and voicemails as one inbox.
+    private val messages = listOf(
+        call("m1", CallKind.ASSISTANT, ago(0, 9, 12), "Alex Example", "+15555550101", false, gist = "Asked for a quote on next week's kitchen job and booked a call for tomorrow at 3:30 PM."),
+        call("m2", CallKind.VOICEMAIL, ago(0, 8, 31), null, "+15555550111", false, AudioStatus.READY, "Hi, this is about the delivery window for Thursday. Please call me back when you get this, my number is on the card.", 27),
+        call("m3", CallKind.ASSISTANT, ago(1, 16, 40), "Casey Placeholder", "+15555550104", false, gist = null),
+        call("m4", CallKind.ASSISTANT, ago(1, 11, 20), "Blake Sample", "+15555550103", true, gist = "Wants to move the site walk-through to Friday morning and asked for a confirmation by email. Also asked whether the estimate includes the permit fees."),
+        call("m5", CallKind.VOICEMAIL, ago(3, 12, 5), "Dana Demo", "+15555550106", true, AudioStatus.READY, "Just checking in, nothing urgent. Talk to you next week.", 18),
+        call("m6", CallKind.ASSISTANT, ago(3, 9, 30), null, "+15555550112", true, gist = "Left a question about opening hours. The receptionist gave the hours and the address."),
+        call("m7", CallKind.VOICEMAIL, ago(12, 10, 15), "Eli Fakename", "+15555550108", true, AudioStatus.READY, null, 9),
+    )
+
     @Composable
-    private fun Voicemail() {
-        val zone = ZoneId.systemDefault()
-        val locale = Locale.US
-        CallListScreen(
-            state = CallListState(
-                items = listOf(
-                    calls[0],
-                    call("v2", CallKind.VOICEMAIL, ago(1, 16, 40), null, "+15555550111", false, AudioStatus.READY, null, 9),
-                    call("v3", CallKind.VOICEMAIL, ago(3, 12, 5), "Blake Sample", "+15555550103", true, AudioStatus.READY, "Just checking in, nothing urgent.", 18),
-                ),
-                loadedOnce = true,
-            ),
+    private fun Messages(filter: MessageFilter = MessageFilter.ALL) {
+        MessagesScreen(
+            state = CallListState(items = messages, loadedOnce = true),
+            filter = filter,
+            onFilterChange = {},
             listState = rememberLazyListState(),
-            chrome = chrome(MainTab.VOICEMAIL),
+            chrome = chrome(MainTab.MESSAGES),
             onRefresh = {},
             onLoadMore = {},
             onOpen = {},
-            row = { c, _, _, _ ->
-                VoicemailCard(c, HistoryText.timeOfDay(c.startedAt, zone, locale), onClick = {}, onMarkHeard = {})
-            },
         )
     }
 
-    @Test fun voicemail() = shot("voicemail-dark") { Voicemail() }
+    @Test fun messages() = shot("messages-dark") { Messages() }
 
-    @Test fun voicemailLargeFont() = shot("voicemail-dark-font1.3", fontScale = 1.3f) { Voicemail() }
+    @Test fun messagesVoicemailFilter() = shot("messages-voicemail-filter-dark") { Messages(MessageFilter.VOICEMAIL) }
+
+    @Test fun messagesLargeFont() = shot("messages-dark-font1.3", fontScale = 1.3f) { Messages() }
+
+    @Test fun messagesLight() = shot("messages-light", dark = false) { Messages() }
 
     private val contacts = ContactListState(
         contacts = listOf(
@@ -226,7 +254,7 @@ class ScreenshotTest {
 
     @Composable
     private fun Contacts() {
-        ContactListScreen(state = contacts, chrome = chrome(MainTab.CONTACTS), onQueryChange = {}, onRefresh = {}, onOpen = {})
+        ContactListScreen(state = contacts, chrome = chrome(MainTab.CALLS), onQueryChange = {}, onRefresh = {}, onOpen = {})
     }
 
     @Test fun contacts() = shot("contacts-dark") { Contacts() }
@@ -286,48 +314,56 @@ class ScreenshotTest {
         guestName = name, reason = reason, callId = callId, callerNumber = number,
     )
 
-    private val meetings = listOf(
+    private val holds = listOf(
+        meeting("h1", "Casey Placeholder", ahead(1, 13, 15), 15, "Follow-up on the invoice and a very long second sentence that has to be cut at two lines on a small phone", status = MeetingStatus.PENDING, number = "+15555550104"),
+        meeting("h2", "Frankie Test", ahead(2, 10), 60, "Estimate at the shop", status = MeetingStatus.PENDING, kind = MeetingKind.IN_PERSON, number = "+15555550109"),
+    )
+
+    private val confirmed = listOf(
         meeting("m1", "Alex Example", ahead(0, 15, 30), 30, "Quote for next week's kitchen job", number = "+15555550101"),
         meeting("m2", "Blake Sample", ahead(1, 9), 60, "Walk through the site before the estimate", kind = MeetingKind.IN_PERSON, number = "+15555550103"),
-        meeting("m3", "Casey Placeholder", ahead(1, 13, 15), 15, "Follow-up on the invoice and a very long second sentence that has to be cut at two lines on a small phone", status = MeetingStatus.PENDING, number = "+15555550104"),
         meeting("m4", "Dana Demo", ahead(4, 11), 45, null, number = null, callId = null),
-        meeting("m5", "", null, null, "Caller left no name", status = MeetingStatus.PENDING, number = "+15555550107"),
     )
 
     @Composable
-    private fun MeetingsView(state: MeetingsState = MeetingsState(items = meetings, loadedOnce = true)) {
+    private fun MeetingsView(state: MeetingsState = MeetingsState(items = holds + confirmed, loadedOnce = true)) {
         MeetingsScreen(
             state = state,
             listState = rememberLazyListState(),
-            chrome = chrome(MainTab.CALLS),
+            chrome = chrome(MainTab.MEETINGS),
             onRefresh = {},
             onOpenCall = {},
-            header = {
-                CallsHeader(
-                    status = HomeStatus.Ready(ReadyVia.BACKGROUND_CONNECTION),
-                    callerIdNumber = business,
-                    setupItemsMissing = 1,
-                    onRetry = {},
-                    onOpenSetup = {},
-                )
-                CallFilterChips(filter = CallFilter.MEETINGS, onChange = {})
-            },
+            onConfirm = {},
+            onDecline = {},
         )
     }
 
-    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
+    @Config(qualifiers = "w360dp-h1100dp-xxhdpi")
     @Test fun meetings() = shot("meetings-dark") { MeetingsView() }
 
-    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
+    @Config(qualifiers = "w360dp-h1400dp-xxhdpi")
     @Test fun meetingsLargeFont() = shot("meetings-dark-font1.3", fontScale = 1.3f) { MeetingsView() }
 
-    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
+    @Config(qualifiers = "w360dp-h1100dp-xxhdpi")
     @Test fun meetingsLight() = shot("meetings-light", dark = false) { MeetingsView() }
+
+    @Config(qualifiers = "w360dp-h1100dp-xxhdpi")
+    @Test fun meetingsDecisionFailed() = shot("meetings-dark-decision-failed") {
+        MeetingsView(
+            MeetingsState(
+                items = holds + confirmed,
+                loadedOnce = true,
+                deciding = setOf("h2"),
+                failure = DecisionFailure("h1", Decision.CONFIRM, HubError.Refused("google_refused", "Google did not accept the confirmation, so it is still a hold and no invitation was sent. Try again in a minute.")),
+            ),
+        )
+    }
 
     @Test fun meetingsEmpty() = shot("meetings-empty-dark") { MeetingsView(MeetingsState(loadedOnce = true)) }
 
-    private val detail = CallDetail(
-        item = call("call-m1", CallKind.ASSISTANT, ago(0, 8, 5), "Alex Example", "+15555550101", secs = 190),
+    // A receptionist conversation with a booking, and a voicemail, as the call screen shows them.
+    private val thread = CallDetail(
+        item = call("call-m1", CallKind.ASSISTANT, ago(0, 8, 5), "Alex Example", "+15555550101", audio = AudioStatus.READY, secs = 190),
         summary = "Alex asked for a quote on next week's kitchen job and booked a call for tomorrow afternoon. They prefer the phone and gave 555-0101 as the best number.",
         nextStep = "Call Alex tomorrow at 3:30 PM with the quote.",
         facts = listOf(CallFact("Best number", "(555) 555-0101"), CallFact("Job", "Kitchen, next week")),
@@ -335,34 +371,62 @@ class ScreenshotTest {
         transcript = listOf(
             TranscriptLine(TranscriptLine.Speaker.RECEPTIONIST, "Thanks for calling. How can I help?"),
             TranscriptLine(TranscriptLine.Speaker.CALLER, "Hi, it is Alex. I would like a quote for the kitchen job next week."),
-            TranscriptLine(TranscriptLine.Speaker.RECEPTIONIST, "I can book a call for you. Does tomorrow at 3:30 work?"),
+            TranscriptLine(TranscriptLine.Speaker.RECEPTIONIST, "Happy to help. Is this the same kitchen you asked about in October?"),
+            TranscriptLine(TranscriptLine.Speaker.CALLER, "Yes, same one. We decided to go ahead with the bigger layout."),
+            TranscriptLine(TranscriptLine.Speaker.RECEPTIONIST, "Understood. I can book a call for you. Does tomorrow at 3:30 work?"),
             TranscriptLine(TranscriptLine.Speaker.CALLER, "Yes, that works."),
+            TranscriptLine(TranscriptLine.Speaker.CALLER, "And please use this number, I will have my phone with me."),
+            TranscriptLine(TranscriptLine.Speaker.RECEPTIONIST, "Done. You are booked for tomorrow at 3:30 PM, and you will get a confirmation. Anything else?"),
+            TranscriptLine(TranscriptLine.Speaker.CALLER, "No, that is all. Thank you."),
         ),
-        booking = meetings[0].copy(startsAt = ahead(1, 15, 30)),
+        booking = confirmed[0].copy(startsAt = ahead(1, 15, 30)),
     )
 
+    private val voicemailDetail = CallDetail(
+        item = call("call-m2", CallKind.VOICEMAIL, ago(0, 8, 31), null, "+15555550111", audio = AudioStatus.READY, secs = 27),
+        summary = null,
+        nextStep = null,
+        facts = emptyList(),
+        voicemailTranscript = "Hi, this is about the delivery window for Thursday. Please call me back when you get this, my number is on the card.",
+        transcript = emptyList(),
+    )
+
+    private val paused = PlayerState(phase = PlaybackPhase.PAUSED, positionMs = 18_000, durationMs = 190_000, earpieceAvailable = true)
+
     @Composable
-    private fun Detail(expanded: Boolean) {
+    private fun Detail(call: CallDetail, player: PlayerState) {
         CallDetailScreen(
-            state = DetailState.Loaded(detail),
+            state = DetailState.Loaded(call),
             player = null,
+            previewPlayer = player,
             playbackBlockedByCall = false,
             onBack = {},
             onRetry = {},
             onCallBack = {},
-            transcriptExpanded = expanded,
+            extra = {
+                BlockButton(number = "+15555550101", blocked = false, busy = false, onToggle = {})
+            },
         )
     }
 
-    @Config(qualifiers = "w360dp-h900dp-xxhdpi")
-    @Test fun detailFolded() = shot("detail-summary-dark") { Detail(false) }
+    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
+    @Test fun thread() = shot("thread-dark") { Detail(thread, paused) }
 
-    @Config(qualifiers = "w360dp-h1300dp-xxhdpi")
-    @Test fun detailOpen() = shot("detail-summary-open-dark") { Detail(true) }
+    @Config(qualifiers = "w360dp-h1900dp-xxhdpi")
+    @Test fun threadLargeFont() = shot("thread-dark-font1.3", fontScale = 1.3f) { Detail(thread, paused) }
 
-    @Config(qualifiers = "w360dp-h1600dp-xxhdpi")
-    @Test fun detailOpenLargeFont() = shot("detail-summary-open-dark-font1.3", fontScale = 1.3f) { Detail(true) }
+    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
+    @Test fun threadLight() = shot("thread-light", dark = false) { Detail(thread, paused) }
 
-    @Config(qualifiers = "w360dp-h1300dp-xxhdpi")
-    @Test fun detailLight() = shot("detail-summary-light", dark = false) { Detail(false) }
+    @Test fun threadOnAPhone() = shot("thread-dark-phone-height") { Detail(thread, paused) }
+
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @Test fun voicemailDetail() = shot("voicemail-detail-dark") {
+        Detail(voicemailDetail, PlayerState(phase = PlaybackPhase.PAUSED, positionMs = 0, durationMs = 27_000, earpieceAvailable = true))
+    }
+
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @Test fun voicemailDetailLight() = shot("voicemail-detail-light", dark = false) {
+        Detail(voicemailDetail, PlayerState(phase = PlaybackPhase.PAUSED, positionMs = 0, durationMs = 27_000, earpieceAvailable = true))
+    }
 }

@@ -1,4 +1,4 @@
-package dev.n8builds.commshub.ui.voicemail
+package dev.n8builds.commshub.ui.messages
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.Voicemail
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,37 +37,37 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.AppGraph
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.CallItem
-import dev.n8builds.commshub.hub.HubError
-import dev.n8builds.commshub.hub.HubResult
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
 import dev.n8builds.commshub.ui.history.CallDetailRoute
 import dev.n8builds.commshub.ui.history.CallListLoader
 import dev.n8builds.commshub.ui.history.CallListScreen
+import dev.n8builds.commshub.ui.history.CallListState
 import dev.n8builds.commshub.ui.history.CallerAvatar
+import dev.n8builds.commshub.ui.history.FilterChipRow
 import dev.n8builds.commshub.ui.history.HistoryText
 import dev.n8builds.commshub.ui.shell.TabChrome
-import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
 /**
- * The Voicemail tab: the messages callers left, newest first, and one message opened from the
- * list. It is the call history filtered to voicemails on the server, so it looks and behaves like
- * the Calls list, and a message opens in the same screen with the same player.
+ * The Messages tab: every call the owner did not take himself where the caller said something (the receptionist's
+ * conversations and recorded voicemails), newest first, and one message opened from the list. It is the call history
+ * filtered on the server (`filter=messages`); a message opens in the call screen, which shows a receptionist
+ * conversation as a thread and a voicemail with its player first. Opening a message marks it read.
  *
  * [onCallBack] hands a number to the dial pad; null hides the button.
  */
 @Composable
-fun VoicemailRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> Unit)?) {
+fun MessagesRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> Unit)?) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var filter by rememberSaveable { mutableStateOf(MessageFilter.ALL) }
     val scope = rememberCoroutineScope()
     val loader = remember {
         CallListLoader(
             scope = scope,
-            api = graph.voicemailApi,
-            cache = graph.voicemailListCache,
+            api = graph.messagesApi,
+            cache = graph.messagesListCache,
             session = { graph.sessionStore.load() },
             onSessionRevoked = graph::sessionRevokedByServer,
         )
@@ -79,59 +81,82 @@ fun VoicemailRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> 
     val id = openId
     if (id == null) {
         val state by loader.state.collectAsStateWithLifecycle()
-        CallListScreen(
+        MessagesScreen(
             state = state,
+            filter = filter,
+            onFilterChange = { filter = it },
             listState = listState,
             chrome = chrome,
             onRefresh = loader::refresh,
             onLoadMore = loader::loadMore,
             onOpen = { openId = it.id },
-            emptyTitle = R.string.voicemail_empty_title,
-            emptyBody = R.string.voicemail_empty_body,
-            row = { call, _, zone, locale ->
-                VoicemailCard(
-                    call = call,
-                    time = HistoryText.timeOfDay(call.startedAt, zone, locale),
-                    onClick = { openId = call.id },
-                    onMarkHeard = {
-                        scope.launch {
-                            val session = graph.sessionStore.load() ?: return@launch
-                            when (val result = graph.callHistoryApi.markSeen(session, call.id)) {
-                                is HubResult.Ok -> loader.markSeen(call.id)
-                                // A failure leaves the message marked new, which is what the server still says.
-                                is HubResult.Failed -> if (result.error == HubError.SessionRevoked) graph.sessionRevokedByServer()
-                            }
-                        }
-                    },
-                )
-            },
         )
     } else {
         CallDetailRoute(graph = graph, id = id, onBack = { openId = null }, onSeen = loader::markSeen, onCallBack = onCallBack)
     }
 }
 
-/** One voicemail as a card: who, how long and when, the start of the words, and "Mark heard" while it is new. */
+/** The inbox itself, stateless so the screenshot tests can draw it. */
 @Composable
-fun VoicemailCard(
-    call: CallItem,
-    time: String?,
-    onClick: () -> Unit,
-    onMarkHeard: () -> Unit,
+fun MessagesScreen(
+    state: CallListState,
+    filter: MessageFilter,
+    onFilterChange: (MessageFilter) -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    chrome: TabChrome,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onOpen: (CallItem) -> Unit,
 ) {
+    val zone = remember { ZoneId.systemDefault() }
+    CallListScreen(
+        state = state,
+        listState = listState,
+        chrome = chrome,
+        onRefresh = onRefresh,
+        onLoadMore = onLoadMore,
+        onOpen = onOpen,
+        emptyTitle = R.string.messages_empty_title,
+        emptyBody = R.string.messages_empty_body,
+        header = {
+            FilterChipRow(
+                options = MessageFilter.entries,
+                selected = filter,
+                label = {
+                    when (it) {
+                        MessageFilter.ALL -> R.string.filter_all
+                        MessageFilter.RECEPTIONIST -> R.string.filter_receptionist
+                        MessageFilter.VOICEMAIL -> R.string.filter_voicemail
+                    }
+                },
+                onChange = onFilterChange,
+            )
+        },
+        show = filter::matches,
+        filteredEmpty = if (filter == MessageFilter.VOICEMAIL) R.string.messages_filter_empty_voicemail else R.string.messages_filter_empty_receptionist,
+        row = { call, _, _, locale -> MessageCard(call, zone, locale, onClick = { onOpen(call) }) },
+    )
+}
+
+/**
+ * One message as a card: avatar, who, the clock time, a labeled type ("Receptionist" or "Voicemail") with its own
+ * icon, two lines of preview, an unread dot, and the call button.
+ */
+@Composable
+fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Unit) {
     val title = HistoryText.title(call, stringResource(R.string.unknown_caller))
-    val length = VoicemailText.length(call)
-    val preview = VoicemailText.preview(call.voicemailTranscript)
-    val unheard = !call.seen
-    val newLabel = stringResource(R.string.history_new)
-    val noWords = stringResource(R.string.voicemail_no_transcript)
-    val details = listOfNotNull(length, time).joinToString(" · ")
+    val time = HistoryText.timeOfDay(call.startedAt, zone, locale)
+    val type = MessageText.typeOf(call)
+    val typeLabel = stringResource(if (type == MessageType.VOICEMAIL) R.string.message_type_voicemail else R.string.message_type_receptionist)
+    val preview = MessageText.preview(call)
+    val noPreview = stringResource(if (type == MessageType.VOICEMAIL) R.string.voicemail_no_transcript else R.string.message_no_summary)
+    val unread = !call.seen
+    val unreadLabel = stringResource(R.string.message_unread)
     val description = buildString {
-        if (unheard) append(newLabel).append(". ")
-        append(title)
+        if (unread) append(unreadLabel).append(". ")
+        append(title).append(". ").append(typeLabel)
         if (time != null) append(", ").append(time)
-        if (length != null) append(", ").append(length)
-        append(". ").append(preview ?: noWords)
+        append(". ").append(preview ?: noPreview)
     }
     CardRow(
         leading = { CallerAvatar(call) },
@@ -147,38 +172,39 @@ fun VoicemailCard(
                     title,
                     fontSize = 20.sp,
                     lineHeight = 26.sp,
-                    fontWeight = if (unheard) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (unheard) {
+                if (unread) {
                     Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                 }
             }
-            if (details.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(
+                    if (type == MessageType.VOICEMAIL) Icons.Outlined.Voicemail else Icons.Outlined.SupportAgent,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp).size(18.dp),
+                )
                 Text(
-                    details,
-                    style = MaterialTheme.typography.bodyLarge,
+                    // Non-breaking spaces keep "9:12 AM" whole when a large font wraps the line.
+                    listOfNotNull(typeLabel, time?.replace(' ', '\u00A0')).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
             Text(
-                preview ?: noWords,
+                preview ?: noPreview,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (preview != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (unheard) {
-            AssistChip(
-                onClick = onMarkHeard,
-                label = { Text(stringResource(R.string.voicemail_mark_heard)) },
-                modifier = Modifier.padding(top = 6.dp).heightIn(min = 40.dp),
             )
         }
     }

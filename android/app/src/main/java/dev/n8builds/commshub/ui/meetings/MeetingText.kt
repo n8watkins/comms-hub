@@ -1,6 +1,7 @@
 package dev.n8builds.commshub.ui.meetings
 
 import dev.n8builds.commshub.data.Meeting
+import dev.n8builds.commshub.hub.HubError
 import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
@@ -57,6 +58,13 @@ object MeetingText {
     fun fullWhen(startsAt: String?, zone: ZoneId, locale: Locale): String? {
         val start = parse(startsAt) ?: return null
         return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale).withZone(zone).format(start)
+    }
+
+    /** The server's own sentence when it refused a confirm or decline, or null when it has none (the screen then gives the general reason). */
+    fun refusal(error: HubError): String? = when (error) {
+        is HubError.Refused -> error.message.takeIf { it.isNotBlank() }
+        is HubError.NotSetUp -> error.message.takeIf { it.isNotBlank() }
+        else -> null
     }
 
     /** "30 min", "1 h", "1 h 30 min"; null when there is no end or it is not after the start. */

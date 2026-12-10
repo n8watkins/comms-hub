@@ -10,8 +10,11 @@ Texting and chat are for later lanes.
 
 ## Call history
 
-The Calls tab (the home tab, with the connection status, the update card and the All, Missed, Voicemail and Meetings chips) lists recent calls as cards under day headings, newest first, and a tap opens one call: the receptionist's summary and conversation, the voicemail words, and the recording or voicemail to play.
-The app uses the Worker's existing owner API with its device token, so the server needs no change: `GET /api/calls` (paged by `nextCursor`), `GET /api/calls/:id`, `GET /api/calls/:id/audio` (streamed with the token in the `Authorization` header, range requests) and `POST /api/calls/:id/seen`.
+The bottom tabs are Calls, Messages, Meetings and Keypad (four, so every label fits at 360 dp and font scale 1.3).
+Contacts is not a tab: the "Search contacts" field at the top of the Calls tab opens the contacts list and its search, and the Keypad tab offers up to three people from the recent calls above the number (a tap fills the number in).
+
+**Calls** (the home tab, with the connection status, the update card, the search field and the All and Missed chips) is the plain call log as cards under day headings, newest first.
+The app uses the Worker's existing owner API with its device token: `GET /api/calls` (paged by `nextCursor`), `GET /api/calls/:id`, `GET /api/calls/:id/audio` (streamed with the token in the `Authorization` header, range requests) and `POST /api/calls/:id/seen`.
 The server stays the only history.
 The one thing kept on the phone is the first page of the list, encrypted like the session and deleted on sign-out, so the list still opens without a connection.
 Details and audio are never stored; the player is released when the call screen closes, pauses when the app leaves the screen, and does not start while a call rings or is on.
@@ -19,34 +22,27 @@ Details and audio are never stored; the player is released when the call screen 
 A call the owner placed shows the number he called, labeled "You called".
 Nothing from the history is written to the log.
 
-## Meetings and call summaries
+**Messages** is an inbox of every call the owner did not take himself where the caller said something: the receptionist's conversations and recorded voicemails, one list, newest first, under day headings (`GET /api/calls?filter=messages`, the first page kept encrypted like the call list).
+Each row has the avatar, who, the time, a labeled type ("Receptionist" or "Voicemail") with its own icon, two lines of preview (the receptionist's summary, or the start of the voicemail's words), an unread dot and a call button; the chips All, Receptionist and Voicemail narrow the loaded pages.
+Opening a row marks it read.
+There is no texting of any kind: Messages are call conversations and voicemails only.
 
-The Meetings chip on the Calls tab (after All, Missed and Voicemail) swaps the list for the upcoming meetings the receptionist booked: `GET /api/bookings?upcoming=1`, soonest first, under day headings (Today, Tomorrow, then dates; a hold with no time under "Time not set").
-Each card shows who, the time and length, "In person" when it is, what it is about, and "Waiting for your OK" on a hold the owner has not decided yet.
-A tap opens the call that produced the meeting (when the server knows it) and the phone button calls the guest through `LocalStartCall`, so the number checks apply.
-It is read-only: the app never creates, confirms, declines or cancels a booking, and bookings already land in the owner's Google Calendar.
-It stays a chip because five bottom tabs do not fit at 360 dp and font scale 1.3: "Voicemail" alone is about 73 dp wide there and a tab is 72 dp.
-The spinner shows only for a pull to refresh; opening the chip loads quietly.
+**The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, when and how long, "Booked: <when>" when the call produced a meeting, Call back and Block, then the receptionist's summary, next step and details, then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
+A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
+
+**Meetings** is a schedule (`GET /api/bookings?upcoming=1`).
+Holds waiting for the owner come first under "Waiting for your OK", each with Confirm and Decline: `POST /api/bookings/:id/confirm` and `POST /api/bookings/:id/decline`, the routes the Hub's summary-email links use (`decideBooking`).
+Confirm sends the invitation; Decline asks first and removes the hold from the calendar; the card changes only after the server accepted, and a refusal ("Google did not accept the confirmation", "already declined") is shown on the card.
+Below, the confirmed meetings still to come, under day headings with time, length, reason and a call button; a tap opens the call that produced the meeting.
 Nothing of the meetings is kept on the phone.
+The spinner shows only for a pull to refresh; opening a tab loads quietly.
 
-A call's screen shows "Booked: <date and time>" under the header when the call produced a confirmed meeting (a pending hold says it is waiting for the owner's OK).
-It shows the receptionist's summary first, with the next step and details, and the conversation folded under it ("Show the conversation"); the summary, details and conversation are selectable text.
-The server already sends all of this (`booking`, `summary` and `transcript` of `GET /api/calls/:id`), so the Worker needs no change.
-None of it is stored, cached or logged.
+**Contacts** are the owner's Google contacts, read-only: `GET /api/contacts?q=` (search is done by the server) and `GET /api/contacts/:id`.
+A contact shows its numbers (call, block or unblock each) and its latest calls, which open in the call screen.
+Contacts are never kept on the phone.
 
-## Voicemail, contacts and blocking
-
-The Voicemail and Contacts tabs in the bottom navigation (Calls, Keypad, Voicemail, Contacts) open these lists as the same kind of cards; Setup opens from the gear in the top bar and shows the version at the bottom.
-There is no texting of any kind.
-
-- **Voicemail** is the call history filtered on the server (`GET /api/calls?filter=voicemail`), in the same list screen as Recent calls: who, when, length, the start of the words (when the server has them), a dot for messages not heard yet and a "Mark heard" button on those (`POST /api/calls/:id/seen`).
-  A tap opens the same call screen and the same player as Recent calls; opening a message also marks it heard.
-  Like the call list, the first page is kept encrypted on the phone (under its own key, without the words) and deleted on sign-out.
-- **Contacts** is the owner's Google contacts, read-only: `GET /api/contacts?q=` (search is done by the server) and `GET /api/contacts/:id`.
-  A contact shows its numbers (call, block or unblock each) and its latest calls, which open in the call screen.
-  Contacts are never kept on the phone.
-- **Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
-  Blocking asks first; the number changes on screen only after the server accepted it.
+**Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
+Blocking asks first; the number changes on screen only after the server accepted it.
 
 ## Ringing
 
@@ -249,7 +245,7 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. `AppSettings`: the Settings switches, in a separate plain file. |
 | `phone` | `PhoneNumbers`: E.164 conversion and US display form. |
 | `system` | `DeviceReadiness` (permissions, full-screen intent, battery) and `NetworkMonitor`. |
-| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Keypad, Voicemail, Contacts), Setup with the version, settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
+| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Messages, Meetings, Keypad), Setup with the version, settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
 | `update` | The in-app updater, `direct` flavor only (`src/direct`): `UpdatePolicy` (every decision, pure and unit tested), `UpdateServer` (the two server routes), `UpdateInstaller` and `UpdateInstallReceiver` (Android's PackageInstaller), `AppUpdates` (wires them together) and `UpdateRow` (the home screen card). `src/store` has a no-op `AppUpdates` and an empty `UpdateRow` with the same names. |
 
 Connection policy (`ConnectionPolicy`):

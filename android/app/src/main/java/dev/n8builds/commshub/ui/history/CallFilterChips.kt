@@ -15,14 +15,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.n8builds.commshub.R
 
-/** All, Missed and Voicemail chips above the calls. */
+/** All, Missed, Voicemail and Meetings chips above the calls. */
 @Composable
 fun CallFilterChips(filter: CallFilter, onChange: (CallFilter) -> Unit) {
     Row(
         modifier = Modifier
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         CallFilter.entries.forEach { option ->
             FilterChip(
@@ -35,6 +35,7 @@ fun CallFilterChips(filter: CallFilter, onChange: (CallFilter) -> Unit) {
                                 CallFilter.ALL -> R.string.filter_all
                                 CallFilter.MISSED -> R.string.filter_missed
                                 CallFilter.VOICEMAIL -> R.string.filter_voicemail
+                                CallFilter.MEETINGS -> R.string.filter_meetings
                             },
                         ),
                         style = MaterialTheme.typography.labelLarge,

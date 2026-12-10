@@ -10,7 +10,7 @@ Texting and chat are for later lanes.
 
 ## Call history
 
-The Calls tab (the home tab, with the connection status, the update card and the All, Missed and Voicemail chips) lists recent calls as cards under day headings, newest first, and a tap opens one call: the receptionist's summary and conversation, the voicemail words, and the recording or voicemail to play.
+The Calls tab (the home tab, with the connection status, the update card and the All, Missed, Voicemail and Meetings chips) lists recent calls as cards under day headings, newest first, and a tap opens one call: the receptionist's summary and conversation, the voicemail words, and the recording or voicemail to play.
 The app uses the Worker's existing owner API with its device token, so the server needs no change: `GET /api/calls` (paged by `nextCursor`), `GET /api/calls/:id`, `GET /api/calls/:id/audio` (streamed with the token in the `Authorization` header, range requests) and `POST /api/calls/:id/seen`.
 The server stays the only history.
 The one thing kept on the phone is the first page of the list, encrypted like the session and deleted on sign-out, so the list still opens without a connection.
@@ -18,6 +18,21 @@ Details and audio are never stored; the player is released when the call screen 
 "Call back" calls the number at once, from the business number.
 A call the owner placed shows the number he called, labeled "You called".
 Nothing from the history is written to the log.
+
+## Meetings and call summaries
+
+The Meetings chip on the Calls tab (after All, Missed and Voicemail) swaps the list for the upcoming meetings the receptionist booked: `GET /api/bookings?upcoming=1`, soonest first, under day headings (Today, Tomorrow, then dates; a hold with no time under "Time not set").
+Each card shows who, the time and length, "In person" when it is, what it is about, and "Waiting for your OK" on a hold the owner has not decided yet.
+A tap opens the call that produced the meeting (when the server knows it) and the phone button calls the guest through `LocalStartCall`, so the number checks apply.
+It is read-only: the app never creates, confirms, declines or cancels a booking, and bookings already land in the owner's Google Calendar.
+It stays a chip because five bottom tabs do not fit at 360 dp and font scale 1.3: "Voicemail" alone is about 73 dp wide there and a tab is 72 dp.
+The spinner shows only for a pull to refresh; opening the chip loads quietly.
+Nothing of the meetings is kept on the phone.
+
+A call's screen shows "Booked: <date and time>" under the header when the call produced a confirmed meeting (a pending hold says it is waiting for the owner's OK).
+It shows the receptionist's summary first, with the next step and details, and the conversation folded under it ("Show the conversation"); the summary, details and conversation are selectable text.
+The server already sends all of this (`booking`, `summary` and `transcript` of `GET /api/calls/:id`), so the Worker needs no change.
+None of it is stored, cached or logged.
 
 ## Voicemail, contacts and blocking
 

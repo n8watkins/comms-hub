@@ -3,6 +3,7 @@ package dev.n8builds.commshub.ui.history
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,11 +12,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.PhoneInTalk
@@ -38,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +59,8 @@ import dev.n8builds.commshub.data.CallDetail
 import dev.n8builds.commshub.data.CallKind
 import dev.n8builds.commshub.data.TranscriptLine
 import dev.n8builds.commshub.hub.HubError
+import dev.n8builds.commshub.data.MeetingStatus
+import dev.n8builds.commshub.ui.meetings.MeetingText
 import java.time.ZoneId
 
 /** The detail screen's own state while the call is fetched. */
@@ -78,6 +85,8 @@ fun CallDetailScreen(
     onCallBack: ((String) -> Unit)?,
     /** Extra controls under the call-back button (the block button); empty by default. */
     extra: @Composable () -> Unit = {},
+    /** Opens the conversation at once (the screenshot tests use it); it starts folded. */
+    transcriptExpanded: Boolean = false,
 ) {
     Scaffold(
         topBar = {
@@ -119,7 +128,7 @@ fun CallDetailScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 24.dp),
             ) {
-                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra)
+                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, transcriptExpanded)
             }
         }
     }
@@ -133,6 +142,7 @@ private fun DetailBody(
     onRecheck: () -> Unit,
     onCallBack: ((String) -> Unit)?,
     extra: @Composable () -> Unit,
+    transcriptExpanded: Boolean,
 ) {
     val item = call.item
     val locale = LocalConfiguration.current.locales[0]
@@ -158,6 +168,19 @@ private fun DetailBody(
         if (item.isSpam) {
             Text(stringResource(R.string.history_spam), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
         }
+        // "Booked: <when>" when this call produced a meeting; a hold still waiting for the owner says so.
+        call.booking?.let { booking ->
+            val bookedWhen = MeetingText.fullWhen(booking.startsAt, ZoneId.systemDefault(), locale)
+            val line = when {
+                bookedWhen == null -> null
+                booking.status == MeetingStatus.CONFIRMED -> stringResource(R.string.detail_booked, bookedWhen)
+                booking.status == MeetingStatus.PENDING -> stringResource(R.string.detail_booked_hold, bookedWhen)
+                else -> null
+            }
+            if (line != null) {
+                Text(line, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 
     if (onCallBack != null && item.from != null) {
@@ -171,6 +194,34 @@ private fun DetailBody(
     }
 
     extra()
+
+    // The receptionist's summary comes first, the conversation folded under it, then the recording and the
+    // voicemail words. Text can be selected and copied; none of it is stored or logged.
+    SelectionContainer {
+        Column {
+            call.summary?.let {
+                Header(stringResource(R.string.detail_summary))
+                Body(it)
+            }
+            call.nextStep?.let {
+                Header(stringResource(R.string.detail_next_step))
+                Body(it)
+            }
+            if (call.facts.isNotEmpty()) {
+                Header(stringResource(R.string.detail_details))
+                call.facts.forEach { fact ->
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(fact.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
+                        Text(fact.value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(0.6f))
+                    }
+                }
+            }
+        }
+    }
+
+    if (call.transcript.isNotEmpty()) {
+        TranscriptSection(call.transcript, startExpanded = transcriptExpanded)
+    }
 
     when (item.audio) {
         AudioStatus.READY -> {
@@ -196,43 +247,54 @@ private fun DetailBody(
         AudioStatus.NONE -> Unit
     }
 
-    call.summary?.let {
-        Header(stringResource(R.string.detail_summary))
-        Body(it)
-    }
-    call.nextStep?.let {
-        Header(stringResource(R.string.detail_next_step))
-        Body(it)
-    }
-    if (call.facts.isNotEmpty()) {
-        Header(stringResource(R.string.detail_details))
-        call.facts.forEach { fact ->
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(fact.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
-                Text(fact.value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(0.6f))
+    call.voicemailTranscript?.let {
+        SelectionContainer {
+            Column {
+                Header(stringResource(R.string.detail_voicemail))
+                Body(it)
             }
         }
     }
-    call.voicemailTranscript?.let {
-        Header(stringResource(R.string.detail_voicemail))
-        Body(it)
+}
+
+/** The conversation, folded away until the owner asks for it; the lines are selectable once open. */
+@Composable
+private fun TranscriptSection(lines: List<TranscriptLine>, startExpanded: Boolean) {
+    var expanded by rememberSaveable { mutableStateOf(startExpanded) }
+    Header(stringResource(R.string.detail_transcript))
+    TextButton(
+        onClick = { expanded = !expanded },
+        modifier = Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 0.dp),
+    ) {
+        Text(
+            if (expanded) stringResource(R.string.detail_transcript_hide) else stringResource(R.string.detail_transcript_show, lines.size),
+        )
+        Icon(
+            if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+            contentDescription = null,
+            modifier = Modifier.padding(start = 4.dp).size(20.dp),
+        )
     }
-    if (call.transcript.isNotEmpty()) {
-        Header(stringResource(R.string.detail_transcript))
-        call.transcript.forEach { line ->
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                Text(
-                    stringResource(
-                        when (line.speaker) {
-                            TranscriptLine.Speaker.RECEPTIONIST -> R.string.detail_speaker_receptionist
-                            TranscriptLine.Speaker.CALLER -> R.string.detail_speaker_caller
-                            TranscriptLine.Speaker.OTHER -> R.string.detail_speaker_other
-                        },
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(line.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+    if (expanded) {
+        SelectionContainer {
+            Column {
+                lines.forEach { line ->
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(
+                            stringResource(
+                                when (line.speaker) {
+                                    TranscriptLine.Speaker.RECEPTIONIST -> R.string.detail_speaker_receptionist
+                                    TranscriptLine.Speaker.CALLER -> R.string.detail_speaker_caller
+                                    TranscriptLine.Speaker.OTHER -> R.string.detail_speaker_other
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(line.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
             }
         }
     }

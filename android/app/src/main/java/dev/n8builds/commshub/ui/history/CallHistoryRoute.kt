@@ -30,10 +30,12 @@ import dev.n8builds.commshub.ui.block.BlockController
 import dev.n8builds.commshub.ui.block.BlockError
 import dev.n8builds.commshub.hub.HubResult
 import dev.n8builds.commshub.ui.shell.TabChrome
+import dev.n8builds.commshub.ui.meetings.MeetingsLoader
+import dev.n8builds.commshub.ui.meetings.MeetingsScreen
 import kotlinx.coroutines.delay
 
 /**
- * The Calls tab: the list, and one call opened from it. Everything it holds (the loaded pages, the
+ * The Calls tab: the list, and one call opened from it. The Meetings chip swaps the list for the upcoming meetings. Everything it holds (the loaded pages, the
  * open call, the player) belongs to this composition and is dropped when the tab is left.
  *
  * [header] is the connection status and the update card above the list. [onCallBack] hands a number
@@ -60,12 +62,36 @@ fun CallHistoryRoute(
     }
     LaunchedEffect(loader) { loader.start() }
     val listState = rememberLazyListState()
+    val meetingsLoader = remember {
+        MeetingsLoader(
+            scope = scope,
+            api = graph.meetingsApi,
+            session = { graph.sessionStore.load() },
+            onSessionRevoked = graph::sessionRevokedByServer,
+        )
+    }
+    val meetingsListState = rememberLazyListState()
+    // Opening the Meetings chip asks the server at once, quietly; nothing of it is kept on the phone.
+    LaunchedEffect(filter) { if (filter == CallFilter.MEETINGS) meetingsLoader.refresh() }
 
     // On the list itself Back is the tab shell's; only an open call is closed here.
     BackHandler(enabled = openId != null) { openId = null }
 
     val id = openId
-    if (id == null) {
+    if (id == null && filter == CallFilter.MEETINGS) {
+        val meetings by meetingsLoader.state.collectAsStateWithLifecycle()
+        MeetingsScreen(
+            state = meetings,
+            listState = meetingsListState,
+            chrome = chrome,
+            header = {
+                header()
+                CallFilterChips(filter = filter, onChange = { filter = it })
+            },
+            onRefresh = meetingsLoader::refresh,
+            onOpenCall = { openId = it },
+        )
+    } else if (id == null) {
         val state by loader.state.collectAsStateWithLifecycle()
         CallListScreen(
             state = state,

@@ -228,6 +228,21 @@
     <string name="filter_all">All</string>
     <string name="filter_missed">Missed</string>
     <string name="filter_voicemail">Voicemail</string>
+    <string name="filter_meetings">Meetings</string>
+    <!-- Meetings -->
+    <string name="meetings_loading">Loading meetings…</string>
+    <string name="meetings_empty_title">No upcoming meetings</string>
+    <string name="meetings_empty_body">Calls and meetings the receptionist books for you show up here. They are also in your Google Calendar.</string>
+    <string name="meetings_saved_banner">Showing the list from earlier. %1$s</string>
+    <string name="meetings_tomorrow">Tomorrow</string>
+    <string name="meetings_undated">Time not set</string>
+    <string name="meeting_unknown_guest">Unknown guest</string>
+    <string name="meeting_kind_in_person">In person</string>
+    <string name="meeting_hold">Waiting for your OK</string>
+    <string name="detail_booked">Booked: %1$s</string>
+    <string name="detail_booked_hold">Held for you, waiting for your OK: %1$s</string>
+    <string name="detail_transcript_show">Show the conversation (%1$d lines)</string>
+    <string name="detail_transcript_hide">Hide the conversation</string>
     <string name="filter_empty_missed">No missed calls</string>
     <string name="filter_empty_voicemail">No voicemails</string>
     <string name="history_today">Today</string>

@@ -77,6 +77,8 @@ data class CallDetail(
     val transcript: List<TranscriptLine>,
     /** True when the caller's number is on the block list now. */
     val blocked: Boolean = false,
+    /** The meeting this call produced (or is holding for the owner's OK), when the server knows one. */
+    val booking: Meeting? = null,
 )
 
 /** Reads the server's call history JSON (worker/src/api/history.ts). Pure, so it is unit tested. */
@@ -117,6 +119,7 @@ object CallHistoryParser {
                 TranscriptLine(speaker, text)
             }.orEmpty(),
             blocked = call.get("blocked")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false,
+            booking = call.objectOrNull("booking")?.let(MeetingsParser::meeting),
         )
     }
 

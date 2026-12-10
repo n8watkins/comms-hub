@@ -30,6 +30,9 @@ enum class CallKind {
     /** The number is on the block list. */
     BLOCKED,
 
+    /** The owner called out from the business number. */
+    OUTGOING,
+
     /** A kind this version of the app does not know. */
     OTHER,
 }
@@ -119,18 +122,21 @@ object CallHistoryParser {
     fun item(obj: JsonObject): CallItem? {
         val id = obj.stringOrNull("id")?.takeIf { SESSION_ID.matches(it) } ?: return null
         val startedAt = obj.stringOrNull("startedAt")?.takeIf { it.isNotBlank() } ?: return null
+        val kind = when (obj.stringOrNull("kind")) {
+            "assistant" -> CallKind.ASSISTANT
+            "human" -> CallKind.HUMAN
+            "voicemail" -> CallKind.VOICEMAIL
+            "missed" -> CallKind.MISSED
+            "blocked" -> CallKind.BLOCKED
+            "outgoing" -> CallKind.OUTGOING
+            else -> CallKind.OTHER
+        }
         return CallItem(
             id = id,
-            from = obj.text("from"),
+            // On a call the owner placed, `from` is the business number: the other person is `to`.
+            from = if (kind == CallKind.OUTGOING) obj.text("to") else obj.text("from"),
             name = obj.objectOrNull("contact")?.text("name") ?: obj.text("name"),
-            kind = when (obj.stringOrNull("kind")) {
-                "assistant" -> CallKind.ASSISTANT
-                "human" -> CallKind.HUMAN
-                "voicemail" -> CallKind.VOICEMAIL
-                "missed" -> CallKind.MISSED
-                "blocked" -> CallKind.BLOCKED
-                else -> CallKind.OTHER
-            },
+            kind = kind,
             startedAt = startedAt,
             durationSecs = obj.get("durationSecs")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt,
             audio = when (obj.stringOrNull("audio")) {

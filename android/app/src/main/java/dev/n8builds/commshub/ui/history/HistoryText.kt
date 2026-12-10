@@ -14,7 +14,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 /** How a call ended, in the words the screens use. */
-enum class Outcome { ANSWERED, MISSED, VOICEMAIL, RECEPTIONIST, BLOCKED, OTHER }
+enum class Outcome { ANSWERED, MISSED, VOICEMAIL, RECEPTIONIST, BLOCKED, OUTGOING, OTHER }
 
 /** Which day a call fell on, relative to now. */
 enum class DayKind { TODAY, YESTERDAY, WEEKDAY, DATE }
@@ -34,6 +34,7 @@ object HistoryText {
         CallKind.VOICEMAIL -> Outcome.VOICEMAIL
         CallKind.ASSISTANT -> Outcome.RECEPTIONIST
         CallKind.BLOCKED -> Outcome.BLOCKED
+        CallKind.OUTGOING -> Outcome.OUTGOING
         CallKind.OTHER -> Outcome.OTHER
     }
 

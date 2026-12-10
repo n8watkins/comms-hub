@@ -179,6 +179,7 @@
     <string name="outcome_voicemail">Voicemail</string>
     <string name="outcome_receptionist">Handled by the receptionist</string>
     <string name="outcome_blocked">Blocked</string>
+    <string name="outcome_outgoing">You called</string>
     <string name="outcome_other">Call</string>
     <string name="detail_title">Call</string>
     <string name="detail_loading">Loading the call…</string>

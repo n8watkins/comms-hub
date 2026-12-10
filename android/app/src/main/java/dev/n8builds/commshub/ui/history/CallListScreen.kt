@@ -285,6 +285,7 @@ internal fun outcomeLabel(outcome: Outcome): String = stringResource(
         Outcome.VOICEMAIL -> R.string.outcome_voicemail
         Outcome.RECEPTIONIST -> R.string.outcome_receptionist
         Outcome.BLOCKED -> R.string.outcome_blocked
+        Outcome.OUTGOING -> R.string.outcome_outgoing
         Outcome.OTHER -> R.string.outcome_other
     },
 )

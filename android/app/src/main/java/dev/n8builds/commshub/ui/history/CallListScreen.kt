@@ -16,10 +16,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.automirrored.outlined.CallMade
 import androidx.compose.material.icons.automirrored.outlined.CallMissed
 import androidx.compose.material.icons.automirrored.outlined.CallReceived
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Voicemail
@@ -35,7 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,9 +94,17 @@ fun CallListScreen(
         containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         val mode = CallListReducer.mode(state)
+        // The spinner shows only for a refresh the owner pulled for. Loads the app starts itself
+        // (opening a tab, coming back to the app) update the list quietly.
+        val busy = state.load == ListLoad.REFRESHING || (state.load == ListLoad.INITIAL && mode is CallListMode.Content)
+        var pulled by remember { mutableStateOf(false) }
+        LaunchedEffect(busy) { if (!busy) pulled = false }
         PullToRefreshBox(
-            isRefreshing = state.load == ListLoad.REFRESHING || (state.load == ListLoad.INITIAL && mode is CallListMode.Content),
-            onRefresh = onRefresh,
+            isRefreshing = pulled && busy,
+            onRefresh = {
+                pulled = true
+                onRefresh()
+            },
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             when (mode) {

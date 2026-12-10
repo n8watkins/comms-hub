@@ -26,6 +26,11 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,9 +69,17 @@ fun ContactListScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             SearchField(state.query, onQueryChange)
             val mode = ContactListReducer.mode(state)
+            // The spinner shows only for a refresh the owner pulled for. Loads the app starts itself
+            // (opening a tab, coming back to the app) update the list quietly.
+            val busy = state.loading && mode is ContactListMode.Content
+            var pulled by remember { mutableStateOf(false) }
+            LaunchedEffect(busy) { if (!busy) pulled = false }
             PullToRefreshBox(
-                isRefreshing = state.loading && mode is ContactListMode.Content,
-                onRefresh = onRefresh,
+                isRefreshing = pulled && busy,
+                onRefresh = {
+                    pulled = true
+                    onRefresh()
+                },
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when (mode) {

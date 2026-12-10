@@ -247,7 +247,7 @@ describe("the calendar tools", () => {
 
 describe("the cron trigger", () => {
   it("runs every scheduled job", () => {
-    expect(scheduledJobs(testEnv, () => google.client()).map((j) => j.name)).toEqual(["contacts_refresh", "hold_expiry", "daily_digest"]);
+    expect(scheduledJobs(testEnv, () => google.client()).map((j) => j.name)).toEqual(["contacts_refresh", "hold_expiry", "daily_digest", "db_backup"]);
   });
 
   it("keeps going when one job fails: every job runs and each failure is logged", async () => {

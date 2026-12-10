@@ -47,6 +47,7 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     DB: env.DB,
     RECORDINGS: env.RECORDINGS,
     APP_BUILDS: env.APP_BUILDS,
+    DB_BACKUPS: env.DB_BACKUPS,
     ASSETS: env.ASSETS,
     CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     EMAIL: EMAIL as unknown as SendEmail,

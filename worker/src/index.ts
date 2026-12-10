@@ -1,4 +1,5 @@
 import { authenticateTelnyx } from "./auth";
+import { runDatabaseBackup } from "./backup";
 import { handleBlocklistRoute, handleListsRoute } from "./blocklist";
 import { handleAudio, handleCallPage } from "./callpage";
 import { handleCallEvent, parseCallEvent } from "./events";
@@ -57,6 +58,24 @@ export function scheduledJobs(env: Env, makeGoogle: GoogleFactory, now: () => Da
             hubUrl: env.HUB_URL,
             assistantName: env.ASSISTANT_NAME,
             centsPerMinute: readLimitConfig(env).centsPerMinute,
+            log,
+          },
+          now(),
+        ),
+    },
+    {
+      name: "db_backup",
+      run: () =>
+        runDatabaseBackup(
+          {
+            db: env.DB,
+            bucket: env.DB_BACKUPS,
+            send: async (email) => {
+              await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text, ...(email.html ? { html: email.html } : {}) });
+            },
+            backupTime: env.BACKUP_TIME,
+            keepCopies: env.BACKUP_KEEP_COPIES,
+            alertAfterDays: env.BACKUP_ALERT_AFTER_DAYS,
             log,
           },
           now(),

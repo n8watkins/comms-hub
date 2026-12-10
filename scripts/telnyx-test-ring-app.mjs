@@ -1,6 +1,6 @@
 // Places one short test call to the owner's Android app, the same way the Worker rings it (a Call Control
 // dial to APP_SIP_URI), so push, ringing, answering and sound can be checked with one phone.
-// When the call is answered it speaks in two voices (basic, then the receptionist's) and hangs up. Unanswered, it stops ringing after 30 seconds.
+// When the call is answered it speaks in the receptionist's voice and hangs up. Unanswered, it stops ringing after 30 seconds.
 // Run with: pass-env run -- node scripts/telnyx-test-ring-app.mjs
 // Needs TELNYX_API_KEY, APP_SIP_URI and BUSINESS_NUMBER. Prints no number and no address.
 // The Worker ignores this call: it only acts on incoming calls and on legs that carry its own client_state.
@@ -10,10 +10,10 @@ import { readFileSync } from "node:fs";
 const BASE = "https://api.telnyx.com/v2";
 const APP_NAME = "N8 Builds Calls";
 const RING_SECS = 30;
-// Two voices on one call, so a poor voice can be told apart from a poor line: the basic one first
-// (it is also how "answered" is detected), then the receptionist's own voice from assistant/receptionist.json.
-const BASIC_WORDS = "Connected. This is the basic test voice.";
-const NATURAL_WORDS = "And this is the receptionist's voice, the one callers hear. If this sounds clear and the first voice did not, the line is fine. Goodbye.";
+// Spoken in the receptionist's own voice from assistant/receptionist.json, the one callers hear, so the
+// test judges the sound of a real call. Trying to speak is also how "answered" is detected.
+const WORDS = "Connected. This is a test call in the receptionist's voice, the one your callers hear. If this sounds clear, the line is fine. Goodbye.";
+const SPEAK_SECS = 11;
 
 const { TELNYX_API_KEY: key, APP_SIP_URI: to, BUSINESS_NUMBER: from } = process.env;
 if (!key || !to || !from) {
@@ -57,31 +57,28 @@ console.log(`Ringing the app now, for up to ${RING_SECS} seconds.`);
 // There is no webhook here, so "answered" is found by trying to speak: Telnyx refuses until the call is up.
 const started = Date.now();
 let spoke = false;
+let lastRefusal = "";
 while (Date.now() - started < (RING_SECS + 5) * 1000) {
   await wait(2000);
-  const speak = await call("POST", `/calls/${encodeURIComponent(id)}/actions/speak`, { payload: BASIC_WORDS, voice: "female", language: "en-US" });
+  const speak = await call("POST", `/calls/${encodeURIComponent(id)}/actions/speak`, { payload: WORDS, voice: receptionistVoice });
   if (speak.ok) {
     spoke = true;
     break;
   }
+  lastRefusal = `HTTP ${speak.status} ${errorText(speak)}`;
   // 404 or "call has already ended" means nobody answered or it was declined.
   if (speak.status === 404 || /ended|no longer active|not found/i.test(errorText(speak))) break;
 }
 
 if (spoke) {
-  console.log(`Answered after about ${Math.round((Date.now() - started) / 1000)} seconds; speaking in the basic voice.`);
-  await wait(4000);
-  const natural = await call("POST", `/calls/${encodeURIComponent(id)}/actions/speak`, { payload: NATURAL_WORDS, voice: receptionistVoice });
-  if (natural.ok) {
-    console.log("Now speaking in the receptionist's voice.");
-    await wait(12000);
-  } else {
-    console.log(`The receptionist's voice was refused: HTTP ${natural.status} ${errorText(natural)}`);
-  }
+  console.log(`Answered after about ${Math.round((Date.now() - started) / 1000)} seconds; speaking in the receptionist's voice.`);
+  await wait(SPEAK_SECS * 1000);
   await call("POST", `/calls/${encodeURIComponent(id)}/actions/hangup`, {});
   console.log("Hung up.");
 } else {
   await call("POST", `/calls/${encodeURIComponent(id)}/actions/hangup`, {});
   console.log("Not answered: the app did not pick up, declined, or never rang.");
+  // The same refusal also shows if Telnyx ever stops accepting the receptionist's voice.
+  if (lastRefusal) console.log(`Last answer from Telnyx to "speak": ${lastRefusal}`);
   process.exit(1);
 }

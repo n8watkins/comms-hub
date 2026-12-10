@@ -13,11 +13,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
@@ -27,12 +27,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.CommsHubApp
-import dev.n8builds.commshub.call.CallController
 import dev.n8builds.commshub.system.DeviceReadiness
 import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
 import dev.n8builds.commshub.ui.call.CallActivity
+import dev.n8builds.commshub.ui.dialer.LocalStartCall
+import dev.n8builds.commshub.ui.dialer.rememberStartCall
 import dev.n8builds.commshub.ui.home.HomeScreen
 import dev.n8builds.commshub.ui.home.HomeStatusResolver
 import dev.n8builds.commshub.ui.history.CallHistoryRoute
@@ -42,15 +43,17 @@ import dev.n8builds.commshub.ui.signin.SignInScreen
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
 import dev.n8builds.commshub.update.UpdateRow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private val graph get() = (application as CommsHubApp).graph
     private val readiness by lazy { DeviceReadiness(this) }
 
-    /** A number handed in by "Call back" on a missed-call notification. */
-    private val pendingDial = MutableStateFlow<String?>(null)
+    /** A number handed in by "Call back" on a missed-call notification, or [StartCall.intent]. */
+    private val pendingDial = MutableStateFlow<DialRequest?>(null)
+
+    /** [place] calls the number at once; otherwise it only fills the dial pad. */
+    private data class DialRequest(val number: String, val place: Boolean)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -70,7 +73,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readDialExtra(intent: Intent?) {
-        intent?.getStringExtra(EXTRA_DIAL_NUMBER)?.let { pendingDial.value = it }
+        val number = intent?.getStringExtra(EXTRA_DIAL_NUMBER) ?: return
+        pendingDial.value = DialRequest(number, intent.getBooleanExtra(EXTRA_PLACE_CALL, false))
+        // Handled once: a rotation or a return from the call screen must not call again.
+        intent.removeExtra(EXTRA_DIAL_NUMBER)
+        intent.removeExtra(EXTRA_PLACE_CALL)
     }
 
     @Composable
@@ -85,40 +92,30 @@ class MainActivity : ComponentActivity() {
         var showCalls by rememberSaveable { mutableStateOf(false) }
         var requirements by remember { mutableStateOf(readiness.check()) }
         val snackbar = rememberSnackbarHostState()
-        val scope = rememberCoroutineScope()
+
+        // The one way every screen starts a call (dial pad, Call back, contacts): checks the number,
+        // hands emergency numbers to the phone's dialer, asks for the microphone, then opens the call.
+        val startCall = rememberStartCall(
+            graph = graph,
+            snackbar = snackbar,
+            onAskingMicrophone = { markAsked(Manifest.permission.RECORD_AUDIO) },
+            onStarted = { number ->
+                requirements = readiness.check()
+                if (number == dialed) dialed = ""
+            },
+        )
 
         LaunchedEffect(handedNumber) {
             handedNumber?.let {
-                dialed = it
                 pendingDial.value = null
                 showSetup = false
+                showCalls = false
+                if (it.place) startCall(it.number) else dialed = it.number
             }
         }
 
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { requirements = readiness.check() }
 
-        fun placeCall() {
-            scope.launch {
-                // The home screen can show "ready" while the socket login is still running;
-                // an outgoing call waits for it (and starts it if the app was idle).
-                if (!graph.awaitConnected()) {
-                    snackbar.showSnackbar("Not connected to Telnyx yet")
-                    return@launch
-                }
-                when (val result = graph.callController.placeCall(dialed)) {
-                    CallController.PlaceCallResult.Started -> {
-                        dialed = ""
-                        startActivity(Intent(this@MainActivity, CallActivity::class.java))
-                    }
-                    is CallController.PlaceCallResult.Refused -> snackbar.showSnackbar(result.reason)
-                }
-            }
-        }
-
-        val micForCall = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            requirements = readiness.check()
-            if (granted) placeCall()
-        }
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             requirements = readiness.check()
         }
@@ -139,61 +136,54 @@ class MainActivity : ComponentActivity() {
 
         BackHandler(enabled = showSetup) { showSetup = false }
 
-        if (showCalls) {
-            CallHistoryRoute(
-                graph = graph,
-                onClose = { showCalls = false },
-                // "Call back" puts the number on the dial pad; the owner taps Call there.
-                onCallBack = { number ->
-                    dialed = number
-                    showCalls = false
-                },
-            )
-        } else if (showSetup) {
-            SetupScreen(
-                requirements = requirements,
-                pushConfigured = BuildConfig.PUSH_CONFIGURED,
-                stayConnected = stayConnected,
-                onStayConnectedChange = graph::setStayConnected,
-                account = graph.sessionStore.load(),
-                onFix = ::fix,
-                onSignOut = {
-                    showSetup = false
-                    graph.signOut()
-                },
-                onBack = { showSetup = false },
-            )
-        } else {
-            val missing = requirements.count { !it.satisfied && !it.optional } + if (BuildConfig.PUSH_CONFIGURED) 0 else 1
-            val homeStatus = HomeStatusResolver.resolve(
-                registration = status,
-                pushConfigured = BuildConfig.PUSH_CONFIGURED,
-                hasPushToken = !graph.sessionStore.fcmToken.isNullOrEmpty(),
-                notificationsAllowed = requirements.firstOrNull { it.requirement == Requirement.NOTIFICATIONS }?.satisfied ?: true,
-                backgroundConnection = backgroundConnection,
-            )
-            HomeScreen(
-                status = homeStatus,
-                callerIdNumber = graph.sessionStore.load()?.businessNumber,
-                activeCall = call,
-                setupItemsMissing = missing,
-                dialed = dialed,
-                onDialedChange = { dialed = it },
-                onCall = {
-                    if (readiness.microphoneAllowed()) {
-                        placeCall()
-                    } else {
-                        markAsked(Manifest.permission.RECORD_AUDIO)
-                        micForCall.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                },
-                onRetry = graph::reconnect,
-                onOpenSetup = { showSetup = true },
-                onOpenCalls = { showCalls = true },
-                onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
-                snackbarHostState = snackbar,
-                updateRow = { UpdateRow(graph.updates) },
-            )
+        // Screens reach the same starter through LocalStartCall (for example the contacts list).
+        CompositionLocalProvider(LocalStartCall provides startCall) {
+            if (showCalls) {
+                CallHistoryRoute(
+                    graph = graph,
+                    onClose = { showCalls = false },
+                    // "Call back" calls the number at once, from the business number.
+                    onCallBack = startCall,
+                )
+            } else if (showSetup) {
+                SetupScreen(
+                    requirements = requirements,
+                    pushConfigured = BuildConfig.PUSH_CONFIGURED,
+                    stayConnected = stayConnected,
+                    onStayConnectedChange = graph::setStayConnected,
+                    account = graph.sessionStore.load(),
+                    onFix = ::fix,
+                    onSignOut = {
+                        showSetup = false
+                        graph.signOut()
+                    },
+                    onBack = { showSetup = false },
+                )
+            } else {
+                val missing = requirements.count { !it.satisfied && !it.optional } + if (BuildConfig.PUSH_CONFIGURED) 0 else 1
+                val homeStatus = HomeStatusResolver.resolve(
+                    registration = status,
+                    pushConfigured = BuildConfig.PUSH_CONFIGURED,
+                    hasPushToken = !graph.sessionStore.fcmToken.isNullOrEmpty(),
+                    notificationsAllowed = requirements.firstOrNull { it.requirement == Requirement.NOTIFICATIONS }?.satisfied ?: true,
+                    backgroundConnection = backgroundConnection,
+                )
+                HomeScreen(
+                    status = homeStatus,
+                    callerIdNumber = graph.sessionStore.load()?.businessNumber,
+                    activeCall = call,
+                    setupItemsMissing = missing,
+                    dialed = dialed,
+                    onDialedChange = { dialed = it },
+                    onCall = { startCall(dialed) },
+                    onRetry = graph::reconnect,
+                    onOpenSetup = { showSetup = true },
+                    onOpenCalls = { showCalls = true },
+                    onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
+                    snackbarHostState = snackbar,
+                    updateRow = { UpdateRow(graph.updates) },
+                )
+            }
         }
     }
 
@@ -230,5 +220,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_DIAL_NUMBER = "dev.n8builds.commshub.extra.DIAL_NUMBER"
+
+        /** With [EXTRA_DIAL_NUMBER]: call the number at once instead of only filling the dial pad. */
+        const val EXTRA_PLACE_CALL = "dev.n8builds.commshub.extra.PLACE_CALL"
     }
 }

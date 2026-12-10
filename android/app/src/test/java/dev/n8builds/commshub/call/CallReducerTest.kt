@@ -91,6 +91,42 @@ class CallReducerTest {
         assertEquals(CallPhase.Active, state.phase)
     }
 
+    private val outgoing = CallEvent.OutgoingStarted("local-3", "telnyx-3", "+15555550100", nowMillis = 1_000)
+
+    @Test
+    fun `outgoing call keeps its start time to ask the server later`() {
+        assertEquals(1_000L, reduce(outgoing)!!.startedAtMillis)
+    }
+
+    @Test
+    fun `an outgoing call that is busy ends with that failure, then the server refines it`() {
+        val busy = reduce(outgoing, CallEvent.Ended(EndReason.HUNG_UP_REMOTE, 3_000, "telnyx-3", CallFailure.BUSY))!!
+        assertEquals(CallFailure.BUSY, busy.failure)
+        assertTrue(busy.isEnded)
+        val explained = CallReducer.reduce(busy, CallEvent.FailureExplained("local-3", CallFailure.NO_FUNDS))!!
+        assertEquals(CallFailure.NO_FUNDS, explained.failure)
+    }
+
+    @Test
+    fun `the server's answer is ignored for another call, a live call, or an answered call`() {
+        val other = reduce(outgoing, CallEvent.Ended(EndReason.HUNG_UP_REMOTE, 3_000, failure = CallFailure.BUSY))!!
+        assertSame(other, CallReducer.reduce(other, CallEvent.FailureExplained("local-9", CallFailure.NO_FUNDS)))
+        val live = reduce(outgoing)!!
+        assertSame(live, CallReducer.reduce(live, CallEvent.FailureExplained("local-3", CallFailure.BUSY)))
+        val answered = reduce(outgoing, CallEvent.MediaActive(2_000), CallEvent.Ended(EndReason.HUNG_UP_REMOTE, 9_000))!!
+        assertNull(answered.failure)
+        assertSame(answered, CallReducer.reduce(answered, CallEvent.FailureExplained("local-3", CallFailure.BUSY)))
+    }
+
+    @Test
+    fun `hanging up yourself is never a failure, and incoming calls carry none`() {
+        val cancelled = reduce(outgoing, CallEvent.Ended(EndReason.HUNG_UP_HERE, 2_000, failure = CallFailure.FAILED))!!
+        assertNull(cancelled.failure)
+        assertSame(cancelled, CallReducer.reduce(cancelled, CallEvent.FailureExplained("local-3", CallFailure.BUSY)))
+        val incoming = reduce(push, invite, CallEvent.Ended(EndReason.HUNG_UP_REMOTE, 5_000, "telnyx-1", CallFailure.BUSY))!!
+        assertNull(incoming.failure)
+    }
+
     @Test
     fun `remote ringing only applies while dialing`() {
         val ringing = reduce(push)!!

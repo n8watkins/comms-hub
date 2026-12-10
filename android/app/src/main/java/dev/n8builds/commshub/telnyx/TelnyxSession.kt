@@ -158,7 +158,11 @@ class TelnyxSession(
         }
     }
 
-    /** Starts an outgoing call from the business number. Null when the server has no business number. */
+    /**
+     * Starts an outgoing call. Null when the server has no business number. The caller id sent here is
+     * only a hint: the Worker dials the number from its own BUSINESS_NUMBER, and the Telnyx connection
+     * overrides the caller id of every outbound call (worker/src/outbound.ts), so this phone cannot choose it.
+     */
     fun placeCall(destinationE164: String): UUID? {
         val number = callerId() ?: return null
         val call = client.newInvite(

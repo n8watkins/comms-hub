@@ -105,6 +105,9 @@ class AppGraph(private val context: Context) {
         logins = callingTokens,
         notifications = notifications,
         backgroundConnectionRunning = { backgroundConnection.value },
+        outgoingResults = { number, since ->
+            sessionStore.load()?.let { current -> (api.outgoingResult(current, number, since) as? HubResult.Ok)?.value }
+        },
     )
 
     private val _signedIn = MutableStateFlow(sessionStore.load() != null)

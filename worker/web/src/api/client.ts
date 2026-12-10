@@ -116,15 +116,25 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
+/**
+ * The screens read `from` as the other person on the call (title, Call back, Block, search). On a call the
+ * owner placed, the Worker sends the business number as `from` and the number called as `to`, so the two are
+ * swapped here, in one place, before any screen sees the call.
+ */
+export function otherPartyAsFrom<T extends { kind: string; from: string | null; to?: string | null }>(call: T): T {
+  return call.kind === "outgoing" ? { ...call, from: call.to ?? null, to: call.from } : call;
+}
+
 export const httpApi: Api = {
   session: () => request<Session>("/api/session"),
   status: async () => (await request<{ status: LineStatus }>("/api/status")).status,
-  calls: (filter, cursor) => {
+  calls: async (filter, cursor) => {
     const q = new URLSearchParams({ filter });
     if (cursor) q.set("cursor", cursor);
-    return request<CallPage>(`/api/calls?${q.toString()}`);
+    const page = await request<CallPage>(`/api/calls?${q.toString()}`);
+    return Array.isArray(page.calls) ? { ...page, calls: page.calls.map(otherPartyAsFrom) } : page;
   },
-  call: async (id) => (await request<{ call: CallDetail }>(`/api/calls/${encodeURIComponent(id)}`)).call,
+  call: async (id) => otherPartyAsFrom((await request<{ call: CallDetail }>(`/api/calls/${encodeURIComponent(id)}`)).call),
   audioUrl: (id) => `/api/calls/${encodeURIComponent(id)}/audio`,
   blocked: async () => (await request<{ blocked: BlockedNumber[] }>("/api/blocked")).blocked,
   block: async (number, note) => (await request<{ blocked: BlockedNumber | null }>("/api/blocked", { method: "POST", ...json({ number, note }) })).blocked,

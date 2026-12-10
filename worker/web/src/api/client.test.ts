@@ -20,6 +20,17 @@ describe("httpApi", () => {
     expect(init.credentials).toBe("same-origin");
   });
 
+  it("shows the number called as the other person on a call the owner placed", async () => {
+    const outgoing = { id: "o", kind: "outgoing", from: "+12025550100", to: "+12125550123" };
+    const incoming = { id: "i", kind: "human", from: "+13105550123", to: "+12025550100" };
+    stub(new Response(JSON.stringify({ calls: [outgoing, incoming], nextCursor: null }), { status: 200 }));
+    const page = await httpApi.calls("all");
+    expect(page.calls[0]).toMatchObject({ from: "+12125550123", to: "+12025550100" });
+    expect(page.calls[1]).toMatchObject({ from: "+13105550123", to: "+12025550100" });
+    stub(new Response(JSON.stringify({ call: outgoing }), { status: 200 }));
+    expect(await httpApi.call("o")).toMatchObject({ from: "+12125550123" });
+  });
+
   it("treats an Access redirect as signed out", async () => {
     stub(Response.redirect("https://team.cloudflareaccess.com/cdn-cgi/access/login", 302));
     await expect(httpApi.session()).rejects.toMatchObject({ status: 401, code: "signed_out" });

@@ -19,7 +19,7 @@ import type { GoogleFactory } from "../google/routes";
 import { block, cleanNote, listBlocked, listVoicemail, normalizeNumber, sendToVoicemail, unblock, unsendToVoicemail } from "./blocks";
 import type { ContactInfo } from "./history";
 import { callIdFor, toApiBooking, upcomingBookings } from "./meetings";
-import { handleCallingToken } from "./calling";
+import { handleCallingToken, handleOutgoingResult } from "./calling";
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
 import { API_SECURITY_HEADERS, apiError, json, methodNotAllowed, readJsonObject } from "./http";
@@ -317,6 +317,9 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
       case "devices":
         return await handleDevices(request, env, caller, rest);
       case "calling":
+        if (rest.length === 1 && rest[0] === "outgoing") {
+          return request.method === "GET" ? await handleOutgoingResult(url, env.DB) : methodNotAllowed("GET");
+        }
         if (rest.length !== 1 || rest[0] !== "token") return notFound();
         if (request.method !== "POST") return methodNotAllowed("POST");
         return await handleCallingToken(env, { fetch: deps.fetch, log: deps.log });

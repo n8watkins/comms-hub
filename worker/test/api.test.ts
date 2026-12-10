@@ -119,6 +119,8 @@ describe("calls", () => {
     expect(await ids("missed")).toEqual(["c3", "c2"]);
     expect(await ids("voicemail")).toEqual(["c2"]);
     expect(await ids("assistant")).toEqual(["c5", "c1"]);
+    // Messages: the receptionist's calls plus recorded voicemails; a missed call with no recording is not one.
+    expect(await ids("messages")).toEqual(["c5", "c2", "c1"]);
     expect(await ids("human")).toEqual([]);
     expect(await ids("blocked")).toEqual(["c4"]);
     expect(await ids("flagged")).toEqual(["c5"]);

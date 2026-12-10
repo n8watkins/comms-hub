@@ -27,7 +27,7 @@ import {
   type SummaryFields,
 } from "../summaryfields";
 
-export const CALL_FILTERS = ["all", "missed", "voicemail", "assistant", "human", "blocked", "flagged"] as const;
+export const CALL_FILTERS = ["all", "missed", "voicemail", "assistant", "human", "blocked", "flagged", "messages"] as const;
 export type CallFilter = (typeof CALL_FILTERS)[number];
 
 export function isCallFilter(value: string | null): value is CallFilter {
@@ -171,6 +171,8 @@ const FILTER_SQL: Record<CallFilter, string> = {
   missed: "c.route = 'voicemail'",
   voicemail: "c.route = 'voicemail' AND r.call_session_id IS NOT NULL",
   assistant: "c.route = 'assistant'",
+  // The Android app's Messages inbox: calls the receptionist handled, and voicemails that were recorded.
+  messages: "(c.route = 'assistant' OR (c.route = 'voicemail' AND r.call_session_id IS NOT NULL))",
   human: "c.route = 'human'",
   blocked: "c.route = 'blocked'",
   flagged: `EXISTS (SELECT 1 FROM insights fi JOIN insight_flags ff ON ff.conversation_id = fi.conversation_id

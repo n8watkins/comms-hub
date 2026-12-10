@@ -808,7 +808,7 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/auth/google` | A one-time nonce for the app's next sign-in (no session needed). 200 `{nonce, expiresAt}`; see "Google sign-in for the Android app". |
 | `POST /api/auth/google` | The Android app's sign-in, the one route that needs no session. Body `{idToken, deviceName?}`; the token must carry the nonce from the GET. 201 with a new device token; see "Google sign-in for the Android app". |
 | `GET /api/session` | `{signedInAs, assistantName, calling: {configured}, businessNumber}`. `signedInAs` is `{kind: "access", email}` or `{kind: "device", id, name}`. `businessNumber` is `BUSINESS_NUMBER` in E.164, or null. |
-| `GET /api/calls?filter=&cursor=&limit=` | `{calls: CallListItem[], nextCursor}`, newest first, 30 per page by default (at most 100). |
+| `GET /api/calls?filter=&cursor=&limit=` | `{calls: CallListItem[], nextCursor}`, newest first, 30 per page by default (at most 100). `filter` is `all`, `missed`, `voicemail`, `assistant`, `human`, `blocked`, `flagged` or `messages` (the receptionist's calls plus recorded voicemails, for the Android app's Messages tab). |
 | `GET /api/calls/<id>` | `{call: CallDetail}`, or 404. |
 | `GET`, `HEAD /api/calls/<id>/audio` | The recording from R2, with range requests (206, 416). 404 when there is none. |
 | `GET /api/blocked` | `{blocked: [{number, note, createdAt, lastCallAt, calls}]}`. |

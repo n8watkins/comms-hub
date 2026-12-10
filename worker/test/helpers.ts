@@ -48,6 +48,8 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     RECORDINGS: env.RECORDINGS,
     APP_BUILDS: env.APP_BUILDS,
     DB_BACKUPS: env.DB_BACKUPS,
+    // Off unless a test turns it on: a cron run in a test must never reach api.telnyx.com.
+    LOW_BALANCE_DOLLARS: "0",
     ASSETS: env.ASSETS,
     CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     EMAIL: EMAIL as unknown as SendEmail,

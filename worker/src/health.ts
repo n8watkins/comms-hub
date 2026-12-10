@@ -29,6 +29,8 @@ export const MIGRATION_PROBES = [
   "SELECT nonce_hash, expires_at FROM google_nonces LIMIT 1", // 0012
   "SELECT version_code, r2_key FROM app_builds LIMIT 1", // 0013
   "SELECT day_key, status, attempts, object_key, error_code, alerted_at FROM db_backups LIMIT 1", // 0014
+  "SELECT day_key, status, attempts, balance_cents, error_code, alerted_at FROM balance_checks LIMIT 1", // 0015
+  "SELECT opened_day, emailed_at, closed_day FROM balance_alerts LIMIT 1", // 0015
 ] as const;
 
 /** Compares two strings in constant time by comparing their SHA-256 digests. */

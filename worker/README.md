@@ -108,10 +108,10 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0014 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0015 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`), so apply migration 0014 before deploying the Worker that carries it, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`) and `0015` (`balance_checks`, `balance_alerts`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 
 ### Nightly database backup
 
@@ -179,6 +179,44 @@ Look at the days with `npx wrangler d1 execute comms-hub-calls --remote --comman
 Putting restored data back into the live database is a separate decision: copy the rows you need with `INSERT` statements, or create a new D1 database from the file (`wrangler d1 execute <new db> --remote --file`), and point the binding at it deliberately.
 The copy includes the `db_backups` row of the day it was taken (it shows as `running`); that is expected.
 `test/backup.test.ts` loads a dump into a fresh database and compares every row of every table, with awkward text (quotes, line breaks, `;`, `--`, emoji) included.
+
+### Low-balance alert
+
+Telnyx is prepaid: when the balance runs out, the phone line goes quiet.
+The cron job `balance_check` reads the balance once a day and emails the owner when it is low.
+
+**What it does.**
+On the first cron run at or after `BALANCE_CHECK_TIME` (default `09:00`, America/Los_Angeles) each Los Angeles day, the job claims the day in D1 (`balance_checks`, migration 0015), calls `GET https://api.telnyx.com/v2/balance` with the existing `TELNYX_API_KEY`, and compares `balance` with `LOW_BALANCE_DOLLARS`.
+Telnyx's "Make the first API request" page shows the answer as `{"data": {"record_type": "balance", "pending": "10.00", "balance": "300.00", "credit_limit": "100.00", "available_credit": "400.00", "currency": "USD"}}` and says to "treat monetary values as decimal strings".
+The job reads `balance` (the money on the account; `available_credit` also adds a credit limit that a prepaid account does not have), requires `currency` to be `USD`, and turns the string into whole cents without floating point.
+The live answer was checked on 2026-12-09 with `pass-env run -- node scripts/telnyx-balance.mjs` (read-only): the fields are `pending`, `credit_limit`, `balance`, `currency`, `available_credit`, `frozen` and `record_type`.
+The Telnyx docs do not define each field separately, so `balance` as "money on hand" is the reading that matches the live account (`balance` equals `available_credit` while `credit_limit` is 0).
+
+**One email per low period.**
+The first day the balance is found below the threshold, the job opens a period (`balance_alerts`) and sends one email: the balance in dollars, the alert level, how many days that is at the daily spending limit, and what to do.
+It claims the email in D1 before sending, so overlapping runs send one.
+While the period is open, a day with a low balance sends nothing.
+The period closes on the first day the balance is found at or above the threshold, and only then can the next low balance email again.
+A balance exactly at the threshold is not low.
+If the email cannot be sent, the period is released and the next cron run tries again.
+
+**The threshold, `LOW_BALANCE_DOLLARS`, defaults to $4.**
+The account already has Telnyx automatic top-up on (read live 2026-12-09: it adds $10 when the balance falls below $5, and the saved payment method pays).
+So the alert does not duplicate the top-up.
+What it adds is the case the top-up cannot report: a declined or expired card, a closed payment method, or a top-up that never fires, where the balance keeps falling and the line goes quiet with no warning.
+For that reason the threshold sits below the $5 top-up trigger: while the top-up works, the balance is topped up before it reaches $4, and an email means the top-up failed.
+$4 is also more than a day of the assistant's worst case: the Worker's own cost estimate caps assistant spend at `DAILY_LIMIT_CENTS` (300, that is $3) a day, so a balance at $4 still covers a day at the limit, and the daily check has time to be read.
+If automatic top-up is switched off (`node scripts/telnyx-auto-topup.mjs off`), raise the value (about three days at the daily limit is $10) because nothing else would add money; if the top-up trigger changes, keep this value below it.
+`0` switches the alert off, and a value that is not dollars falls back to $4 and is logged as `config_error`.
+Check the account's top-up and balance any time with `pass-env run -- node scripts/telnyx-balance.mjs`.
+
+**When the read fails.**
+A failure never touches calls and never emails by itself.
+It is logged as `balance_check_failed` with the day, the attempt and one fixed word (`no_key`, `network`, `auth`, `http`, `format`, `currency`, `email`), never Telnyx's own text, and stored in `balance_checks.error_code`.
+The next cron runs retry the day, four times in all, then stop until the next day, so a Telnyx outage is not asked every 15 minutes.
+Only after 3 failed days in a row does the owner get one "the balance check is failing" email (a check that quietly stopped working would protect nothing); no more until a check succeeds and a later streak fails again.
+Inspect the days with `npx wrangler d1 execute comms-hub-calls --remote --command "SELECT day_key, status, attempts, balance_cents, error_code FROM balance_checks ORDER BY day_key DESC LIMIT 10"` (`balance_cents` is whole cents, as stored).
+`frozen` (an account Telnyx has frozen) is also in the answer; the job does not use it.
 
 ### Safety net
 
@@ -922,6 +960,7 @@ A job that throws is logged as `scheduled_job_failed` with its name and never st
 | `hold_expiry` | Deletes calendar holds nobody decided on within `HOLD_EXPIRY_HOURS`, and sends one "Hold expired" email. |
 | `daily_digest` | With `CALL_EMAILS` `daily` or `both`, sends "Today's calls" once a day at or after `DIGEST_TIME` (see "Daily list of calls"). Does nothing with `each`. |
 | `db_backup` | Once a day at or after `BACKUP_TIME`, writes a compressed SQL dump of every table to the `comms-hub-db-backups` bucket and removes copies beyond `BACKUP_KEEP_COPIES` (see "Nightly database backup"). |
+| `balance_check` | Once a day at or after `BALANCE_CHECK_TIME`, reads the Telnyx balance and emails once per low period when it is below `LOW_BALANCE_DOLLARS` (see "Low-balance alert"). |
 
 ## Authentication
 
@@ -963,6 +1002,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0012_google_nonces.sql` | Adds `google_nonces` (hash and expiry of the one-time nonces for the app's Google sign-in). |
 | `0013_app_builds.sql` | Adds `app_builds` (one row per published Android build: versionCode, versionName, size, SHA-256, notes, time, R2 key). |
 | `0014_db_backups.sql` | Adds `db_backups` (one row per Los Angeles day: the claim, its result, the copy's key and size, and when the failing-backup email went out). |
+| `0015_balance_checks.sql` | Adds `balance_checks` (one row per Los Angeles day: the claim, the balance read in cents, a fixed error word) and `balance_alerts` (one row per low-balance period, so the owner is emailed once per period). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -1003,6 +1043,8 @@ A missing or unusable value falls back to its default and is logged.
 | `BACKUP_TIME` | `03:00` | When the nightly backup is written, America/Los_Angeles, 24-hour. |
 | `BACKUP_KEEP_COPIES` | `14` | How many daily copies are kept, 1 to 90. |
 | `BACKUP_ALERT_AFTER_DAYS` | `2` | Failed days in a row before the owner gets one email, 1 to 30. |
+| `LOW_BALANCE_DOLLARS` | `4` | The Telnyx balance, in dollars, below which the owner gets one email per low period. `0` is off. See "Low-balance alert". |
+| `BALANCE_CHECK_TIME` | `09:00` | When the balance is read, America/Los_Angeles, 24-hour. |
 | `HUB_URL` | empty | The Hub web app's address (`https://...`). When set, every email and the call page link "Open in call history" to `<HUB_URL>/call/<session id>`, and the lists link goes to `<HUB_URL>/blocked`; empty means the emails link the signed call page. |
 | `WORKER_URL` | empty | This Worker's own address (`https://...`), for the cron job's "Hold expired" email only: its brand icon and the call page link. Empty means a text-only brand there. |
 

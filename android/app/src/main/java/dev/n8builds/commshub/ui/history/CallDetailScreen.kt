@@ -2,8 +2,8 @@ package dev.n8builds.commshub.ui.history
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,17 +11,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -34,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -42,14 +44,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,9 +60,9 @@ import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.AudioStatus
 import dev.n8builds.commshub.data.CallDetail
 import dev.n8builds.commshub.data.CallKind
+import dev.n8builds.commshub.data.MeetingStatus
 import dev.n8builds.commshub.data.TranscriptLine
 import dev.n8builds.commshub.hub.HubError
-import dev.n8builds.commshub.data.MeetingStatus
 import dev.n8builds.commshub.ui.meetings.MeetingText
 import java.time.ZoneId
 
@@ -71,8 +74,13 @@ sealed interface DetailState {
 }
 
 /**
- * One call: who, when and how it ended, the recording to play, the receptionist's summary and the
- * words of the conversation. All caller and model text is shown as plain text.
+ * One call: who, when and how it ended, the receptionist's summary, and the conversation as a message thread (the
+ * caller on the left, the receptionist on the right). A voicemail shows its player first and its words as one
+ * bubble from the caller; any other recording is pinned at the bottom, so it is never buried under the thread.
+ * All caller and model text is shown as plain, selectable text.
+ *
+ * [extra] sits beside the call-back button (the block button) and [note] under them (its error); both are empty by default.
+ * [previewPlayer] draws the player from a fixed state instead of [player]; the screenshot tests use it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,11 +91,13 @@ fun CallDetailScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onCallBack: ((String) -> Unit)?,
-    /** Extra controls under the call-back button (the block button); empty by default. */
     extra: @Composable () -> Unit = {},
-    /** Opens the conversation at once (the screenshot tests use it); it starts folded. */
-    transcriptExpanded: Boolean = false,
+    note: @Composable () -> Unit = {},
+    previewPlayer: PlayerState? = null,
 ) {
+    val loaded = (state as? DetailState.Loaded)?.call
+    // A voicemail's player sits at the top of the screen; the other recordings are pinned at the bottom.
+    val pinnedAudio = loaded != null && loaded.item.audio != AudioStatus.NONE && loaded.item.kind != CallKind.VOICEMAIL
     Scaffold(
         topBar = {
             TopAppBar(
@@ -98,6 +108,15 @@ fun CallDetailScreen(
                     }
                 },
             )
+        },
+        bottomBar = {
+            if (loaded != null && pinnedAudio) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.navigationBarsPadding().padding(vertical = 4.dp)) {
+                        AudioSection(loaded, player, playbackBlockedByCall, onRetry, previewPlayer)
+                    }
+                }
+            }
         },
         containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
@@ -125,10 +144,9 @@ fun CallDetailScreen(
                     .fillMaxSize()
                     .padding(padding)
                     .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
                     .padding(bottom = 24.dp),
             ) {
-                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, transcriptExpanded)
+                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, note, previewPlayer, pinnedAudio)
             }
         }
     }
@@ -142,7 +160,9 @@ private fun DetailBody(
     onRecheck: () -> Unit,
     onCallBack: ((String) -> Unit)?,
     extra: @Composable () -> Unit,
-    transcriptExpanded: Boolean,
+    note: @Composable () -> Unit,
+    previewPlayer: PlayerState?,
+    pinnedAudio: Boolean,
 ) {
     val item = call.item
     val locale = LocalConfiguration.current.locales[0]
@@ -159,7 +179,7 @@ private fun DetailBody(
         Text(
             listOfNotNull(
                 outcome,
-                whenText,
+                whenText?.replace(' ', '\u00A0'),
                 length?.let { stringResource(R.string.detail_length, it) },
             ).joinToString(" · "),
             style = MaterialTheme.typography.bodyMedium,
@@ -178,124 +198,186 @@ private fun DetailBody(
                 else -> null
             }
             if (line != null) {
-                Text(line, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            }
-        }
-    }
-
-    if (onCallBack != null && item.from != null) {
-        FilledTonalButton(
-            onClick = { onCallBack(item.from) },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
-        ) {
-            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.detail_call_back), modifier = Modifier.padding(start = 8.dp))
-        }
-    }
-
-    extra()
-
-    // The receptionist's summary comes first, the conversation folded under it, then the recording and the
-    // voicemail words. Text can be selected and copied; none of it is stored or logged.
-    SelectionContainer {
-        Column {
-            call.summary?.let {
-                Header(stringResource(R.string.detail_summary))
-                Body(it)
-            }
-            call.nextStep?.let {
-                Header(stringResource(R.string.detail_next_step))
-                Body(it)
-            }
-            if (call.facts.isNotEmpty()) {
-                Header(stringResource(R.string.detail_details))
-                call.facts.forEach { fact ->
-                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(fact.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
-                        Text(fact.value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(0.6f))
-                    }
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.Event,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 2.dp).size(20.dp),
+                    )
+                    Text(line, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
     }
 
-    if (call.transcript.isNotEmpty()) {
-        TranscriptSection(call.transcript, startExpanded = transcriptExpanded)
-    }
-
-    when (item.audio) {
-        AudioStatus.READY -> {
-            Header(stringResource(if (item.kind == CallKind.VOICEMAIL) R.string.detail_voicemail else R.string.detail_recording))
-            PlayerCard(player, playbackBlockedByCall)
-        }
-        AudioStatus.SAVING -> {
-            Header(stringResource(R.string.detail_recording))
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    stringResource(R.string.detail_audio_saving),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onRecheck, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.history_retry)) }
+    // Call back and Block side by side; the block error under them.
+    Row(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (onCallBack != null && item.from != null) {
+            FilledTonalButton(onClick = { onCallBack(item.from) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.detail_call_back), modifier = Modifier.padding(start = 8.dp))
             }
         }
-        AudioStatus.NONE -> Unit
+        extra()
+    }
+    Column(modifier = Modifier.padding(horizontal = 16.dp)) { note() }
+
+    // A voicemail: the player first, directly under the header.
+    if (item.kind == CallKind.VOICEMAIL && item.audio != AudioStatus.NONE) {
+        Header(stringResource(R.string.detail_voicemail))
+        AudioSection(call, player, playbackBlockedByCall, onRecheck, previewPlayer)
     }
 
-    call.voicemailTranscript?.let {
+    if (call.summary != null || call.nextStep != null || call.facts.isNotEmpty()) {
+        SummaryCard(call)
+    }
+
+    val hasThread = call.transcript.isNotEmpty() || item.kind == CallKind.VOICEMAIL
+    if (hasThread) {
+        Header(stringResource(if (item.kind == CallKind.VOICEMAIL) R.string.thread_voicemail_heading else R.string.detail_transcript))
+        val lines = when {
+            call.transcript.isNotEmpty() -> call.transcript
+            call.voicemailTranscript != null -> listOf(TranscriptLine(TranscriptLine.Speaker.CALLER, call.voicemailTranscript))
+            else -> emptyList()
+        }
+        if (lines.isEmpty()) {
+            Text(
+                stringResource(R.string.thread_voicemail_no_words),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        } else {
+            Thread(lines)
+        }
+    } else if (item.kind == CallKind.ASSISTANT) {
+        Header(stringResource(R.string.detail_transcript))
+        Text(
+            stringResource(R.string.thread_no_words),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+    }
+
+    // Recordings other than a voicemail are pinned at the bottom (see CallDetailScreen); a pending save still says so there.
+    if (!pinnedAudio && item.kind != CallKind.VOICEMAIL && item.audio != AudioStatus.NONE) {
+        AudioSection(call, player, playbackBlockedByCall, onRecheck, previewPlayer)
+    }
+}
+
+/** The receptionist's summary, the next step and the details as one card above the thread. */
+@Composable
+private fun SummaryCard(call: CallDetail) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
         SelectionContainer {
-            Column {
-                Header(stringResource(R.string.detail_voicemail))
-                Body(it)
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                call.summary?.let { Labeled(stringResource(R.string.detail_summary), it) }
+                call.nextStep?.let { Labeled(stringResource(R.string.detail_next_step), it) }
+                if (call.facts.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.detail_details),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        call.facts.forEach { fact ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Text(fact.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
+                                Text(fact.value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(0.6f))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/** The conversation, folded away until the owner asks for it; the lines are selectable once open. */
 @Composable
-private fun TranscriptSection(lines: List<TranscriptLine>, startExpanded: Boolean) {
-    var expanded by rememberSaveable { mutableStateOf(startExpanded) }
-    Header(stringResource(R.string.detail_transcript))
-    TextButton(
-        onClick = { expanded = !expanded },
-        modifier = Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp),
-        contentPadding = PaddingValues(horizontal = 0.dp),
-    ) {
-        Text(
-            if (expanded) stringResource(R.string.detail_transcript_hide) else stringResource(R.string.detail_transcript_show, lines.size),
-        )
-        Icon(
-            if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-            contentDescription = null,
-            modifier = Modifier.padding(start = 4.dp).size(20.dp),
-        )
+private fun Labeled(label: String, text: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
     }
-    if (expanded) {
+}
+
+/**
+ * The conversation as chat bubbles in the order it was said: the caller (and anyone else) on the left, the
+ * receptionist on the right. Each side is named once, above its first bubble; the text can be selected and copied.
+ */
+@Composable
+internal fun Thread(lines: List<TranscriptLine>) {
+    val callerLabel = stringResource(R.string.detail_speaker_caller)
+    val receptionistLabel = stringResource(R.string.detail_speaker_receptionist)
+    val otherLabel = stringResource(R.string.detail_speaker_other)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        val maxBubble = maxWidth * 0.82f
         SelectionContainer {
-            Column {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val named = HashSet<TranscriptLine.Speaker>()
                 lines.forEach { line ->
-                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text(
-                            stringResource(
-                                when (line.speaker) {
-                                    TranscriptLine.Speaker.RECEPTIONIST -> R.string.detail_speaker_receptionist
-                                    TranscriptLine.Speaker.CALLER -> R.string.detail_speaker_caller
-                                    TranscriptLine.Speaker.OTHER -> R.string.detail_speaker_other
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(line.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    val mine = line.speaker == TranscriptLine.Speaker.RECEPTIONIST
+                    val label = when (line.speaker) {
+                        TranscriptLine.Speaker.RECEPTIONIST -> receptionistLabel
+                        TranscriptLine.Speaker.CALLER -> callerLabel
+                        TranscriptLine.Speaker.OTHER -> otherLabel
                     }
+                    // The first bubble of a side carries its name; the side's color and edge say the rest.
+                    val showLabel = named.add(line.speaker)
+                    Bubble(line.text, label, mine, showLabel, maxBubble)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(text: String, speaker: String, mine: Boolean, showLabel: Boolean, maxWidth: androidx.compose.ui.unit.Dp) {
+    val colors = MaterialTheme.colorScheme
+    val shape = if (mine) {
+        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp)
+    } else {
+        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp)
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+    ) {
+        if (showLabel) {
+            Text(
+                speaker,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+        Surface(
+            shape = shape,
+            color = if (mine) colors.primaryContainer else colors.surfaceContainerHighest,
+            contentColor = if (mine) colors.onPrimaryContainer else colors.onSurface,
+            modifier = Modifier
+                .widthIn(max = maxWidth)
+                .clearAndSetSemantics { contentDescription = "$speaker: $text" },
+        ) {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            )
         }
     }
 }
@@ -306,26 +388,48 @@ private fun Header(text: String) {
         text = text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
     )
 }
 
+/** The recording: the player when it is ready, or a line saying it is still being saved. */
 @Composable
-private fun Body(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-    )
+private fun AudioSection(
+    call: CallDetail,
+    player: CallAudioPlayer?,
+    blockedByCall: Boolean,
+    onRecheck: () -> Unit,
+    previewPlayer: PlayerState?,
+) {
+    when (call.item.audio) {
+        AudioStatus.READY -> PlayerCard(player, blockedByCall, previewPlayer)
+        AudioStatus.SAVING -> Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                stringResource(R.string.detail_audio_saving),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRecheck, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.history_retry)) }
+        }
+        AudioStatus.NONE -> Unit
+    }
 }
 
 @Composable
-private fun PlayerCard(player: CallAudioPlayer?, blockedByCall: Boolean) {
+private fun PlayerCard(player: CallAudioPlayer?, blockedByCall: Boolean, preview: PlayerState?) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
+        if (preview != null) {
+            PlayerControls(preview, blockedByCall, onPlay = {}, onPause = {}, onSeekTo = {}, onToggleEarpiece = {})
+            return@Card
+        }
         if (player == null) {
             Text(
                 stringResource(if (blockedByCall) R.string.detail_audio_call else R.string.detail_audio_failed),
@@ -336,80 +440,92 @@ private fun PlayerCard(player: CallAudioPlayer?, blockedByCall: Boolean) {
             return@Card
         }
         val state by player.state.collectAsStateWithLifecycle()
-        if (state.phase == PlaybackPhase.FAILED) {
-            Text(
-                stringResource(R.string.detail_audio_failed),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(16.dp),
-            )
-            return@Card
-        }
-        var dragging by remember { mutableStateOf(false) }
-        var dragFraction by remember { mutableFloatStateOf(0f) }
-        val ready = state.phase != PlaybackPhase.PREPARING
-        val seekLabel = stringResource(R.string.detail_seek)
-        val fraction = if (dragging) dragFraction else PlaybackMath.fraction(state.positionMs, state.durationMs)
-        val shownPosition = if (dragging) PlaybackMath.position(dragFraction, state.durationMs) else state.positionMs
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val playing = state.phase == PlaybackPhase.PLAYING
-                FilledIconButton(
-                    onClick = { if (playing) player.pause() else player.play() },
-                    enabled = ready && !blockedByCall,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = stringResource(if (playing) R.string.detail_pause else R.string.detail_play),
-                    )
-                }
-                Slider(
-                    value = fraction,
-                    onValueChange = {
-                        dragging = true
-                        dragFraction = it
-                    },
-                    onValueChangeFinished = {
-                        player.seekTo(PlaybackMath.position(dragFraction, state.durationMs))
-                        dragging = false
-                    },
-                    enabled = ready,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { contentDescription = seekLabel },
+        PlayerControls(state, blockedByCall, player::play, player::pause, player::seekTo, player::toggleEarpiece)
+    }
+}
+
+@Composable
+private fun PlayerControls(
+    state: PlayerState,
+    blockedByCall: Boolean,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onToggleEarpiece: () -> Unit,
+) {
+    if (state.phase == PlaybackPhase.FAILED) {
+        Text(
+            stringResource(R.string.detail_audio_failed),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(16.dp),
+        )
+        return
+    }
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    val ready = state.phase != PlaybackPhase.PREPARING
+    val seekLabel = stringResource(R.string.detail_seek)
+    val fraction = if (dragging) dragFraction else PlaybackMath.fraction(state.positionMs, state.durationMs)
+    val shownPosition = if (dragging) PlaybackMath.position(dragFraction, state.durationMs) else state.positionMs
+    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val playing = state.phase == PlaybackPhase.PLAYING
+            FilledIconButton(
+                onClick = { if (playing) onPause() else onPlay() },
+                enabled = ready && !blockedByCall,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = stringResource(if (playing) R.string.detail_pause else R.string.detail_play),
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    "${HistoryText.clock(shownPosition)} / ${HistoryText.clock(state.durationMs)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip,
-                )
-                if (state.earpieceAvailable) {
-                    val action = stringResource(if (state.earpiece) R.string.detail_route_to_speaker else R.string.detail_route_to_earpiece)
-                    TextButton(
-                        onClick = player::toggleEarpiece,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics { contentDescription = action },
-                    ) {
-                        Icon(
-                            if (state.earpiece) Icons.Outlined.PhoneInTalk else Icons.AutoMirrored.Outlined.VolumeUp,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            stringResource(if (state.earpiece) R.string.detail_route_earpiece else R.string.detail_route_speaker),
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    }
+            Slider(
+                value = fraction,
+                onValueChange = {
+                    dragging = true
+                    dragFraction = it
+                },
+                onValueChangeFinished = {
+                    onSeekTo(PlaybackMath.position(dragFraction, state.durationMs))
+                    dragging = false
+                },
+                enabled = ready,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = seekLabel },
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                "${HistoryText.clock(shownPosition)} / ${HistoryText.clock(state.durationMs)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+            )
+            if (state.earpieceAvailable) {
+                val action = stringResource(if (state.earpiece) R.string.detail_route_to_speaker else R.string.detail_route_to_earpiece)
+                TextButton(
+                    onClick = onToggleEarpiece,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = action },
+                ) {
+                    Icon(
+                        if (state.earpiece) Icons.Outlined.PhoneInTalk else Icons.AutoMirrored.Outlined.VolumeUp,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        stringResource(if (state.earpiece) R.string.detail_route_earpiece else R.string.detail_route_speaker),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
                 }
             }
         }

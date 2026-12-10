@@ -2,6 +2,7 @@ package dev.n8builds.commshub.ui.meetings
 
 import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.data.Meeting
+import dev.n8builds.commshub.data.MeetingStatus
 import dev.n8builds.commshub.data.MeetingsApi
 import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.hub.HubResult
@@ -21,7 +22,21 @@ data class MeetingsState(
     val error: HubError? = null,
     /** True once a request has finished, so "nothing yet" is not confused with "not asked yet". */
     val loadedOnce: Boolean = false,
-)
+    /** Holds the owner has just confirmed or declined, until the server answers. */
+    val deciding: Set<String> = emptySet(),
+    /** Why the last decision did not go through, with the hold it was about; cleared when the next one starts. */
+    val failure: DecisionFailure? = null,
+) {
+    /** The holds waiting for the owner's OK, in the server's order (soonest first). */
+    val holds: List<Meeting> get() = items.filter { it.status == MeetingStatus.PENDING }
+
+    /** The confirmed meetings still to come. */
+    val upcoming: List<Meeting> get() = items.filter { it.status != MeetingStatus.PENDING }
+}
+
+enum class Decision { CONFIRM, DECLINE }
+
+data class DecisionFailure(val id: String, val decision: Decision, val error: HubError)
 
 /** What the meetings screen shows. */
 sealed interface MeetingsMode {
@@ -46,8 +61,23 @@ object MeetingsReducer {
             state.copy(load = if (state.items.isEmpty()) ListLoad.INITIAL else ListLoad.REFRESHING, error = null)
         }
 
-    fun refreshed(items: List<Meeting>): MeetingsState =
-        MeetingsState(items = items, load = ListLoad.IDLE, loadedOnce = true)
+    fun refreshed(state: MeetingsState, items: List<Meeting>): MeetingsState =
+        state.copy(items = items, load = ListLoad.IDLE, loadedOnce = true, error = null)
+
+    fun decisionStarted(state: MeetingsState, id: String): MeetingsState =
+        state.copy(deciding = state.deciding + id, failure = null)
+
+    /** A confirmed hold becomes a meeting in the same place; a declined one leaves the list. */
+    fun decided(state: MeetingsState, id: String, decision: Decision, result: Meeting): MeetingsState {
+        val items = when (decision) {
+            Decision.CONFIRM -> state.items.map { if (it.id == id) result else it }
+            Decision.DECLINE -> state.items.filter { it.id != id }
+        }
+        return state.copy(items = items, deciding = state.deciding - id)
+    }
+
+    fun decisionFailed(state: MeetingsState, id: String, decision: Decision, error: HubError): MeetingsState =
+        state.copy(deciding = state.deciding - id, failure = DecisionFailure(id, decision, error))
 
     /** A failed refresh keeps the meetings already shown and says why in a banner. */
     fun failed(state: MeetingsState, error: HubError): MeetingsState =
@@ -77,10 +107,37 @@ class MeetingsLoader(
         job?.cancel()
         job = scope.launch {
             when (val result = api.upcoming(current)) {
-                is HubResult.Ok -> _state.value = MeetingsReducer.refreshed(result.value)
+                is HubResult.Ok -> _state.value = MeetingsReducer.refreshed(_state.value, result.value)
                 is HubResult.Failed -> {
                     if (result.error == HubError.SessionRevoked) onSessionRevoked()
                     _state.value = MeetingsReducer.failed(_state.value, result.error)
+                }
+            }
+        }
+    }
+
+    /**
+     * Confirms or declines a hold, as the Hub does. Nothing changes on screen until the server accepted it; when it
+     * did not, the hold stays and the card says why. A hold that was decided elsewhere meanwhile is picked up by a
+     * quiet refresh.
+     */
+    fun decide(id: String, decision: Decision) {
+        val current = session() ?: return
+        if (id in _state.value.deciding) return
+        _state.value = MeetingsReducer.decisionStarted(_state.value, id)
+        scope.launch {
+            val result = when (decision) {
+                Decision.CONFIRM -> api.confirm(current, id)
+                Decision.DECLINE -> api.decline(current, id)
+            }
+            when (result) {
+                is HubResult.Ok -> _state.value = MeetingsReducer.decided(_state.value, id, decision, result.value)
+                is HubResult.Failed -> {
+                    if (result.error == HubError.SessionRevoked) onSessionRevoked()
+                    _state.value = MeetingsReducer.decisionFailed(_state.value, id, decision, result.error)
+                    // "Already decided" and "does not exist" mean the list is stale.
+                    val stale = (result.error as? HubError.Refused)?.code.let { it == "already_decided" || it == "no_booking" }
+                    if (stale) refresh()
                 }
             }
         }

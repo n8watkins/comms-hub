@@ -39,6 +39,10 @@ object MeetingsParser {
         return array.mapNotNull { it.takeIf(JsonElement::isJsonObject)?.asJsonObject?.let(::meeting) }
     }
 
+    /** The answer of a confirm or decline: `{booking: {...}}`. */
+    fun decided(body: String?): Meeting? =
+        HubResponses.parse(body)?.get("booking")?.takeIf(JsonElement::isJsonObject)?.asJsonObject?.let(::meeting)
+
     fun meeting(obj: JsonObject): Meeting? {
         val id = obj.text("id")?.takeIf { ID.matches(it) } ?: return null
         return Meeting(
@@ -70,10 +74,16 @@ object MeetingsParser {
     private val E164 = Regex("^\\+[1-9]\\d{6,14}$")
 }
 
-/** The one bookings route the app uses, read-only. */
+/** The bookings routes the app uses: the upcoming list, and the owner's decision on a hold. */
 interface MeetingsApi {
     /** `GET /api/bookings?upcoming=1`: holds waiting for the owner and confirmed meetings still to come, soonest first. */
     suspend fun upcoming(session: AppSession): HubResult<List<Meeting>>
+
+    /** `POST /api/bookings/:id/confirm`: the same action as the Confirm link in the summary email; the server invites the guest. */
+    suspend fun confirm(session: AppSession, id: String): HubResult<Meeting>
+
+    /** `POST /api/bookings/:id/decline`: releases the hold. */
+    suspend fun decline(session: AppSession, id: String): HubResult<Meeting>
 }
 
 class HttpMeetingsApi(baseUrl: String, isOnline: () -> Boolean) : MeetingsApi {
@@ -81,4 +91,11 @@ class HttpMeetingsApi(baseUrl: String, isOnline: () -> Boolean) : MeetingsApi {
 
     override suspend fun upcoming(session: AppSession): HubResult<List<Meeting>> =
         http.request("GET", "/api/bookings?upcoming=1", session, read = MeetingsParser::list)
+
+    override suspend fun confirm(session: AppSession, id: String): HubResult<Meeting> = decide(session, id, "confirm")
+
+    override suspend fun decline(session: AppSession, id: String): HubResult<Meeting> = decide(session, id, "decline")
+
+    private suspend fun decide(session: AppSession, id: String, action: String): HubResult<Meeting> =
+        http.request("POST", "/api/bookings/${java.net.URLEncoder.encode(id, "UTF-8")}/$action", session, read = MeetingsParser::decided)
 }

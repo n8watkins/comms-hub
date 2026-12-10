@@ -30,12 +30,13 @@ import dev.n8builds.commshub.ui.block.BlockController
 import dev.n8builds.commshub.ui.block.BlockError
 import dev.n8builds.commshub.hub.HubResult
 import dev.n8builds.commshub.ui.shell.TabChrome
-import dev.n8builds.commshub.ui.meetings.MeetingsLoader
-import dev.n8builds.commshub.ui.meetings.MeetingsScreen
+import dev.n8builds.commshub.ui.contacts.ContactSearchEntry
+import dev.n8builds.commshub.ui.contacts.ContactsRoute
 import kotlinx.coroutines.delay
 
 /**
- * The Calls tab: the list, and one call opened from it. The Meetings chip swaps the list for the upcoming meetings. Everything it holds (the loaded pages, the
+ * The Calls tab: the plain call log (All and Missed), the "Search contacts" field that opens the contacts list, and one call
+ * opened from the log. Everything it holds (the loaded pages, the
  * open call, the player) belongs to this composition and is dropped when the tab is left.
  *
  * [header] is the connection status and the update card above the list. [onCallBack] hands a number
@@ -50,6 +51,7 @@ fun CallHistoryRoute(
 ) {
     var filter by rememberSaveable { mutableStateOf(CallFilter.ALL) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showContacts by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val loader = remember {
         CallListLoader(
@@ -62,35 +64,15 @@ fun CallHistoryRoute(
     }
     LaunchedEffect(loader) { loader.start() }
     val listState = rememberLazyListState()
-    val meetingsLoader = remember {
-        MeetingsLoader(
-            scope = scope,
-            api = graph.meetingsApi,
-            session = { graph.sessionStore.load() },
-            onSessionRevoked = graph::sessionRevokedByServer,
-        )
-    }
-    val meetingsListState = rememberLazyListState()
-    // Opening the Meetings chip asks the server at once, quietly; nothing of it is kept on the phone.
-    LaunchedEffect(filter) { if (filter == CallFilter.MEETINGS) meetingsLoader.refresh() }
 
-    // On the list itself Back is the tab shell's; only an open call is closed here.
+    // On the list itself Back is the tab shell's; only an open call or the contacts list is closed here.
     BackHandler(enabled = openId != null) { openId = null }
+    BackHandler(enabled = openId == null && showContacts) { showContacts = false }
 
     val id = openId
-    if (id == null && filter == CallFilter.MEETINGS) {
-        val meetings by meetingsLoader.state.collectAsStateWithLifecycle()
-        MeetingsScreen(
-            state = meetings,
-            listState = meetingsListState,
-            chrome = chrome,
-            header = {
-                header()
-                CallFilterChips(filter = filter, onChange = { filter = it })
-            },
-            onRefresh = meetingsLoader::refresh,
-            onOpenCall = { openId = it },
-        )
+    if (id == null && showContacts) {
+        // The contacts list, reached from the "Search contacts" field; it is no tab of its own.
+        ContactsRoute(graph = graph, chrome = chrome, onCallBack = onCallBack, focusSearch = true)
     } else if (id == null) {
         val state by loader.state.collectAsStateWithLifecycle()
         CallListScreen(
@@ -99,9 +81,10 @@ fun CallHistoryRoute(
             chrome = chrome,
             header = {
                 header()
+                ContactSearchEntry(onClick = { showContacts = true })
                 CallFilterChips(filter = filter, onChange = { filter = it })
             },
-            filter = filter,
+            show = filter::matches,
             onRefresh = loader::refresh,
             onLoadMore = loader::loadMore,
             onOpen = { openId = it.id },
@@ -194,17 +177,15 @@ internal fun CallDetailRoute(
         onCallBack = onCallBack,
         extra = {
             if (caller != null) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    BlockButton(
-                        number = caller,
-                        blocked = caller in blockState.blocked,
-                        busy = caller in blockState.busy,
-                        onToggle = { blocker.toggle(caller) },
-                    )
-                    BlockError(blockState.error)
-                }
+                BlockButton(
+                    number = caller,
+                    blocked = caller in blockState.blocked,
+                    busy = caller in blockState.busy,
+                    onToggle = { blocker.toggle(caller) },
+                )
             }
         },
+        note = { BlockError(blockState.error) },
     )
 }
 

@@ -88,7 +88,8 @@ object HubResponses {
             code == "sign_in_not_configured" || code == "calling_not_configured" ->
                 HubError.NotSetUp(message.ifEmpty { "The server is not set up for this yet." })
             status == 401 && (code == "unauthorized" || code == "") -> HubError.SessionRevoked
-            status >= 500 -> HubError.Unreachable
+            // These server errors carry what the owner must know (Google refused; the hold was not removed), so they stay refusals.
+            status >= 500 && code !in READABLE_SERVER_ERRORS -> HubError.Unreachable
             else -> HubError.Refused(code.ifEmpty { "http_$status" }, message.ifEmpty { "The server refused the request ($status)." })
         }
     }
@@ -148,6 +149,7 @@ object HubResponses {
     private fun JsonObject.stringOrNull(name: String): String? =
         get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
+    private val READABLE_SERVER_ERRORS = setOf("google_refused", "hold_not_deleted", "google_not_connected")
     private val TOKEN = Regex("^chd_[A-Za-z0-9_-]{43}$")
     private val NONCE = Regex("^[A-Za-z0-9_-]{43}$")
     private val OUTCOME = Regex("^[a-z_]{1,32}(:[a-z_]{1,32})?$")

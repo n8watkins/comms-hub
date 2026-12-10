@@ -94,7 +94,9 @@ class CallListCache(
     companion object {
         /** The key of the recent calls copy and of the voicemail copy (see the constructor). */
         const val KEY = "call_list.v1"
+        /** The old Voicemail tab's copy; it is deleted at sign-out and never read. */
         const val VOICEMAIL_KEY = "voicemail_list.v1"
+        const val MESSAGES_KEY = "messages_list.v1"
         private const val VERSION = 1
         private const val MAX_ITEMS = 100
     }

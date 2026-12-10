@@ -1,6 +1,7 @@
 package dev.n8builds.commshub.ui.keypad
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,8 @@ fun KeypadScreen(
     dialed: String,
     onDialedChange: (String) -> Unit,
     onCall: () -> Unit,
+    /** Up to three people from the recent calls, above the number; tapping one fills the dial pad. */
+    suggestions: List<KeypadSuggestion> = emptyList(),
 ) {
     Scaffold(
         topBar = chrome.topBar,
@@ -78,7 +81,8 @@ fun KeypadScreen(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val keyHeight = keyHeightFor(maxHeight)
                 // Spare height on a tall phone goes to the number area, so the keys keep pill proportions.
-                val spare = (maxHeight - FIXED_HEIGHT - keyHeight * 4).coerceAtLeast(0.dp)
+                val suggestionsHeight = if (suggestions.isEmpty()) 0.dp else SUGGESTIONS_HEIGHT
+                val spare = (maxHeight - FIXED_HEIGHT - suggestionsHeight - keyHeight * 4).coerceAtLeast(0.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -87,6 +91,9 @@ fun KeypadScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Spacer(Modifier.height(12.dp))
+                    if (suggestions.isNotEmpty()) {
+                        SuggestionRow(suggestions, onPick = { onDialedChange(it.number) })
+                    }
                     NumberDisplay(
                         dialed = dialed,
                         callerIdNumber = callerIdNumber,
@@ -110,6 +117,49 @@ fun KeypadScreen(
 
 /** Keys shrink to fit short screens (never below a comfortable 52 dp) and stop growing at 72 dp. */
 private fun keyHeightFor(available: Dp): Dp = ((available - FIXED_HEIGHT) / 4).coerceIn(52.dp, 72.dp)
+
+/** The suggestion chips: 48 dp tall, with 8 dp under them. */
+private val SUGGESTIONS_HEIGHT = 56.dp
+
+/** Up to three people from the recent calls as pills above the number; a tap puts the number on the dial pad. */
+@Composable
+private fun SuggestionRow(suggestions: List<KeypadSuggestion>, onPick: (KeypadSuggestion) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        suggestions.forEach { person ->
+            val letter = person.name.trim().firstOrNull { it.isLetter() }?.uppercaseChar()?.toString().orEmpty()
+            val description = stringResource(R.string.keypad_suggestion_action, person.name)
+            Surface(
+                onClick = { onPick(person) },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = description },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.size(32.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(letter, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    Text(
+                        person.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
 
 private val NUMBER_AREA_HEIGHT = 112.dp
 private val CALL_HEIGHT = 60.dp

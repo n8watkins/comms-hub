@@ -3,6 +3,7 @@ package dev.n8builds.commshub.ui.meetings
 import dev.n8builds.commshub.data.Meeting
 import dev.n8builds.commshub.data.MeetingKind
 import dev.n8builds.commshub.data.MeetingStatus
+import dev.n8builds.commshub.hub.HubError
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -57,5 +58,14 @@ class MeetingTextTest {
     fun `an unreadable time gives no text`() {
         assertNull(MeetingText.timeOfDay("garbage", zone, java.util.Locale.US))
         assertNull(MeetingText.fullWhen(null, zone, java.util.Locale.US))
+    }
+
+    @Test
+    fun `a refused decision shows the server's sentence and other failures show none`() {
+        assertEquals("It was already declined.", MeetingText.refusal(HubError.Refused("already_decided", "It was already declined.")))
+        assertEquals("Google is not connected.", MeetingText.refusal(HubError.NotSetUp("Google is not connected.")))
+        assertNull(MeetingText.refusal(HubError.Refused("x", " ")))
+        assertNull(MeetingText.refusal(HubError.NoNetwork))
+        assertNull(MeetingText.refusal(HubError.Unreachable))
     }
 }

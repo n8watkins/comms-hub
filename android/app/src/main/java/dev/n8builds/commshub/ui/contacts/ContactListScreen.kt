@@ -33,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -59,6 +61,8 @@ fun ContactListScreen(
     onQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpen: (ContactItem) -> Unit,
+    /** Puts the cursor in the search field at once (the list opened from "Search contacts"). */
+    focusSearch: Boolean = false,
 ) {
     Scaffold(
         topBar = chrome.topBar,
@@ -67,7 +71,7 @@ fun ContactListScreen(
         containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            SearchField(state.query, onQueryChange)
+            SearchField(state.query, onQueryChange, focusSearch)
             val mode = ContactListReducer.mode(state)
             // The spinner shows only for a refresh the owner pulled for. Loads the app starts itself
             // (opening a tab, coming back to the app) update the list quietly.
@@ -126,7 +130,9 @@ fun ContactListScreen(
 
 /** The pill-shaped search field at the top, like the phone's own search bar. */
 @Composable
-private fun SearchField(query: String, onQueryChange: (String) -> Unit) {
+private fun SearchField(query: String, onQueryChange: (String) -> Unit, focus: Boolean) {
+    val focusRequester = remember { FocusRequester() }
+    if (focus) LaunchedEffect(Unit) { focusRequester.requestFocus() }
     TextField(
         value = query,
         onValueChange = onQueryChange,
@@ -149,7 +155,7 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit) {
             disabledIndicatorColor = Color.Transparent,
         ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(min = 56.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(min = 56.dp).focusRequester(focusRequester),
     )
 }
 

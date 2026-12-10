@@ -83,7 +83,10 @@ fun CallListScreen(
     emptyTitle: Int = R.string.history_empty_title,
     emptyBody: Int = R.string.history_empty_body,
     header: @Composable () -> Unit = {},
-    filter: CallFilter = CallFilter.ALL,
+    /** Which of the loaded calls to show; the chips above the list narrow it. */
+    show: (CallItem) -> Boolean = { true },
+    /** What the list says when the chips leave nothing. */
+    filteredEmpty: Int = R.string.filter_empty_missed,
     /** How one row looks; null is the call card. */
     row: (@Composable (call: CallItem, now: Instant, zone: ZoneId, locale: Locale) -> Unit)? = null,
 ) {
@@ -130,7 +133,7 @@ fun CallListScreen(
                         Text(stringResource(R.string.history_retry))
                     }
                 }
-                CallListMode.Content -> CallRows(state, listState, header, filter, onLoadMore, onOpen, row)
+                CallListMode.Content -> CallRows(state, listState, header, show, filteredEmpty, onLoadMore, onOpen, row)
             }
         }
     }
@@ -147,7 +150,8 @@ private fun CallRows(
     state: CallListState,
     listState: LazyListState,
     header: @Composable () -> Unit,
-    filter: CallFilter,
+    show: (CallItem) -> Boolean,
+    filteredEmpty: Int,
     onLoadMore: () -> Unit,
     onOpen: (CallItem) -> Unit,
     row: (@Composable (call: CallItem, now: Instant, zone: ZoneId, locale: Locale) -> Unit)?,
@@ -158,7 +162,7 @@ private fun CallRows(
     val locale = LocalConfiguration.current.locales[0]
     val today = stringResource(R.string.history_today)
     val yesterday = stringResource(R.string.history_yesterday)
-    val shown = remember(state.items, filter) { state.items.filter(filter::matches) }
+    val shown = remember(state.items, show) { state.items.filter(show) }
     val entries = remember(shown, now, zone, locale, today, yesterday) {
         groupByDay(shown, now, zone, locale, today, yesterday)
     }
@@ -195,9 +199,7 @@ private fun CallRows(
         if (shown.isEmpty()) {
             item(key = "filter-empty") {
                 Text(
-                    stringResource(
-                        if (filter == CallFilter.MISSED) R.string.filter_empty_missed else R.string.filter_empty_voicemail,
-                    ),
+                    stringResource(filteredEmpty),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth().padding(32.dp),

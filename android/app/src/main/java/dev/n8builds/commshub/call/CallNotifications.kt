@@ -6,9 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -22,28 +21,24 @@ import dev.n8builds.commshub.ui.call.CallActivity
 /**
  * Builds the call notifications.
  *
- * The incoming-call notification is the ringer: its channel plays the system
- * ringtone with ringtone audio attributes, so Android applies the user's ringer
- * mode (silent, vibrate, Do Not Disturb) exactly as for a normal phone call, and
- * [Notification.FLAG_INSISTENT] repeats it until the call is answered, declined or gone.
- * Its full-screen intent opens [CallActivity] over the lock screen.
+ * The incoming-call notification shows the call and opens [CallActivity] over the lock screen
+ * through its full-screen intent. It makes no sound and does not vibrate itself: the app's own
+ * ringer ([RingingController]) plays the ringtone and the vibration while the call rings, so ringing
+ * does not depend on how a phone treats notification sounds.
  */
 class CallNotifications(private val context: Context) {
 
     private val manager = NotificationManagerCompat.from(context)
 
     fun createChannels() {
-        val ringtone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        val ringAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
+        // Channel settings cannot change once created: the old ringing channel, which carried the
+        // ringtone, is replaced by a silent one.
+        manager.deleteNotificationChannel(OLD_CHANNEL_INCOMING_WITH_SOUND)
         val incoming = NotificationChannelCompat.Builder(CHANNEL_INCOMING, NotificationManagerCompat.IMPORTANCE_HIGH)
             .setName(context.getString(R.string.channel_incoming_name))
             .setDescription(context.getString(R.string.channel_incoming_description))
-            .setSound(ringtone, ringAttributes)
-            .setVibrationEnabled(true)
-            .setVibrationPattern(longArrayOf(0, 1000, 1000))
+            .setSound(null, null)
+            .setVibrationEnabled(false)
             .build()
         val ongoing = NotificationChannelCompat.Builder(CHANNEL_ONGOING, NotificationManagerCompat.IMPORTANCE_LOW)
             .setName(context.getString(R.string.channel_ongoing_name))
@@ -55,15 +50,67 @@ class CallNotifications(private val context: Context) {
             .setName(context.getString(R.string.channel_missed_name))
             .setDescription(context.getString(R.string.channel_missed_description))
             .build()
-        manager.createNotificationChannelsCompat(listOf(incoming, ongoing, missed))
+        // The background connection's ongoing notification: minimized (no status bar icon,
+        // collapsed at the bottom of the shade), never makes a sound, vibrates or badges.
+        // Android raises a foreground service's minimized channel to low the first time it shows,
+        // so it stays visible; the owner can switch this channel off ([connectionChannelSettings])
+        // and the service keeps running.
+        val connection = NotificationChannelCompat.Builder(CHANNEL_CONNECTION, NotificationManagerCompat.IMPORTANCE_MIN)
+            .setName(context.getString(R.string.channel_connection_name))
+            .setDescription(context.getString(R.string.channel_connection_description))
+            .setSound(null, null)
+            .setVibrationEnabled(false)
+            .setLightsEnabled(false)
+            .setShowBadge(false)
+            .build()
+        manager.createNotificationChannelsCompat(listOf(incoming, ongoing, missed, connection))
     }
+
+    /** "Ready for calls": the background connection service's notification. Opens the app. */
+    fun connection(): Notification {
+        val open = PendingIntent.getActivity(
+            context,
+            REQUEST_CONNECTION_OPEN,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_CONNECTION)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setContentTitle(context.getString(R.string.notification_connection_title))
+            .setContentText(context.getString(R.string.notification_connection_text))
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            // Below Android 8 a foreground notification under low priority gets an extra system
+            // notice; from Android 8 the minimized channel decides, and this is ignored.
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setLocalOnly(true)
+            .setShowWhen(false)
+            .setNumber(0)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+            .setContentIntent(open)
+            .build()
+    }
+
+    /** The system settings page of the background connection's notification, where it can be switched off. */
+    fun connectionChannelSettings(): Intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_CONNECTION)
+
+    /** True when the owner switched the background connection's notification off (the app stays connected). */
+    fun connectionNotificationHidden(): Boolean =
+        !manager.areNotificationsEnabled() ||
+            manager.getNotificationChannelCompat(CHANNEL_CONNECTION)?.importance == NotificationManagerCompat.IMPORTANCE_NONE
 
     fun incoming(call: CallSession): Notification {
         val person = personFor(call)
         val fullScreen = activityIntent(REQUEST_FULL_SCREEN, answer = false)
         val answer = activityIntent(REQUEST_ANSWER, answer = true)
         val decline = CallActionReceiver.pendingIntent(context, CallActionReceiver.ACTION_DECLINE, call)
-        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING)
+        return NotificationCompat.Builder(context, CHANNEL_INCOMING)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setColor(ContextCompat.getColor(context, R.color.brand))
             .setContentTitle(displayName(call))
@@ -74,11 +121,15 @@ class CallNotifications(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
+            // No setSilent(): NotificationCompat makes a silent notification a group member that
+            // does not alert, which would also stop the pop-up and the full-screen call screen.
+            // The channel has no sound or vibration instead.
+            // The call service re-posts this notification when the call changes (audio routes found,
+            // the push joining a socket call): only the first post may pop up or open the call screen.
+            .setOnlyAlertOnce(true)
             .setContentIntent(fullScreen)
             .setFullScreenIntent(fullScreen, true)
             .build()
-        notification.flags = notification.flags or Notification.FLAG_INSISTENT
-        return notification
     }
 
     fun ongoing(call: CallSession): Notification {
@@ -143,7 +194,7 @@ class CallNotifications(private val context: Context) {
         manager.notify(id, notification)
     }
 
-    private fun canNotify(): Boolean {
+    fun canNotify(): Boolean {
         val permitted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
@@ -172,18 +223,24 @@ class CallNotifications(private val context: Context) {
         ?: context.getString(R.string.unknown_caller)
 
     companion object {
-        const val CHANNEL_INCOMING = "incoming_calls_v1"
+        /** Silent: the app's own ringer plays the ringtone and the vibration. */
+        const val CHANNEL_INCOMING = "incoming_calls_v2"
+        private const val OLD_CHANNEL_INCOMING_WITH_SOUND = "incoming_calls_v1"
         const val CHANNEL_ONGOING = "ongoing_calls_v1"
         const val CHANNEL_MISSED = "missed_calls_v1"
+        const val CHANNEL_CONNECTION = "background_connection_v1"
 
         const val ID_INCOMING = 1001
         const val ID_ONGOING = 1002
+        const val ID_CONNECTION = 1003
+        const val ID_TEST_RING = 1004
         private const val MISSED_ID_BASE = 2000
 
         private const val REQUEST_FULL_SCREEN = 10
         private const val REQUEST_ANSWER = 11
         private const val REQUEST_OPEN = 12
         private const val REQUEST_MISSED_OPEN = 13
+        private const val REQUEST_CONNECTION_OPEN = 14
         private const val REQUEST_MISSED_CALL_BACK = 100
     }
 }

@@ -17,6 +17,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Staying connected in the background: the long-lived Telnyx login, also after a restart -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- Android Telecom integration for self-managed calls (also declared by core-telecom) -->
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
 
@@ -71,6 +75,26 @@
         <receiver
             android:name=".call.CallActionReceiver"
             android:exported="false" />
+
+        <!-- Holds the app's one Telnyx socket open while the app is closed (see StayConnectedService). -->
+        <service
+            android:name=".connection.StayConnectedService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a VoIP signaling connection to the calling provider open while the app is closed, so incoming business calls ring at once. Push remains the backup." />
+        </service>
+
+        <!-- System broadcasts reach a receiver that is not exported. -->
+        <receiver
+            android:name=".connection.StartAtBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".push.CommsHubMessagingService"

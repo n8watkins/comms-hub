@@ -54,7 +54,23 @@ class CallController(
     private val sessionStore: SessionStore,
     private val logins: LoginSource,
     private val notifications: CallNotifications,
+    /**
+     * True while the background connection service keeps the app running. A socket invite can
+     * then ring with a plain full-screen notification when Android refuses a second foreground
+     * service from the background.
+     */
+    private val backgroundConnectionRunning: () -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * How the server says an outgoing call to this number, started at or after this time, ended
+     * (`GET /api/calling/outgoing`, an outcome such as `busy`), or null when it does not know (yet).
+     */
+    private val outgoingResults: suspend (number: String, sinceMillis: Long) -> String? = { _, _ -> null },
+    /**
+     * Gives back the audio mode and speakerphone the Telnyx SDK takes for an invite and leaves behind
+     * after a call ([AppAudioMode]). Nothing in the app changes the audio mode before a call is answered.
+     */
+    private val releaseAppAudio: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<CallSession?>(null)
     val state: StateFlow<CallSession?> = _state.asStateFlow()
@@ -67,6 +83,7 @@ class CallController(
     /** The user answered a push call before its socket invite arrived. */
     private var answerWhenInviteArrives = false
     private var clearJob: Job? = null
+    private var explainJob: Job? = null
 
     /** Called after an ended call has been cleared from the screen. */
     var onCallCleared: () -> Unit = {}
@@ -77,12 +94,25 @@ class CallController(
 
     // region Starting calls
 
-    /** A push announced a call. Called by [CallService] after it went to the foreground. */
+    /**
+     * A push announced a call. Called by [CallService] after it went to the foreground.
+     *
+     * With the background connection on, the same call may already have arrived as a socket
+     * invite: it then rings once ([IncomingPushRouting.match]).
+     */
     fun onIncomingPush(push: PushMessage.IncomingCall) {
         val current = _state.value
-        if (current != null) {
-            if (current.pushCallId != push.pushCallId) declineBusyPush(push)
-            return
+        val callerNumber = push.callerNumber?.let { PhoneNumbers.toE164(it) ?: it }
+        when (IncomingPushRouting.match(current, push.pushCallId, callerNumber)) {
+            PushMatch.SAME_CALL -> {
+                reduce(CallEvent.PushJoined(push.pushCallId, push.metadataJson))
+                return
+            }
+            PushMatch.OTHER_CALL -> {
+                declineBusyPush(push)
+                return
+            }
+            PushMatch.NEW_CALL -> Unit
         }
         if (sessionStore.load() == null) {
             Log.w(TAG, "Call push received while signed out")
@@ -90,16 +120,33 @@ class CallController(
         }
         clearJob?.cancel()
         answerWhenInviteArrives = false
-        reduce(
+        val localId = UUID.randomUUID().toString()
+        // Replaces an ended call still on screen in one step, so the call service never sees
+        // "no call" in between and stops itself while this one starts ringing.
+        _state.value = CallReducer.reduce(
+            null,
             CallEvent.IncomingPush(
-                localId = UUID.randomUUID().toString(),
+                localId = localId,
                 pushCallId = push.pushCallId,
                 pushMetadata = push.metadataJson,
                 callerName = push.callerName,
-                callerNumber = push.callerNumber?.let { PhoneNumbers.toE164(it) ?: it },
+                callerNumber = callerNumber,
             ),
         )
-        session.connect(pushMetadata = push.metadataJson)
+        when (IncomingPushRouting.connectFor(session.status.value)) {
+            PushConnect.CONNECT_WITH_METADATA -> session.connect(pushMetadata = push.metadataJson)
+            PushConnect.WAIT_FOR_INVITE -> scope.launch {
+                // The socket is up, so the invite should come on it. If it does not (the socket was
+                // half dead, which may be why Telnyx pushed), log in again so Telnyx re-sends it.
+                delay(IncomingPushRouting.INVITE_GRACE_MILLIS)
+                val call = _state.value
+                if (call != null && call.localId == localId && call.isWaitingForInvite) {
+                    Log.i(TAG, "No invite on the open socket; logging in again for the pushed call")
+                    session.disconnect()
+                    session.connect(pushMetadata = push.metadataJson)
+                }
+            }
+        }
         registerWithTelecom()
     }
 
@@ -122,28 +169,36 @@ class CallController(
 
     sealed interface PlaceCallResult {
         data object Started : PlaceCallResult
-        data class Refused(val reason: String) : PlaceCallResult
+        data class Refused(val problem: DialProblem) : PlaceCallResult
+
+        /** An emergency number: hand it to the phone's own dialer ([DialPolicy]). */
+        data class Emergency(val number: String) : PlaceCallResult
     }
 
+    /**
+     * Starts an outgoing call from the business number, after [DialPolicy] allowed the number.
+     * The caller id is set by the server and Telnyx, not by this phone (worker/src/outbound.ts).
+     */
     fun placeCall(input: String): PlaceCallResult {
-        val number = PhoneNumbers.toE164(input)
-            ?: return PlaceCallResult.Refused("That does not look like a phone number")
-        if (_state.value?.isEnded == false) return PlaceCallResult.Refused("A call is already in progress")
-        if (session.status.value != RegistrationStatus.Connected) {
-            return PlaceCallResult.Refused("Not connected to Telnyx yet")
+        val number = when (val decision = DialPolicy.check(input)) {
+            is DialDecision.Place -> decision.e164
+            is DialDecision.Emergency -> return PlaceCallResult.Emergency(decision.number)
+            is DialDecision.Refused -> return PlaceCallResult.Refused(decision.reason)
         }
-        if (session.callerIdNumber == null) {
-            return PlaceCallResult.Refused("The server has no business number to call from")
-        }
+        if (_state.value?.isEnded == false) return PlaceCallResult.Refused(DialProblem.IN_CALL)
+        val status = session.status.value
+        if (status != RegistrationStatus.Connected) return PlaceCallResult.Refused(DialProblems.forStatus(status))
+        if (session.callerIdNumber == null) return PlaceCallResult.Refused(DialProblem.NO_BUSINESS_NUMBER)
         clearJob?.cancel()
+        explainJob?.cancel()
         _state.value = null
         val telnyxId = try {
             session.placeCall(number)
         } catch (e: IllegalStateException) {
             Log.w(TAG, "Could not start the call", e)
             null
-        } ?: return PlaceCallResult.Refused("Could not start the call")
-        reduce(CallEvent.OutgoingStarted(UUID.randomUUID().toString(), telnyxId.toString(), number))
+        } ?: return PlaceCallResult.Refused(DialProblem.COULD_NOT_START)
+        reduce(CallEvent.OutgoingStarted(UUID.randomUUID().toString(), telnyxId.toString(), number, clock()))
         CallService.start(context)
         registerWithTelecom()
         return PlaceCallResult.Started
@@ -163,6 +218,9 @@ class CallController(
         val call = _state.value ?: return
         if (!call.isIncoming || !call.isRinging) return
         reduce(CallEvent.AnswerRequested)
+        // Usually already running; when a socket invite rang without it, answering is the
+        // moment Android lets it start (the call screen is open).
+        CallService.start(context)
         if (!requestedBySystem) telecomActions?.trySend(TelecomAction.Answer)
         val telnyxId = call.telnyxCallId
         if (telnyxId == null) {
@@ -232,7 +290,14 @@ class CallController(
             is SessionEvent.Invite -> onInvite(event, call)
             is SessionEvent.Bye -> {
                 if (call != null && !call.isEnded) {
-                    reduce(CallEvent.Ended(EndReason.HUNG_UP_REMOTE, clock(), event.callId.toString()))
+                    reduce(
+                        CallEvent.Ended(
+                            EndReason.HUNG_UP_REMOTE,
+                            clock(),
+                            event.callId.toString(),
+                            failure = failureOnRemoteEnd(call, event.sipCode),
+                        ),
+                    )
                 }
             }
             is SessionEvent.RemoteRinging -> {
@@ -250,6 +315,10 @@ class CallController(
 
     private fun onInvite(event: SessionEvent.Invite, call: CallSession?) {
         val callId = event.callId.toString()
+        // The SDK has just set MODE_RINGTONE and turned the speakerphone on for this invite
+        // (TelnyxClient.playRingtone runs even without a ringtone). When this invite is the call that
+        // rings, give both back: before an answer the app's own ringer needs neither.
+        if (call == null || call.isEnded || call.isWaitingForInvite) releaseAppAudio()
         when {
             call == null || call.isEnded -> {
                 // The app is open and connected, so the invite came straight over the socket.
@@ -265,11 +334,20 @@ class CallController(
                     ),
                 )
                 if (!CallService.start(context)) {
-                    // Android did not let the app ring from the background: reject so the
-                    // call falls back to the receptionist at once instead of ringing nowhere.
-                    endTelnyx(callId)
-                    reduce(CallEvent.Ended(EndReason.FAILED, clock(), callId))
-                    return
+                    val ringing = _state.value
+                    if (backgroundConnectionRunning() && ringing != null && notifications.canNotify()) {
+                        // The background connection keeps the app alive, so ring with the same
+                        // notification the call service would show. Answering opens the call
+                        // screen, and from there the call service can start.
+                        Log.i(TAG, "Ringing a socket invite without the call service")
+                        notifications.update(CallNotifications.ID_INCOMING, notifications.incoming(ringing))
+                    } else {
+                        // Android did not let the app ring from the background: reject so the
+                        // call falls back to the receptionist at once instead of ringing nowhere.
+                        endTelnyx(callId)
+                        reduce(CallEvent.Ended(EndReason.FAILED, clock(), callId))
+                        return
+                    }
                 }
                 registerWithTelecom()
                 // The app is on screen, where Android shows only a heads-up notification:
@@ -298,8 +376,11 @@ class CallController(
             }
             callId.equals(call.telnyxCallId, ignoreCase = true) -> Unit
             else -> {
-                // Already in a call: turn the second one away so it goes to the receptionist.
+                // Already in a call: turn the second one away so it goes to the receptionist. The SDK's
+                // MODE_RINGTONE is replaced by MODE_IN_COMMUNICATION again when it ends the invite; put
+                // the call's audio route back (it switched the speakerphone on for the invite).
                 endTelnyx(callId)
+                call.currentEndpoint?.let { selectEndpoint(it.id) }
             }
         }
     }
@@ -313,8 +394,13 @@ class CallController(
                 if (outgoing) telecomActions?.trySend(TelecomAction.SetActive)
             }
             is CallState.RECONNECTING, is CallState.DROPPED -> reduce(CallEvent.Reconnecting)
-            is CallState.DONE -> reduce(CallEvent.Ended(EndReason.HUNG_UP_REMOTE, clock()))
-            CallState.ERROR -> reduce(CallEvent.Ended(EndReason.FAILED, clock()))
+            is CallState.DONE -> _state.value?.let { call ->
+                reduce(CallEvent.Ended(EndReason.HUNG_UP_REMOTE, clock(), failure = failureOnRemoteEnd(call, state.reason?.sipCode)))
+            }
+            CallState.ERROR -> _state.value?.let { call ->
+                val failure = if (call.connectedAtMillis != null) CallFailure.CONNECTION_LOST else CallFailure.FAILED
+                reduce(CallEvent.Ended(EndReason.FAILED, clock(), failure = failure))
+            }
             // RINGING is set by the SDK as soon as an outgoing invite is created, so it only
             // means "calling"; the far end ringing arrives as SessionEvent.RemoteRinging.
             CallState.NEW, CallState.CONNECTING, CallState.RINGING, CallState.RENEGOTIATING, CallState.HELD -> Unit
@@ -484,15 +570,58 @@ class CallController(
         if (after != null && after.isEnded && before?.isEnded != true) onEnded(after)
     }
 
+    /** The first guess at why an outgoing call ended, from the SIP answer; null for an incoming call. */
+    private fun failureOnRemoteEnd(call: CallSession, sipCode: Int?): CallFailure? {
+        if (call.isIncoming) return null
+        return if (call.connectedAtMillis == null) CallFailures.fromSip(sipCode) else null
+    }
+
+    /**
+     * Asks the server how an outgoing call that did not connect ended, a few times while the "ended"
+     * screen shows, and puts the answer on screen ("Busy", "Out of funds").
+     */
+    private fun explainFailure(call: CallSession) {
+        val number = call.remoteNumber ?: return
+        val since = (call.startedAtMillis ?: clock()) - LOOKUP_MARGIN_MS
+        explainJob?.cancel()
+        explainJob = scope.launch {
+            for (wait in EXPLAIN_WAITS_MS) {
+                delay(wait)
+                val outcome = try {
+                    outgoingResults(number, since)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not ask how the call ended", e)
+                    null
+                }
+                if (CallFailures.isFinal(outcome)) {
+                    CallFailures.fromServer(outcome)?.let { reduce(CallEvent.FailureExplained(call.localId, it)) }
+                    return@launch
+                }
+            }
+        }
+    }
+
     private fun onEnded(call: CallSession) {
         answerWhenInviteArrives = false
+        // The SDK leaves MODE_IN_COMMUNICATION set after every hang-up or decline; while the app stays
+        // running, the phone would otherwise count as in a call (notification sounds become a short beep).
+        releaseAppAudio()
+        // Stops a ringing notification that was shown without the call service.
+        notifications.cancel(CallNotifications.ID_INCOMING)
         val reason = (call.phase as CallPhase.Ended).reason
         telecomActions?.trySend(TelecomAction.Disconnect(disconnectCauseFor(reason)))
         if (reason == EndReason.MISSED) notifications.showMissedCall(call.remoteNumber, call.remoteName)
+        val notConnected = !call.isIncoming && call.connectedAtMillis == null && reason != EndReason.HUNG_UP_HERE
+        if (notConnected) explainFailure(call)
         clearJob?.cancel()
         clearJob = scope.launch {
-            delay(ENDED_SCREEN_MS)
+            // A call that did not go through stays on screen long enough to read why.
+            delay(if (notConnected || call.failure != null) FAILED_SCREEN_MS else ENDED_SCREEN_MS)
             reduce(CallEvent.Cleared)
+            // Again, for SDK calls that came after the end (a late bye or call state).
+            if (_state.value == null) releaseAppAudio()
             telecomJob?.cancel()
             telecomJob = null
             onCallCleared()
@@ -516,5 +645,14 @@ class CallController(
 
         /** How long the call screen shows "Call ended" before closing. */
         const val ENDED_SCREEN_MS = 1_500L
+
+        /** How long it shows why an outgoing call did not go through. */
+        const val FAILED_SCREEN_MS = 4_500L
+
+        /** When to ask the server how an outgoing call ended, after it ended (the waits add up). */
+        val EXPLAIN_WAITS_MS = listOf(300L, 700L, 1_200L)
+
+        /** Allowance for the phone's clock being ahead of the server's. */
+        const val LOOKUP_MARGIN_MS = 60_000L
     }
 }

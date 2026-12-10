@@ -7,6 +7,7 @@
 
 import { getTranscript } from "../calls";
 import { suggestionForCall } from "../google/contactactions";
+import { isOutcome } from "../outbound";
 import { formatPhone } from "../phone";
 import { MAX_TRANSCRIPT_CHARS, voicemailTranscriptOf } from "../transcribe";
 import { bookingsByCall, type Booking } from "./meetings";
@@ -33,7 +34,8 @@ export function isCallFilter(value: string | null): value is CallFilter {
   return value !== null && (CALL_FILTERS as readonly string[]).includes(value);
 }
 
-export type CallKind = "assistant" | "human" | "voicemail" | "missed" | "blocked";
+/** `outgoing`: a call the owner placed from the app or the Hub (outbound.ts). Every other kind is incoming. */
+export type CallKind = "assistant" | "human" | "voicemail" | "missed" | "blocked" | "outgoing";
 export type AudioStatus = "ready" | "saving" | "none";
 
 export interface FlagItem {
@@ -73,6 +75,12 @@ export interface CallListItem {
   callerAttestationValidated: boolean | null;
   /** The words of the voicemail (speech to text), or null until there are some. */
   voicemailTranscript: string | null;
+  /** `outgoing` for a call the owner placed; `from` is then the business number and `to` the number called. */
+  direction: "incoming" | "outgoing";
+  /** The number called. For an incoming call, the business number. */
+  to: string | null;
+  /** How an outgoing call ended (outbound.ts, `Outcome`), or null for an incoming call or while it is on. */
+  outgoingResult: string | null;
 }
 
 /** A Google contact as the clients show it. The email address stays on the server. */
@@ -141,6 +149,8 @@ interface Row {
   summary_json: string | null;
   rec_row: string | null;
   rec_stored_at: string | null;
+  direction: string | null;
+  end_reason: string | null;
 }
 
 const SELECT = `
@@ -148,12 +158,13 @@ SELECT c.call_session_id, c.from_number, c.to_number, c.caller_name, c.received_
        c.duration_secs, c.recording_secs, c.screening, c.route, c.fallback_reason,
        c.call_control_id, c.answered_by, c.caller_attestation, c.caller_attestation_validated,
        c.voicemail_transcript, c.voicemail_transcript_status, c.voicemail_transcript_at, c.seen_at,
+       c.direction, c.end_reason,
        (SELECT i.summary_json FROM insights i WHERE i.call_session_id = c.call_session_id ORDER BY i.received_at DESC LIMIT 1) AS summary_json,
        r.call_session_id AS rec_row, r.stored_at AS rec_stored_at,
        cc.display_name AS contact_name, cc.organization AS contact_organization, cc.is_personal AS contact_personal
 FROM calls c
 LEFT JOIN call_recordings r ON r.call_session_id = c.call_session_id
-LEFT JOIN contacts_cache cc ON cc.phone = c.from_number`;
+LEFT JOIN contacts_cache cc ON cc.phone = CASE WHEN c.direction = 'outgoing' THEN c.to_number ELSE c.from_number END`;
 
 const FILTER_SQL: Record<CallFilter, string> = {
   all: "1 = 1",
@@ -217,6 +228,7 @@ function contactOf(row: Row): ContactInfo | null {
 function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null): CallListItem {
   const route = routeOf(row.route);
   const hasRecording = row.rec_row !== null;
+  const outgoing = row.direction === "outgoing";
   const callerIdName = orNull(clean(row.caller_name, 100));
   return {
     id: row.call_session_id,
@@ -230,7 +242,7 @@ function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null
     startedAt: row.started_at ?? row.received_at,
     durationSecs: row.duration_secs,
     route,
-    kind: kindOf(route, hasRecording),
+    kind: outgoing ? "outgoing" : kindOf(route, hasRecording),
     fallbackReason: row.fallback_reason,
     flags: (summary?.flags ?? []).map((code) => ({ code, label: FLAG_LABELS[code] })),
     isSpam: summary?.isSpam ?? false,
@@ -238,10 +250,14 @@ function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null
     recordingSecs: row.recording_secs,
     contact: contactOf(row),
     booking,
-    seen: row.seen_at !== null || row.answered_by !== null,
+    // A call the owner answered or placed himself is never news to him.
+    seen: row.seen_at !== null || row.answered_by !== null || outgoing,
     callerAttestation: row.caller_attestation !== null && ATTESTATIONS.has(row.caller_attestation) ? row.caller_attestation : null,
     callerAttestationValidated: row.caller_attestation_validated === null ? null : row.caller_attestation_validated === 1,
     voicemailTranscript: transcriptText(row),
+    direction: outgoing ? "outgoing" : "incoming",
+    to: row.to_number,
+    outgoingResult: outgoing && isOutcome(row.end_reason) ? row.end_reason : null,
   };
 }
 

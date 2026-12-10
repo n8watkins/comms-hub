@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
@@ -64,6 +65,12 @@ interface HubApi {
 
     /** Ends the session on the server. A session that is already gone counts as success. */
     suspend fun signOut(session: AppSession): HubResult<Unit>
+
+    /**
+     * How the newest outgoing call to [number] (E.164), stored at or after [sinceMillis], ended
+     * (`GET /api/calling/outgoing`): an outcome such as `busy`, or null when the server has no answer yet.
+     */
+    suspend fun outgoingResult(session: AppSession, number: String, sinceMillis: Long): HubResult<String?> = HubResult.Ok(null)
 }
 
 /** Turns the server's JSON answers into app values. Pure, so it is unit tested. */
@@ -122,6 +129,12 @@ object HubResponses {
     fun businessNumber(root: JsonObject?): String? =
         root?.stringOrNull("businessNumber")?.takeIf { E164.matches(it) }
 
+    /** The `call.outcome` of a `GET /api/calling/outgoing` answer: a short code, or null when there is none. */
+    fun outgoingOutcome(body: String?): String? {
+        val call = parse(body)?.get("call")?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        return call.stringOrNull("outcome")?.takeIf { OUTCOME.matches(it) }
+    }
+
     fun parse(body: String?): JsonObject? = try {
         body?.let { JsonParser.parseString(it) }?.takeIf { it.isJsonObject }?.asJsonObject
     } catch (_: JsonParseException) {
@@ -137,6 +150,7 @@ object HubResponses {
 
     private val TOKEN = Regex("^chd_[A-Za-z0-9_-]{43}$")
     private val NONCE = Regex("^[A-Za-z0-9_-]{43}$")
+    private val OUTCOME = Regex("^[a-z_]{1,32}(:[a-z_]{1,32})?$")
     private val E164 =Regex("^\\+[1-9]\\d{6,14}$")
     const val FALLBACK_LIFETIME_MILLIS = 60 * 60 * 1000L
 }
@@ -182,6 +196,19 @@ class HttpHubApi(
             HubResult.Ok(Unit)
         } else {
             result
+        }
+    }
+
+    override suspend fun outgoingResult(session: AppSession, number: String, sinceMillis: Long): HubResult<String?> {
+        val query = "?to=" + URLEncoder.encode(number, "UTF-8") +
+            "&since=" + URLEncoder.encode(Instant.ofEpochMilli(sinceMillis).toString(), "UTF-8")
+        return request("GET", "/api/calling/outgoing$query", session, body = null) { _, body ->
+            Holder(HubResponses.outgoingOutcome(body))
+        }.let { result ->
+            when (result) {
+                is HubResult.Ok -> HubResult.Ok(result.value.value)
+                is HubResult.Failed -> result
+            }
         }
     }
 

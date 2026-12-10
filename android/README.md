@@ -6,7 +6,111 @@ The owner signs in with his Google account, as in the Hub; the Comms Hub Worker 
 It is built on the official Telnyx Android WebRTC SDK (MIT), version 3.8.3, and its call handling started from the SDK's `samples/connection_service_app` (see `NOTICE`).
 
 Version 1 does only this: Google sign-in, registration status, incoming calls, the in-call screen, a dial pad, and the permission and battery checks.
-Texting, call history and chat are for later lanes.
+Texting and chat are for later lanes.
+
+## Call history
+
+The Calls tab (the home tab, with the connection status, the update card and the All, Missed and Voicemail chips) lists recent calls as cards under day headings, newest first, and a tap opens one call: the receptionist's summary and conversation, the voicemail words, and the recording or voicemail to play.
+The app uses the Worker's existing owner API with its device token, so the server needs no change: `GET /api/calls` (paged by `nextCursor`), `GET /api/calls/:id`, `GET /api/calls/:id/audio` (streamed with the token in the `Authorization` header, range requests) and `POST /api/calls/:id/seen`.
+The server stays the only history.
+The one thing kept on the phone is the first page of the list, encrypted like the session and deleted on sign-out, so the list still opens without a connection.
+Details and audio are never stored; the player is released when the call screen closes, pauses when the app leaves the screen, and does not start while a call rings or is on.
+"Call back" calls the number at once, from the business number.
+A call the owner placed shows the number he called, labeled "You called".
+Nothing from the history is written to the log.
+
+## Voicemail, contacts and blocking
+
+The Voicemail and Contacts tabs in the bottom navigation (Calls, Keypad, Voicemail, Contacts) open these lists as the same kind of cards; Setup opens from the gear in the top bar and shows the version at the bottom.
+There is no texting of any kind.
+
+- **Voicemail** is the call history filtered on the server (`GET /api/calls?filter=voicemail`), in the same list screen as Recent calls: who, when, length, the start of the words (when the server has them), a dot for messages not heard yet and a "Mark heard" button on those (`POST /api/calls/:id/seen`).
+  A tap opens the same call screen and the same player as Recent calls; opening a message also marks it heard.
+  Like the call list, the first page is kept encrypted on the phone (under its own key, without the words) and deleted on sign-out.
+- **Contacts** is the owner's Google contacts, read-only: `GET /api/contacts?q=` (search is done by the server) and `GET /api/contacts/:id`.
+  A contact shows its numbers (call, block or unblock each) and its latest calls, which open in the call screen.
+  Contacts are never kept on the phone.
+- **Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
+  Blocking asks first; the number changes on screen only after the server accepted it.
+
+## Ringing
+
+The app rings by itself, like the system phone app, instead of leaving the sound to the incoming-call notification.
+
+- While an incoming call rings, `RingingController` (`call/RingingController.kt`) plays the chosen ringtone in a loop and vibrates one second on, one second off.
+- It stops both the moment the call stops ringing, whatever stopped it: Answer or Decline here, a headset or car kit answering through Telecom, the caller hanging up, a "Missed call!" or "Answered Elsewhere" push, a failure.
+- It follows the phone's settings (`call/RingPolicy.kt`): ringer on rings, and vibrates when "vibrate while ringing" is on; vibrate mode only vibrates; silent mode stays quiet.
+- Do Not Disturb stays quiet unless it lets calls from anyone through, because the app cannot tell whether a caller is a contact without the contacts permission.
+- Changing the ringer switch or Do Not Disturb while it rings takes effect at once, and a volume key on the call screen quiets the current call.
+- The ringtone plays through Android's `Ringtone` with ringtone audio attributes, so the ring volume applies; the vibration uses the ringtone vibration usage, so the phone's ring vibration strength applies.
+- Neither takes audio focus or changes the audio mode, and both end with the process, since the player and the vibration belong to it.
+- The incoming-call notification (channel `incoming_calls_v2`, "Incoming calls") is silent and does not vibrate; it only shows the call and opens the full-screen call screen.
+  The old channel `incoming_calls_v1`, which carried the ringtone, is deleted at start, because a channel's sound cannot change once it exists.
+
+Why: on the owner's phone, calls only vibrated, with the ringer on.
+What the code showed:
+
+- Telnyx SDK 3.8.3 runs `TelnyxClient.playRingtone` for every incoming invite before the app hears of it, even with no ringtone configured: it sets the audio mode to `MODE_RINGTONE` and turns the speakerphone on.
+- Every answer, hang-up or decline in the SDK (`stopMediaPlayer`) sets `MODE_IN_COMMUNICATION`, and nothing resets it after the call.
+  With the background connection the process keeps running, so the phone counts as "in a call" from the first call on.
+  Android then replaces notification sounds with a short in-call beep and skips their vibration (`isInCall()` in `NotificationAttentionHelper`), for every app.
+- A notification's sound is also dropped, while its vibration still plays, when another app holds exclusive audio focus, when the stream reads as muted, and with Android 15+ "notification cooldown" set to vibrate only while the phone is unlocked.
+  A ringer the app owns depends on none of these.
+- Which of these silenced the owner's phone is not proven without the phone; the vibration he felt fits these cases better than the in-call one, which also skips vibration.
+
+So `AppAudioMode` gives back the app's audio mode and speakerphone requests right after an invite that will ring, when a call ends and when it is cleared; Telecom keeps its own for a call in progress.
+
+The ringtone choice: Settings, "Ringtone", opens Android's ringtone picker (ringtones, with "Default" offered).
+The choice is kept in the plain settings file (`data/RingtoneSetting.kt`); "Default" follows the phone's own default ringtone when that changes.
+If the chosen sound can no longer be opened (deleted, or its app removed), the phone's default plays and Settings shows the default.
+
+"Test ring" in Settings counts down five seconds, so the phone can be locked first, then rings for eight seconds exactly as a call does (the ringtone, the vibration and the incoming notification with its full-screen call screen), with "Test caller".
+It never touches Telnyx or Telecom and places no call; Answer, Decline and Stop end it, and a real call takes over at once.
+
+### The full-screen call screen on a locked phone
+
+The chain, checked in the code:
+
+1. `USE_FULL_SCREEN_INTENT` is declared; on Android 14+ an app installed outside Play gets it at install, and Settings shows a "Full-screen calls" row when it is off (`NotificationManager.canUseFullScreenIntent`).
+2. The notification is on a high-importance channel, `CATEGORY_CALL`, `PRIORITY_MAX`, `CallStyle.forIncomingCall`, with `setFullScreenIntent(..., true)`; it is not marked silent (a silent `NotificationCompat` notification joins a non-alerting group, which would also stop the full-screen screen).
+3. Both arrival paths post it: a push through `CallService`, a socket invite through `CallService` or, when Android refuses the service from the background, through the same notification posted directly.
+4. `CallActivity` has `showWhenLocked` and `turnScreenOn` in the manifest and in code, and answering does not ask to unlock.
+
+Android shows a banner instead of the full screen when the phone is in use (screen on and unlocked); that is by design.
+Settings on the phone that also turn it into a banner: "Full screen notifications" (Apps, Comms Hub) switched off, the "Incoming calls" notification category set to silent or its pop-up switched off, and a Do Not Disturb schedule that hides full-screen notifications.
+
+### The "Ready for calls" notification
+
+Android requires a notification for as long as the background connection's foreground service runs, and an app cannot hide it by itself.
+The owner can: Settings, "Hide the connected notification" opens that one notification category ("Background connection") in Android's settings, where it can be switched off.
+The service keeps running and calls still ring; Android lists the app under its active apps instead.
+The notification itself is as quiet as Android allows: a minimized channel, no sound, vibration, light or badge, collapsed, secret on the lock screen, not bridged to a watch, and shown only after Android's 10-second foreground delay.
+Android raises a foreground service's minimized channel to low importance the first time it shows, which is why it is visible at all.
+
+Sources:
+
+- [Notification runtime permission, Exemptions](https://developer.android.com/develop/ui/views/notifications/notification-permission): "if the user denies the notification permission, they still see notices related to foreground services in the Task Manager but don't see them in the notification drawer".
+- [Time-sensitive notifications](https://developer.android.com/develop/ui/views/notifications/time-sensitive): with a full-screen intent, "the system UI displays a heads-up notification instead while the user actively uses the device".
+- [Full-screen intent limits](https://source.android.com/docs/core/permissions/fsi-limits): on Android 14 `USE_FULL_SCREEN_INTENT` is enabled by default for installed apps, and Google Play revokes it for apps without calling or alarm features.
+- [AOSP `NotificationAttentionHelper`](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/notification/NotificationAttentionHelper.java): `isInCall()` is true in `MODE_IN_COMMUNICATION`, and then notification sounds become the in-call beep and vibration is skipped.
+- AOSP `NotificationManagerService`, change "Bump the importance of foreground service notis" and its follow-up: a minimized foreground-service channel is raised to low the first time, unless the user set its importance.
+
+## Outgoing calls
+
+The dial pad, Call back and (later) the contacts list all start a call through one function, `rememberStartCall` in `ui/dialer/StartCall.kt`.
+Inside the app's screens it is `LocalStartCall.current`; from outside them (a notification, a widget) it is `StartCall.intent(context, number)`.
+Each path gets the same checks, in this order:
+
+1. `call/DialPolicy.kt` checks the number: US and Canadian numbers (toll-free included) are placed; emergency numbers (911, 112, 988 and others) open the phone's own dialer with the number filled in and are never placed through the business line; international, Caribbean, premium, star and service codes are refused with one plain sentence.
+   The Worker applies the same rules again before anything reaches the phone network (`worker/src/outbound.ts`).
+2. The microphone permission, asked for if needed.
+3. The Telnyx login, waited for if the app was idle; "No internet connection" and "Couldn't connect to Telnyx" are told apart.
+4. The call screen opens: "Calling…", "Ringing…", then the timer, with "From your business number" under the status, and Mute, Keypad, Speaker and Hang up as on an incoming call.
+
+The person called sees the business number: the Worker places the call with it, and the Telnyx connection overrides the caller id of every outbound call (worker README, "Outgoing calls").
+When a call does not go through, the screen says why for a few seconds ("Busy", "No answer", "Number not in service", "Out of funds", "Call not allowed"), with one sentence on what to do.
+The first guess comes from the SIP answer at once (`call/CallFailure.kt`), and the exact reason from the Worker (`GET /api/calling/outgoing`) a moment later.
+Calls the owner places are not recorded.
 
 ## Build environment
 
@@ -33,14 +137,32 @@ sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "platform-too
 
 ## Build, lint and test
 
+The app has two flavors (see "In-app updates"):
+
+- `direct`: the build the owner installs from an APK file, with the in-app updater.
+  This is the one to build for the phone.
+- `store`: for Google Play later, without the updater and without the install permission.
+
+Both have the same application id (`dev.n8builds.commshub`) and are signed with the same debug key, so a `direct` build installs over the debug build made before the flavors existed.
+
 From this folder:
 
 ```sh
-./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew lint                 # report in app/build/reports/lint-results-debug.html
-./gradlew testDebugUnitTest    # JVM unit tests, no device needed
-./gradlew --stop               # stop the Gradle daemon when done
+./gradlew assembleDirectDebug        # app/build/outputs/apk/direct/debug/app-direct-debug.apk (the phone's build)
+./gradlew assembleStoreDebug         # app/build/outputs/apk/store/debug/app-store-debug.apk
+./gradlew lintDirectDebug lintStoreDebug                  # reports in app/build/reports/lint-results-directDebug.html and -storeDebug.html
+./gradlew testDirectDebugUnitTest testStoreDebugUnitTest  # JVM unit tests, no device needed
+./gradlew --stop                     # stop the Gradle daemon when done
 ```
+
+The full check, both flavors, as one command:
+
+```sh
+devguard slot -- ./gradlew testDirectDebugUnitTest testStoreDebugUnitTest lintDirectDebug lintStoreDebug assembleDirectDebug assembleStoreDebug
+```
+
+The updater's unit tests live in `app/src/testDirect`, so they run only with `testDirectDebugUnitTest`.
+The unqualified `./gradlew assembleDebug` builds both flavors.
 
 Gradle is capped at a 2 GB heap and 4 workers in `gradle.properties`, because the build PC is shared.
 On the owner's PC, run heavy builds through `devguard slot -- ./gradlew ...`.
@@ -59,6 +181,7 @@ This repository is public, so the real file is never committed: `app/google-serv
 
 The build reads the file in `app/build.gradle.kts` and turns the five values Firebase needs into string resources, which is what the google-services Gradle plugin would generate.
 The build fails with a clear message if the real file has no Android app with the package name `dev.n8builds.commshub`.
+The one file at `app/google-services.json` serves both flavors: they share the package name, so no per-flavor copy is needed.
 
 ## Server and Google sign-in
 
@@ -102,23 +225,82 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | Package | What it holds |
 | --- | --- |
 | `AppGraph`, `CommsHubApp` | The objects for the whole process and the connection policy (below). No DI framework: the graph is small and explicit. |
-| `telnyx` | `TelnyxSession` wraps the one `TelnyxClient`: connect, status for the status line, call events, and decline-from-push. `RegistrationStatus` and `TelnyxErrors` turn SDK errors into plain sentences. The home status line is `HomeStatusResolver` (ui/home): "ready" means the phone will ring (push token and notifications), not that the socket is up. |
-| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing and missed-call notifications), `CallActionReceiver` (Decline and Hang up from the notification). |
+| `telnyx` | `TelnyxSession` wraps the one `TelnyxClient`: connect, status for the status line, call events, and decline-from-push. `RegistrationStatus` and `TelnyxErrors` turn SDK errors into plain sentences. The home status line is `HomeStatusResolver` (ui/home): "ready" means the phone will ring (by push, or over the background connection while it is logged in), not that the socket is up. |
+| `connection` | `StayConnectedService` (the quiet foreground service that keeps the app running so the socket stays up while the app is closed), `StartAtBootReceiver` (starts it after a restart or an update), and `ConnectionPolicy.kt` (when the service runs and the socket is wanted, the retry backoff, the token refresh timing). |
+| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `IncomingPushRouting` (the duplicate-call guard), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing, missed-call and background-connection notifications), `CallActionReceiver` (Decline and Hang up from the notification), `RingingController` and `RingPolicy` (the app's ringer), `AndroidRinger.kt` (the ringtone, vibration, ringer settings and audio mode on the phone), `TestRing` (Settings, "Test ring"). |
 | `push` | `CommsHubMessagingService` (FCM), `PushMessageParser`, `FirebasePushTokens`. |
 | `auth` | `GoogleSignIn` (Credential Manager) and `SignInProblem` (what the sign-in screen explains). |
 | `hub` | `HubApi` and `HttpHubApi` (the Worker's sign-in, calling token, session and sign-out routes) and `CallingTokens` (Telnyx login tokens, cached until shortly before expiry). |
-| `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. |
+| `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. `AppSettings`: the Settings switches, in a separate plain file. |
 | `phone` | `PhoneNumbers`: E.164 conversion and US display form. |
 | `system` | `DeviceReadiness` (permissions, full-screen intent, battery) and `NetworkMonitor`. |
-| `ui` | Compose screens: sign-in (one "Sign in with Google" button), home (status line and dial pad), settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
+| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Keypad, Voicemail, Contacts), Setup with the version, settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
+| `update` | The in-app updater, `direct` flavor only (`src/direct`): `UpdatePolicy` (every decision, pure and unit tested), `UpdateServer` (the two server routes), `UpdateInstaller` and `UpdateInstallReceiver` (Android's PackageInstaller), `AppUpdates` (wires them together) and `UpdateRow` (the home screen card). `src/store` has a no-op `AppUpdates` and an empty `UpdateRow` with the same names. |
 
-Connection policy:
+Connection policy (`ConnectionPolicy`):
 
-- App on screen and signed in: registered with Telnyx over the socket.
-- App in the background with no call: disconnected, so Telnyx delivers the next call as a push.
-  Background ringing therefore always takes one path.
+- There is one socket, owned by `TelnyxSession`; nothing else logs in, except the short-lived decline client for declining a pushed call.
+- Signed in with "Stay connected in the background" on (the default): `StayConnectedService` keeps the app running, so the socket stays up while the app is closed.
+- Switched off: the socket is up only while the app is on screen or in a call, and Telnyx delivers calls to the closed app as a push, as before.
 - A call in progress keeps the connection, whatever the app's state.
 - When the network comes back, or the user taps Retry, the app connects again.
+- While the socket is wanted and the login failed, the app tries again by itself (see "Staying connected in the background").
+
+## Staying connected in the background
+
+The owner asked for the app to be connected all the time, and to stay light while it is.
+Settings has the switch "Stay connected in the background", on by default.
+
+What happens while it is on:
+
+1. `StayConnectedService` runs as a foreground service with a quiet notification, "Ready for calls", on its own channel ("Background connection").
+   The channel is minimized (`IMPORTANCE_MIN`): no sound, no vibration, no badge, hidden on the lock screen; tapping it opens the app.
+   The owner can switch the channel off and stay connected (see "Ringing", "The Ready for calls notification").
+2. The service holds no socket of its own.
+   It only tells `AppGraph` that the socket may stay up while the app is closed; `TelnyxSession` keeps its one login, as when the app is on screen.
+3. Push stays registered (the FCM token goes with every login), so when Android stops the service, or the socket is down, the next call still comes as a push.
+4. The service starts when the app opens, after sign-in, when the switch is turned on, after a phone restart (`BOOT_COMPLETED`) and after an app update (`MY_PACKAGE_REPLACED`).
+   It stops on sign-out, when the Hub removes the phone, and when the switch is turned off.
+   If Android kills it, it asks to be restarted (`START_STICKY`); if Android then refuses the restart, calls ring through push until the app is next opened.
+
+Foreground service type: `specialUse`, with `FOREGROUND_SERVICE_SPECIAL_USE` and a `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` that says what it is for.
+Checked against the Android documentation on 2026-12-09:
+
+- [Foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types): `phoneCall` is "Continue an ongoing call using the ConnectionService APIs", so it fits a call, not an idle connection between calls (`CallService` keeps using it for calls).
+  `dataSync` is for data transfer, and `remoteMessaging` for text messages.
+  `specialUse` "covers any valid foreground service use cases that aren't covered by the other foreground service types"; its stated reason is reviewed only in the Play Console, and this app is installed outside Play.
+- [Android 15 behavior changes](https://developer.android.com/about/versions/15/behavior-changes-15): `dataSync` may run 6 hours in 24, and `BOOT_COMPLETED` receivers may not start `dataSync`, `camera`, `mediaPlayback`, `phoneCall`, `mediaProjection` or `microphone` services.
+  `specialUse` has no time limit and is not on that list, so it can start at boot.
+- [Starting from the background](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start): `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED` and high-priority FCM messages allow a foreground service to start from the background, and so does turning battery optimization off for the app.
+
+One call, one ring:
+
+- A call can reach the app twice: as an invite on the live socket and as a push.
+  Telnyx does not document whether it pushes to a phone whose socket is up, so the app handles both.
+- Whichever comes first creates the call; `IncomingPushRouting.match` makes a later push join it (`CallEvent.PushJoined`) instead of ringing again or being declined as a second call.
+  It matches on the call id and, because Telnyx does not promise that the push `call_id` equals the invite's id, on the caller's number for a socket call that has no push yet.
+- A push that comes first while the socket is up does not log in again: the invite comes on the open socket.
+  If it has not come within 4 seconds (the socket was half dead, which may be why Telnyx pushed), the app logs in again with the push metadata, so Telnyx re-sends it.
+- An invite on the socket while the app is closed starts `CallService` as before.
+  If Android refuses that from the background, the app rings with the same full-screen notification without the service (the background connection keeps the app running), and starts the service once the call is answered.
+
+Reconnecting and the login token:
+
+- The Telnyx SDK retries a dropped socket by itself for about a minute, and follows network changes.
+- What it gives up on, the app retries: after 10 seconds, then doubling up to 10 minutes between tries, with a little random spread (`ReconnectBackoff`).
+  It does not try while there is no network; the `ConnectivityManager` callback (`NetworkMonitor`) reconnects at once when a network comes back, and starts the waits again from 10 seconds.
+- The waits are coroutine delays, with no wakelock and no alarm, so in Doze they may run late.
+- The login token is refreshed 10 minutes before it expires, through the same `POST /api/calling/token` path and the same encrypted cache, never during a call (`TokenRefresh`, `TelnyxSession`).
+  A token that expires while the socket is up does not drop it; the next login fetches a new one.
+
+Memory:
+
+- The service keeps no Activity, Compose state, call history or cache.
+  While the app is closed, the process holds the app graph (the session store, the server client, the one `TelnyxClient`, Core-Telecom's `CallsManager` and the call controller) and nothing from the screens, which Android frees with the Activity.
+- The Telnyx SDK keeps, while connected: one OkHttp WebSocket client (a new `OkHttpClient`, with its own thread pool, is built for every socket), its network callback, the last socket message and the last WebSocket frame (its flows replay one item, and two deprecated LiveData copies hold the same), short ping timing lists (30 entries), and a debug data collector.
+  Media (the WebRTC peer connection and audio) exists only during a call.
+- The service runs in the app's one process on purpose: the socket, the call controller and Telecom must live together, and a separate process would mean two owners of the login.
+  The cost is that code already loaded for the screens stays mapped until Android ends the process; it is not heap Android can reclaim from the app.
 
 ### What was taken from the Telnyx sample, and what changed
 
@@ -128,12 +310,57 @@ Changed:
 
 - One `CallController` and a pure reducer replace the sample's separate repository and manager, so every transition is unit tested.
 - The service calls `startForeground` at once with a phone-call type, as Android requires after `startForegroundService`; the sample did not.
-- Ringing uses the notification channel's ringtone with `FLAG_INSISTENT`, so silent and vibrate mode and Do Not Disturb apply; the SDK plays no ringtone of its own.
+- The app plays the ringtone and the vibration itself (see "Ringing"); the SDK plays no ringtone of its own, and the audio mode it sets for an invite is given back.
 - "Missed call!" and "Answered Elsewhere" pushes are handled; the sample ignored the first and did not know the second.
 - Declining a push call uses the SDK's dedicated decline client (`createDeclinePushClient` and `connectWithDeclinePush`), also when the process was restarted.
 - Audio routing (earpiece, speaker, Bluetooth, wired headset) goes through Core-Telecom endpoints only, so Android moves the call when a headset connects or disconnects.
 - The app logs in with a Telnyx login token from the Worker (`TokenConfig`), never with a SIP password; the session and the token are encrypted with a Keystore key, and the SDK log level is `NONE`, because SDK logs print the login message.
 - Removed: Hilt, data binding, the XML screens, the websocket message viewer, credential (SIP password) login, sample credentials and placeholder numbers (`"00000"`), sample custom headers, timber, and the sample branding.
+
+## In-app updates
+
+The owner installs the app from an APK file, not from a store, and asked for updates inside the app.
+Google Play forbids an app updating itself, so the updater exists only in the `direct` flavor:
+
+- `direct` (`src/direct`): the updater code, the `REQUEST_INSTALL_PACKAGES` permission and the installer's result receiver (`src/direct/AndroidManifest.xml`).
+- `store` (`src/store`): a no-op `AppUpdates` and an empty `UpdateRow` with the same names, so the shared code compiles unchanged; neither the permission nor any updater class is in the merged manifest or the APK.
+  Check it after a build: `aapt2 dump permissions app/build/outputs/apk/store/debug/app-store-debug.apk | grep -c REQUEST_INSTALL_PACKAGES` prints 0.
+
+Server routes (both with the app's session, `Authorization: Bearer <device token>`, like `POST /api/calling/token`):
+
+1. `GET /api/app/latest`: `{"versionCode", "versionName", "sizeBytes", "sha256", "notes", "publishedAt"}`, or 404 `{"error":"no_build"}` when nothing is published.
+2. `GET /api/app/download/<versionCode>`: the APK bytes, with `Content-Length`.
+
+How it behaves:
+
+1. **When it checks.** When the app opens (not again within 5 minutes), and at most once a day while the background connection runs.
+   Never during a call, signed out or offline.
+   The daily check is a coroutine delay in the process the background connection already keeps alive: no new service, alarm or worker.
+2. **What it offers.** Only a versionCode higher than the installed one; never a downgrade or the same version.
+   An answer with a bad versionCode, versionName, size or SHA-256 is ignored.
+3. **How it shows it.** A quiet card under the status line: "Version X is ready", the size in MB and the notes, with an Update button.
+   No dialog at launch.
+   If the background check finds it while the app is closed, one silent notification ("App updates" channel, low importance), once per version.
+4. **Downloading.** Only when the owner taps Update, on Wi-Fi or mobile data alike (the card shows the size first).
+   Only from the build's server address over https; redirects are never followed, so the file cannot come from another host.
+   The file goes to app-private storage (`files/updates/commshub-<versionCode>.apk.part`).
+   A partial file resumes with a `Range` request; a server that ignores it sends the whole file and the app starts over cleanly.
+   The card shows progress; Cancel keeps the partial file, and a call that starts stops the download.
+5. **Verifying.** The finished file must have exactly the announced size and SHA-256; otherwise it is deleted and the card says the download was damaged.
+   A file kept from an earlier run is checked again before it is installed.
+6. **Installing.** Through a `PackageInstaller` session (see below).
+   If Android does not yet allow Comms Hub to install apps, the card says so in one line and opens the "Install unknown apps" screen for Comms Hub; when the owner comes back with it allowed, the install continues by itself.
+   Android then shows its own install screen.
+7. **Cleaning up.** On every app start, any APK that is not newer than the installed version is deleted, so the file of a finished update goes on the first start after it.
+   When the offer changes to a newer version, files for other versions are deleted.
+
+Why a `PackageInstaller` session and not an `ACTION_VIEW` intent with a `FileProvider`:
+
+- The APK never leaves app-private storage: there is no content provider and no file another app can read.
+- Android reports the result back (installed, cancelled, signed with another key, no space), so the card can say what happened.
+- `ACTION_INSTALL_PACKAGE`, the intent route's action, is deprecated since Android 10.
+
+All decisions (is there an update, should it check now, how to read a download answer, does the file match, which files to delete, what an installer status means) are pure functions in `UpdatePolicy`, tested in `app/src/testDirect` together with `UpdateServer` against a fake server on a local socket.
 
 ## How push works end to end
 
@@ -141,7 +368,7 @@ These facts are from the SDK source at 3.8.3 and Telnyx's docs (`docs-markdown/p
 
 1. At login the app passes its FCM token in `TokenConfig(fcmToken = ...)`.
    The SDK sends it as `push_device_token`, and Telnyx stores it for this SIP user (up to five devices).
-2. A call to the SIP user while the app has no socket makes Telnyx send a high-priority FCM data message with `message` and `metadata` (a JSON string with `call_id`, `caller_name`, `caller_number`, `voice_sdk_id` and routing fields).
+2. A call to the SIP user while the app has no socket (the background connection is off or down) makes Telnyx send a high-priority FCM data message with `message` and `metadata` (a JSON string with `call_id`, `caller_name`, `caller_number`, `voice_sdk_id` and routing fields).
 3. `CommsHubMessagingService` starts `CallService`, which posts the ringing notification, registers the call with Android Telecom, and calls `TelnyxClient.connect(tokenConfig, txPushMetaData = metadata)` with the cached login token (or a new one from the Worker when it is close to expiry).
 4. After login the SDK sends `attachCall`, and Telnyx sends the invite on the new socket.
    If no invite arrives within 10 seconds, the SDK ends the pending call itself.
@@ -239,13 +466,13 @@ The only running costs are the ones the professional number already has at Telny
    ```
 
    These two are not secrets, but they are never committed because this repository is public.
-   Then build the app: in `~/projects/apps/comms-hub/android` run `./gradlew assembleDebug` (set up the build tools first as described under "Build environment").
-   The app is `app/build/outputs/apk/debug/app-debug.apk`.
+   Then build the app: in `~/projects/apps/comms-hub/android` run `./gradlew assembleDirectDebug` (set up the build tools first as described under "Build environment").
+   The app is `app/build/outputs/apk/direct/debug/app-direct-debug.apk`.
 
 ### Getting the app onto the phone (steps 9 to 11)
 
-9. Copy the app to a place the phone can reach: `cp ~/projects/apps/comms-hub/android/app/build/outputs/apk/debug/app-debug.apk /mnt/c/Users/natha/Downloads/`, then upload it to Google Drive from Windows (drive.google.com, "New", "File upload").
-10. On the phone open the Google Drive app, tap `app-debug.apk`, and tap "Open" or "Download" and then open the downloaded file.
+9. Copy the app to a place the phone can reach: `cp ~/projects/apps/comms-hub/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk /mnt/c/Users/natha/Downloads/`, then upload it to Google Drive from Windows (drive.google.com, "New", "File upload").
+10. On the phone open the Google Drive app, tap `app-direct-debug.apk`, and tap "Open" or "Download" and then open the downloaded file.
     Android asks to allow installing from this source: tap "Settings", switch on "Allow from this source", go back, and tap "Install".
     If "Play Protect" warns that the app is unknown, tap "More details" and "Install anyway"; it is your own build.
     Prefer a cable or Wi-Fi install?
@@ -284,12 +511,12 @@ The PC runs WSL2 on Windows; `adb` from `$ANDROID_HOME/platform-tools` runs insi
 1. On the phone, enable Developer options (tap Build number seven times), then Wireless debugging, then "Pair device with pairing code".
 2. In WSL: `adb pair <phone ip>:<pairing port>` and enter the six-digit code.
 3. Still on the Wireless debugging screen, note the IP and port under "IP address and port", then `adb connect <phone ip>:<port>`.
-4. `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+4. `adb install -r app/build/outputs/apk/direct/debug/app-direct-debug.apk`.
 5. If WSL cannot reach the phone (some VPN or firewall setups), run the same commands with the Windows platform-tools from PowerShell, using the APK path under `\\wsl$\`.
 
 **Copy the APK:**
 
-1. Copy `app/build/outputs/apk/debug/app-debug.apk` to `/mnt/c/Users/natha/Downloads/`.
+1. Copy `app/build/outputs/apk/direct/debug/app-direct-debug.apk` to `/mnt/c/Users/natha/Downloads/`.
 2. Move it to the phone (Google Drive, Quick Share, or a USB cable).
 3. Open it on the phone and allow "Install unknown apps" for the app that opens it.
 
@@ -308,7 +535,12 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Phone locked, app in the background: a call rings with the system ringtone and fills the screen; Answer works without unlocking.
 - [ ] App swiped away from Recents: same as above.
 - [ ] Doze: screen off and unplugged for over an hour (or `adb shell dumpsys deviceidle force-idle`), then call: it rings within a few seconds.
-- [ ] Silent mode and vibrate mode: no ringtone, vibration only as the system setting says; Do Not Disturb follows its rules for calls.
+- [ ] Ringer on: the ringtone plays and the phone vibrates (if "vibrate while ringing" is on), and both stop at once on Answer, Decline and when the caller hangs up.
+- [ ] Silent mode and vibrate mode: no ringtone, vibration only in vibrate mode; Do Not Disturb stays quiet unless it lets calls from anyone through.
+- [ ] Settings, Ringtone: pick another ringtone, then Test ring: the new one plays; pick "Default": the phone's ringtone plays.
+- [ ] Settings, Test ring, lock the phone during the countdown: the call screen fills the locked screen with "Test caller", rings and vibrates, and stops after a few seconds or on Decline.
+- [ ] After a call has ended, another app's notification plays its normal sound (the phone is not left "in a call").
+- [ ] Settings, Hide the connected notification: switch off "Background connection": the notice is gone, the status line still says connected in the background, and a call still rings at once.
 - [ ] Decline from the notification while locked: ringing stops at once and the caller reaches the receptionist right away.
 - [ ] Decline from the full-screen call screen: same.
 - [ ] Caller hangs up while ringing: ringing stops and a "Missed call" notification appears, with Call back.
@@ -317,14 +549,43 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Bluetooth: connect a headset during a call (audio moves to it), disconnect it (audio returns to the earpiece), and answer with the headset button.
 - [ ] Wi-Fi to cellular handover mid-call (walk out of Wi-Fi range or turn Wi-Fi off): the screen shows "Reconnecting…" and the call continues.
 - [ ] Outgoing call from the dial pad: the other phone shows the professional number; "Calling…", "Ringing…", then the timer.
+- [ ] Outgoing calls that do not go through: call a phone that is on another call ("Busy"), a number not in service ("Number not in service"), and let one ring out ("No answer" after a minute); each stays on screen for a few seconds.
+- [ ] Type 911 and tap Call (do not press Call in the phone's dialer): the phone's own dialer opens with 911 filled in, and the app places nothing.
+- [ ] Type a +44 number, a 900 number and an 876 number: each is refused with its own sentence and nothing is dialed.
+- [ ] Call back from Recent calls: the call starts at once, and afterwards it shows in Recent calls as "You called" with the number called.
 - [ ] A cellular call arrives during a Comms Hub call, and the reverse: neither call breaks silently.
 - [ ] Airplane mode on and off with the app open: the status line goes Offline with the reason, then back to Ready.
+- [ ] Background connection: after sign-in, a "Ready for calls" notice sits at the bottom of the shade with no status bar icon and no sound; the status line says "Connected in the background. Push is the backup."
+- [ ] Background connection: swipe the app away, wait ten minutes, call: it rings at once, and only once.
+- [ ] Background connection: restart the phone, unlock it, do not open the app, call: it rings.
+- [ ] Background connection: turn the switch off in Settings: the notice goes away, the line under Ready says calls ring even when the app is closed, and a call to the closed app still rings by push.
+- [ ] Background connection: a full day closed and unplugged: note the battery use for Comms Hub in Android's battery screen, and that it still rings.
+- [ ] Update, first time: publish a build with a higher versionCode, open the app: a card under the status line says "Version X is ready" with the size and the notes, and no dialog opens.
+- [ ] Update: tap Update: the card shows progress in MB; when it finishes, Android asks to allow installs from Comms Hub (the card says so and opens the screen), then shows its own install screen; after Install the app restarts on the new version and still rings.
+- [ ] Update: turn on airplane mode halfway, then off, tap Resume: it continues from where it stopped (the server log shows a `Range` request) or starts over cleanly.
+- [ ] Update: start a download, then take a call: the download stops, the card says to finish the call, and Try again after the call resumes.
+- [ ] Update: tap Cancel on Android's install screen: the card offers Install again.
+- [ ] Update: leave the app closed with the background connection on for a day after publishing: one quiet "Comms Hub X is ready" notification, no sound, and never a second one for the same version.
+- [ ] Update: after an update, `adb shell run-as dev.n8builds.commshub ls files/updates` is empty.
 
 ## Not settled yet
 
-- Whether the push call's `call_id` equals the socket invite's call id: the app does not rely on it (it binds the first invite after a push), and cleanup pushes are matched on the push `call_id`.
+- Whether the push call's `call_id` equals the socket invite's call id: the app does not rely on it (it binds the first invite after a push, and joins a push to a socket call by id or caller number), and cleanup pushes are matched on the push `call_id`.
+- Whether Telnyx pushes at all while this phone's socket is up, and in which order the push and the invite arrive: the app handles either order, but only a device test shows what happens.
+- What the background connection costs in battery and memory, and how it behaves in Doze and under Samsung's battery manager ("Sleeping apps"): only a week on the owner's phone shows it.
 - Whether Telnyx sends "Missed call!" to a phone that declined: the app ignores it then, because the call is no longer ringing.
 - How quickly a push arrives on the owner's phone under Doze with the battery exemption: only a device test shows it.
 - The Worker change in "Then: make the Worker ring the app first" is described, not built: it belongs to the `worker/` lane.
 - Push and decline-push with a login token instead of a SIP password: SDK 3.8.3 accepts `TokenConfig` for both (`connect` and `connectWithDeclinePush`) and sends the FCM token the same way, but only a device test with the real credential shows that Telnyx stores the push token for a token login.
 - Google's ID token for this app is expected to carry the server client id in `aud` and the Android client id in `azp`; the first real sign-in confirms it (the Worker logs `wrong_client` otherwise).
+- In-app updates and the signing key: Android installs an update only when it is signed with the same key as the installed app.
+  Builds are signed with this PC's debug key (`~/.android/debug.keystore`), so every update must be built on this PC; a build from another machine fails with "built on a different PC" and needs an uninstall first.
+  Losing that key file means the next build cannot update the app at all.
+  A real release key, kept outside the repository, settles this, and is needed for Google Play anyway (where Play App Signing holds the key).
+- Whether the server answers a `Range` request for `GET /api/app/download/<versionCode>`: the app resumes when it does and starts over when it does not; the first real download shows which.
+- Whether Android 12+ ever skips its install confirm screen for this app: `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` only works when Comms Hub itself installed the current version, so the first in-app update always asks, and later ones may not.
+
+## Screenshot tests
+
+`ScreenshotTest` (Robolectric with Roborazzi) draws the main screens with obviously fake data to PNG files in `app/build/screenshots`, in dark and light, at 360 dp wide and at font scale 1.3.
+It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.

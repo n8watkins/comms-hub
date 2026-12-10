@@ -13,6 +13,7 @@ export const KIND_ICON: Record<ShownKind, IconName> = {
   missed: "missed",
   blocked: "blocked",
   silent: "silent",
+  outgoing: "phone",
 };
 
 /** A call's kind: its own icon in its own color on a neutral tile (tokens.css, the kind colors). */

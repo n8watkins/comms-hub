@@ -181,9 +181,23 @@ private fun CallHeader(call: CallSession, nowMillis: Long, compact: Boolean) {
             color = if (call.isEnded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
-        if (call.isRinging) {
-            Text(
+        val failureDetail = call.failure?.takeIf { call.isEnded }?.let(CallText::failureDetailRes)
+        when {
+            failureDetail != null -> Text(
+                text = stringResource(failureDetail),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            call.isRinging -> Text(
                 text = stringResource(R.string.call_via_business_line),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // An outgoing call shows the business number as caller id, never this phone's own number.
+            !call.isIncoming && !call.isEnded -> Text(
+                text = stringResource(R.string.call_from_business_line),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

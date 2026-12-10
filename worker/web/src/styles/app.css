@@ -717,7 +717,8 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 .kind-glyph.kind-assistant {
   color: var(--kind-assistant);
 }
-.kind-glyph.kind-human {
+.kind-glyph.kind-human,
+.kind-glyph.kind-outgoing {
   color: var(--kind-human);
 }
 .kind-glyph.kind-voicemail {

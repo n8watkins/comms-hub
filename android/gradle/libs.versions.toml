@@ -14,6 +14,8 @@ credentials = "1.6.0"
 googleid = "1.2.1"
 fragment = "1.8.9"
 junit = "4.13.2"
+robolectric = "4.18.1"
+roborazzi = "1.81.0"
 
 [libraries]
 telnyx-webrtc = { module = "com.github.team-telnyx:telnyx-webrtc-android", version.ref = "telnyx" }
@@ -39,6 +41,11 @@ androidx-credentials-play-services = { module = "androidx.credentials:credential
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
+roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose", version.ref = "roborazzi" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

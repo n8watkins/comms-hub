@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ringing: the ringtone choice, the background notification and the test ring (Settings rows in ui/call). -->
+<resources>
+    <string name="ringtone_title">Ringtone</string>
+    <string name="ringtone_loading">Phone\'s default ringtone</string>
+    <string name="ringtone_picker_title">Ringtone for business calls</string>
+
+    <string name="hide_connection_title">Hide the connected notification</string>
+    <string name="hide_connection_body">Switch off \"Background connection\" on the next screen: Comms Hub stays connected and calls still ring, only the notice disappears.</string>
+    <string name="hide_connection_done">Hidden. Comms Hub stays connected.</string>
+    <string name="hide_connection_action">Open settings</string>
+
+    <string name="test_ring_title">Test ring</string>
+    <string name="test_ring_body">Rings this phone for a few seconds with a test caller, to check the sound, the vibration and the full-screen call screen. No call is placed.</string>
+    <string name="test_ring_action">Test ring</string>
+    <string name="test_ring_stop">Stop</string>
+    <plurals name="test_ring_countdown">
+        <item quantity="one">Ringing in %d second. Lock the phone now to see the full-screen call screen.</item>
+        <item quantity="other">Ringing in %d seconds. Lock the phone now to see the full-screen call screen.</item>
+    </plurals>
+    <string name="test_ring_ringing">Ringing now.</string>
+    <string name="test_ring_busy">Finish the call first.</string>
+    <string name="test_ring_caller">Test caller</string>
+</resources>

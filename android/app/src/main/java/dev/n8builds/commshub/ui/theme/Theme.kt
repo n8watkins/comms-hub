@@ -24,10 +24,15 @@ import androidx.compose.ui.platform.LocalContext
  * read those colors, not the labels, when a call comes in.
  */
 @Composable
-fun CommsHubTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun CommsHubTheme(
+    /** Follows the phone's dark setting; the screenshot tests pin it. */
+    dark: Boolean = isSystemInDarkTheme(),
+    /** Follows the wallpaper colors on Android 12+; the screenshot tests turn it off for fixed colors. */
+    dynamicColor: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val colors = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }

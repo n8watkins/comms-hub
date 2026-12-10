@@ -108,9 +108,115 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0011 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0015 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
+The `migrations` check includes `0014` (`db_backups`) and `0015` (`balance_checks`, `balance_alerts`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+
+### Nightly database backup
+
+The call history, block and voicemail lists, contacts cache, bookings and app-build records all live in the one D1 database.
+Without this job nothing outside D1 holds a copy.
+
+**What D1 already gives, and what it does not (Cloudflare docs, read 2026-12-09):**
+- D1 Time Travel restores the database to any minute within the last 7 days on the Workers Free plan and 30 days on Workers Paid, at no cost (`developers.cloudflare.com/d1/reference/time-travel/` and `/d1/platform/limits/`).
+  It covers a bad migration or a bad `DELETE`.
+  It does not outlive those windows, it cannot be browsed (only restored over the live database, at most 10 restores per 10 minutes), and it does not bring back a deleted database.
+  The same page points to exporting into R2 "if you wish to store a state of your D1 database for longer than 30 days".
+- A Worker cannot export a whole database through its binding.
+  The binding's `dump()` "only works on databases created during D1's alpha period" (`/d1/worker-api/d1-database/`), and this database is a current one.
+  The documented export is the REST API and `wrangler d1 export`, which need a Cloudflare API token.
+  What a Worker can do is read tables one by one through the binding, and `batch()` runs its statements "in one SQLite transaction", so every table in a batch is from the same instant.
+
+**What the job does.**
+The cron job `db_backup` runs every 15 minutes like the others, and acts on the first run at or after `BACKUP_TIME` (default `03:00`, America/Los_Angeles) once per Los Angeles day:
+1. It claims the day in D1 (`db_backups`, migration 0014), the same pattern as the daily list of calls, so two runs write one copy.
+2. It reads the schema from `sqlite_master`, then reads every table in one batch together with a second look at the schema (if a migration landed in between, the run fails as `schema_changed` and the next run tries again).
+   The tables come from the database itself, so a table a later migration adds is backed up with no list to update.
+   SQLite's own (`sqlite_*`) and Cloudflare's (`_cf_*`) tables are skipped; wrangler's `d1_migrations` is kept, so a restored database knows which migrations it has.
+3. It writes one SQL file (`PRAGMA defer_foreign_keys`, the CREATE statements, one `INSERT` per row on one line, then the indexes, triggers and views), gzip-compressed, to the `comms-hub-db-backups` bucket as `daily/<day>.sql.gz`, and checks the stored size.
+4. It deletes the copies beyond the newest `BACKUP_KEEP_COPIES` (default 14).
+
+**Why this design.**
+It needs nothing the account does not already have: the cron, D1 and R2 bindings are in place, it costs nothing, and no key exists that could be stolen.
+The alternatives were rejected:
+- A GitHub Action running `wrangler d1 export` needs a Cloudflare API token in the secrets of a public repository, which the owner has not approved.
+- A Workflow that calls the D1 export REST API (the Cloudflare example) needs the same kind of token stored in the Worker, and a second moving part.
+- Relying on Time Travel alone leaves nothing after 7 days (free) or 30 days (paid) and nothing outside Cloudflare's D1.
+The price is a size ceiling: one run holds the database in memory (128 MB per Worker run), so the job refuses a database over 20 MB (`too_large`, the step word logged and emailed).
+The live database was about 0.4 MB on 2026-12-09, so that is far away; if it ever fails that way, switch to the REST export in a Workflow.
+On the Workers Free plan a cron run has only 10 ms of CPU time (Workers limits page), and compressing and encoding a large dump takes CPU; on Workers Paid the limit is 30 seconds by default.
+If the job fails on a plan with the free limit, the failure shows up as a failed day and an email, not as a problem for calls.
+
+**Only its own files can be deleted.**
+The job is bound to a bucket of its own and is never given the recordings or app-build buckets.
+Within that bucket it only ever lists the prefix `daily/` and only deletes a key that matches exactly `daily/YYYY-MM-DD.sql.gz`; any other object (a note someone saved there, a `.bak`) is left alone.
+`test/backup.test.ts` proves that with unrelated keys in the same bucket.
+
+**Cost.**
+14 copies of the 0.4 MB database compress to well under 1 MB each, so the bucket holds a few megabytes.
+R2's free allowance is 10 GB-month, shared with call recordings and app builds, and 1 million write and 10 million read operations a month; the job makes about 4 operations a day (a list, a put, a head, a delete).
+So it costs $0.00.
+At R2's published standard price ($0.015 per GB-month, rising to $0.0185 for new subscriptions from 2027-01-01) even 100 MB of copies would be about 2 cents a month.
+Call recordings are out of scope: they are in R2 already and have their own 90-day rule.
+
+**When it fails.**
+A failed run never touches calls: it is its own cron job, and one failing job cannot stop the others.
+It logs one line, `db_backup_failed`, with the day, the attempt and a fixed step word (`schema`, `too_large`, `schema_changed`, `read`, `encode`, `upload`, `verify`), never a message, a number or a row, and stores the same word in `db_backups.error_code`.
+A failed day is tried again by the next cron runs, four times in all.
+After `BACKUP_ALERT_AFTER_DAYS` (default 2) failed days in a row the owner gets one email through the same email path as the other alerts; no more until a day succeeds and a later streak fails again.
+If the email itself cannot be sent, the next cron run of that day tries again.
+Look at the days with `npx wrangler d1 execute comms-hub-calls --remote --command "SELECT day_key, status, attempts, bytes, error_code FROM db_backups ORDER BY day_key DESC LIMIT 10"`.
+
+**Restore (only ever into a new local database).**
+1. Download one copy (read-only). Pick the day from the `db_backups` query above (its `object_key` column is the key):
+   `npx wrangler r2 object get comms-hub-db-backups/daily/2026-12-09.sql.gz --remote --file backup.sql.gz`
+2. Load it into a folder that does not exist yet, from the `worker` folder:
+   `node scripts/restore-backup.mjs backup.sql.gz ./restored-db`
+   The script gunzips the file, runs it with `wrangler d1 execute --local --persist-to ./restored-db`, and compares each table's row count with the count written at the end of the backup.
+   It refuses a folder that is not empty and has no way to reach the live database.
+3. Look at the data: `npx wrangler d1 execute comms-hub-calls --local --persist-to ./restored-db --command "SELECT COUNT(*) FROM calls"`.
+Putting restored data back into the live database is a separate decision: copy the rows you need with `INSERT` statements, or create a new D1 database from the file (`wrangler d1 execute <new db> --remote --file`), and point the binding at it deliberately.
+The copy includes the `db_backups` row of the day it was taken (it shows as `running`); that is expected.
+`test/backup.test.ts` loads a dump into a fresh database and compares every row of every table, with awkward text (quotes, line breaks, `;`, `--`, emoji) included.
+
+### Low-balance alert
+
+Telnyx is prepaid: when the balance runs out, the phone line goes quiet.
+The cron job `balance_check` reads the balance once a day and emails the owner when it is low.
+
+**What it does.**
+On the first cron run at or after `BALANCE_CHECK_TIME` (default `09:00`, America/Los_Angeles) each Los Angeles day, the job claims the day in D1 (`balance_checks`, migration 0015), calls `GET https://api.telnyx.com/v2/balance` with the existing `TELNYX_API_KEY`, and compares `balance` with `LOW_BALANCE_DOLLARS`.
+Telnyx's "Make the first API request" page shows the answer as `{"data": {"record_type": "balance", "pending": "10.00", "balance": "300.00", "credit_limit": "100.00", "available_credit": "400.00", "currency": "USD"}}` and says to "treat monetary values as decimal strings".
+The job reads `balance` (the money on the account; `available_credit` also adds a credit limit that a prepaid account does not have), requires `currency` to be `USD`, and turns the string into whole cents without floating point.
+The live answer was checked on 2026-12-09 with `pass-env run -- node scripts/telnyx-balance.mjs` (read-only): the fields are `pending`, `credit_limit`, `balance`, `currency`, `available_credit`, `frozen` and `record_type`.
+The Telnyx docs do not define each field separately, so `balance` as "money on hand" is the reading that matches the live account (`balance` equals `available_credit` while `credit_limit` is 0).
+
+**One email per low period.**
+The first day the balance is found below the threshold, the job opens a period (`balance_alerts`) and sends one email: the balance in dollars, the alert level, how many days that is at the daily spending limit, and what to do.
+It claims the email in D1 before sending, so overlapping runs send one.
+While the period is open, a day with a low balance sends nothing.
+The period closes on the first day the balance is found at or above the threshold, and only then can the next low balance email again.
+A balance exactly at the threshold is not low.
+If the email cannot be sent, the period is released and the next cron run tries again.
+
+**The threshold, `LOW_BALANCE_DOLLARS`, defaults to $4.**
+The account already has Telnyx automatic top-up on (read live 2026-12-09: it adds $10 when the balance falls below $5, and the saved payment method pays).
+So the alert does not duplicate the top-up.
+What it adds is the case the top-up cannot report: a declined or expired card, a closed payment method, or a top-up that never fires, where the balance keeps falling and the line goes quiet with no warning.
+For that reason the threshold sits below the $5 top-up trigger: while the top-up works, the balance is topped up before it reaches $4, and an email means the top-up failed.
+$4 is also more than a day of the assistant's worst case: the Worker's own cost estimate caps assistant spend at `DAILY_LIMIT_CENTS` (300, that is $3) a day, so a balance at $4 still covers a day at the limit, and the daily check has time to be read.
+If automatic top-up is switched off (`node scripts/telnyx-auto-topup.mjs off`), raise the value (about three days at the daily limit is $10) because nothing else would add money; if the top-up trigger changes, keep this value below it.
+`0` switches the alert off, and a value that is not dollars falls back to $4 and is logged as `config_error`.
+Check the account's top-up and balance any time with `pass-env run -- node scripts/telnyx-balance.mjs`.
+
+**When the read fails.**
+A failure never touches calls and never emails by itself.
+It is logged as `balance_check_failed` with the day, the attempt and one fixed word (`no_key`, `network`, `auth`, `http`, `format`, `currency`, `email`), never Telnyx's own text, and stored in `balance_checks.error_code`.
+The next cron runs retry the day, four times in all, then stop until the next day, so a Telnyx outage is not asked every 15 minutes.
+Only after 3 failed days in a row does the owner get one "the balance check is failing" email (a check that quietly stopped working would protect nothing); no more until a check succeeds and a later streak fails again.
+Inspect the days with `npx wrangler d1 execute comms-hub-calls --remote --command "SELECT day_key, status, attempts, balance_cents, error_code FROM balance_checks ORDER BY day_key DESC LIMIT 10"` (`balance_cents` is whole cents, as stored).
+`frozen` (an account Telnyx has frozen) is also in the answer; the job does not use it.
 
 ### Safety net
 
@@ -636,6 +742,8 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/voicemail-list` | `{numbers: [{number, note, createdAt, lastCallAt, calls}]}`: numbers sent straight to voicemail. |
 | `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
 | `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
+| `GET /api/app/latest` | The newest Android app build: `{versionCode, versionName, sizeBytes, sha256, notes, publishedAt}`, or 404 `{"error": "no_build"}` when none is published. See "App builds". |
+| `GET`, `HEAD /api/app/download/<versionCode>` | The APK from R2 (`application/vnd.android.package-archive`, `Content-Length`, `Content-Disposition: attachment; filename="comms-hub-<versionName>.apk"`), with range requests. 404 for an unknown version. |
 
 Filters: `all`, `missed` (the voicemail route, with or without a message), `voicemail` (with a recording), `assistant`, `human` (answered by the owner, once the human-first routing is deployed), `blocked`, `flagged` (any flag in `insight_flags`).
 The cursor is opaque; it encodes the last row's time and id, so pages never repeat or skip a call.
@@ -758,6 +866,42 @@ Playwright runs on a phone, a phone held sideways (844 by 390) and a desktop; `e
 4. Check that `curl <workers.dev url>/health` prints `ok` and `curl -i <workers.dev url>/api/calls` answers 401.
 5. Set up Access as above, then the four optional secrets.
 
+### App builds
+
+The owner installs the Android app directly, not from a store, so new builds are kept here and the app and the Hub fetch the newest one.
+Both routes need a session like every other `/api` route: the app's device token, or the Hub's Access login.
+Without one they answer 401.
+
+- Files: the R2 bucket `comms-hub-app-builds` (binding `APP_BUILDS`), one object per build, `builds/<versionCode>.apk`.
+- Descriptions: the D1 table `app_builds` (migration 0013).
+  D1 was chosen over KV because every other small record this Worker keeps is a D1 row, the newest build is one indexed `ORDER BY version_code DESC` query, and a build is inserted in one statement after its file is uploaded, so a build is never advertised before its file exists.
+- Routes: `GET /api/app/latest` and `GET`/`HEAD /api/app/download/<versionCode>` (see "Routes"), in `src/api/appbuilds.ts`.
+  Download answers range requests, so an interrupted download can resume.
+- The Hub: Settings, "Get the app" (`/settings/app`) shows the newest version, size in MB, date and notes, and one Download button.
+  The browser's own Access session covers the download link, so it works from the phone browser.
+- Publishing: `node scripts/publish-app-build.mjs <apk> [--notes "text"] [--dry-run]` from the repository root.
+  It reads versionCode and versionName from the APK with `aapt2 dump badging` (newest `build-tools` under `ANDROID_HOME`, or `~/.local/share/android/sdk`; it stops with a clear message when `aapt2` is missing), refuses a versionCode that is not higher than the newest published one, uploads the APK, then inserts the row.
+  Afterwards it prints which builds beyond the newest 3 would be removed.
+  It removes nothing; delete those objects and rows by hand once you are sure (`npx wrangler r2 object delete comms-hub-app-builds/builds/<code>.apk --remote`, then `DELETE FROM app_builds WHERE version_code = <code>`).
+  The script handles no secrets: wrangler uses the Cloudflare login it already has.
+
+Go live, run by the owner, in this order (the bucket must exist before a deploy that binds it, and the migration before the deploy because the deep health check probes the new table):
+
+1. `cd worker && npx wrangler r2 bucket create comms-hub-app-builds`
+2. `npx wrangler d1 migrations apply comms-hub-calls --remote`
+3. `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (from the repository root)
+4. Check: `curl -i <workers.dev url>/api/app/latest` answers 401, and `curl <workers.dev url>/health/deep` with the health token has `migrations` true.
+5. `node scripts/publish-app-build.mjs <path to the APK> --dry-run`, then the same without `--dry-run` and with `--notes "..."`.
+6. Open the Hub on the phone, Settings, Get the app: the version shows and Download fetches the APK.
+
+Cost: nothing new while the owner stays inside R2's free allowance.
+Cloudflare's R2 pricing page (https://developers.cloudflare.com/r2/pricing/, read 2026-12-09) lists a monthly free tier on Standard storage of 10 GB-month storage, 1 million Class A operations and 10 million Class B operations, and free egress.
+Three builds of about 100 MB are 0.3 GB, a publish is a handful of Class A operations, and each download is one Class B read.
+It would only cost money beyond 10 GB stored (then $0.015 per GB-month), 1 million writes a month, or 10 million reads a month (then $4.50 and $0.36 per million), none of which one owner and one phone come near.
+The bucket must stay Standard storage, because Infrequent Access has no free tier.
+The free allowance is shared with the recordings bucket (call audio, kept 90 days), which also counts against the 10 GB.
+`wrangler r2 object put` uploads in one request, which suits an APK of this size; a build of several hundred MB would need a multipart upload instead.
+
 ### Test with real accounts
 
 - Open the Hub's hostname on the phone: Access asks for the sign-in, then the calls appear, the same as in the emails.
@@ -815,6 +959,8 @@ A job that throws is logged as `scheduled_job_failed` with its name and never st
 | `contacts_refresh` | When Google is connected and the contacts cache is older than `CONTACTS_REFRESH_HOURS`, refreshes it. |
 | `hold_expiry` | Deletes calendar holds nobody decided on within `HOLD_EXPIRY_HOURS`, and sends one "Hold expired" email. |
 | `daily_digest` | With `CALL_EMAILS` `daily` or `both`, sends "Today's calls" once a day at or after `DIGEST_TIME` (see "Daily list of calls"). Does nothing with `each`. |
+| `db_backup` | Once a day at or after `BACKUP_TIME`, writes a compressed SQL dump of every table to the `comms-hub-db-backups` bucket and removes copies beyond `BACKUP_KEEP_COPIES` (see "Nightly database backup"). |
+| `balance_check` | Once a day at or after `BALANCE_CHECK_TIME`, reads the Telnyx balance and emails once per low period when it is below `LOW_BALANCE_DOLLARS` (see "Low-balance alert"). |
 
 ## Authentication
 
@@ -854,6 +1000,9 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0010_call_seen.sql` | Adds `calls.seen_at` (when the owner first opened the call in the Hub) and sets it to `received_at` for every call already stored, so the history does not open as all new. |
 | `0011_call_digests.sql` | `call_digests` (one row per Los Angeles day: the claim, when the daily list was sent, its window and how many calls it held); changes nothing else. |
 | `0012_google_nonces.sql` | Adds `google_nonces` (hash and expiry of the one-time nonces for the app's Google sign-in). |
+| `0013_app_builds.sql` | Adds `app_builds` (one row per published Android build: versionCode, versionName, size, SHA-256, notes, time, R2 key). |
+| `0014_db_backups.sql` | Adds `db_backups` (one row per Los Angeles day: the claim, its result, the copy's key and size, and when the failing-backup email went out). |
+| `0015_balance_checks.sql` | Adds `balance_checks` (one row per Los Angeles day: the claim, the balance read in cents, a fixed error word) and `balance_alerts` (one row per low-balance period, so the owner is emailed once per period). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -891,6 +1040,11 @@ A missing or unusable value falls back to its default and is logged.
 | `FIND_TIMES_MAX_PER_CALL`, `HOLD_MAX_PER_CALL`, `HOLD_MAX_PER_NUMBER`, `HOLD_MAX_PENDING` | `2`, `1`, `2`, `5` | The tool limits. |
 | `HOLD_EXPIRY_HOURS` | `24` | A hold nobody decided on is deleted after this. |
 | `GOOGLE_CALENDAR_ID` | `primary` | |
+| `BACKUP_TIME` | `03:00` | When the nightly backup is written, America/Los_Angeles, 24-hour. |
+| `BACKUP_KEEP_COPIES` | `14` | How many daily copies are kept, 1 to 90. |
+| `BACKUP_ALERT_AFTER_DAYS` | `2` | Failed days in a row before the owner gets one email, 1 to 30. |
+| `LOW_BALANCE_DOLLARS` | `4` | The Telnyx balance, in dollars, below which the owner gets one email per low period. `0` is off. See "Low-balance alert". |
+| `BALANCE_CHECK_TIME` | `09:00` | When the balance is read, America/Los_Angeles, 24-hour. |
 | `HUB_URL` | empty | The Hub web app's address (`https://...`). When set, every email and the call page link "Open in call history" to `<HUB_URL>/call/<session id>`, and the lists link goes to `<HUB_URL>/blocked`; empty means the emails link the signed call page. |
 | `WORKER_URL` | empty | This Worker's own address (`https://...`), for the cron job's "Hold expired" email only: its brand icon and the call page link. Empty means a text-only brand there. |
 
@@ -938,6 +1092,8 @@ To remove a secret, use `npx wrangler secret delete <NAME>`.
 | --- | --- |
 | `DB` | D1 database `comms-hub-calls`. |
 | `RECORDINGS` | R2 bucket `comms-hub-recordings` (90-day lifecycle rule on `recordings/`). |
+| `APP_BUILDS` | R2 bucket `comms-hub-app-builds`: the Android app's APKs (`builds/<versionCode>.apk`). See "App builds". |
+| `DB_BACKUPS` | R2 bucket `comms-hub-db-backups`: the nightly database copies (`daily/<day>.sql.gz`). A bucket of its own, so the job cannot reach recordings or app builds. See "Nightly database backup". |
 | `EMAIL` | Cloudflare Email Sending. |
 | `AI` | Workers AI, for voicemail transcripts. Used only while `VOICEMAIL_TRANSCRIPTION` is `on`; marked `remote` because Workers AI always runs on Cloudflare. |
 | `ASSETS` | The built Hub web app (`web/dist`). No setup. |

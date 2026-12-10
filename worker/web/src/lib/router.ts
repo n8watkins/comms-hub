@@ -8,7 +8,7 @@
 import { useSyncExternalStore } from "react";
 import type { CallFilter } from "../api/types";
 
-export type SettingsSection = "line" | "google" | "calling" | "devices" | "display" | "account";
+export type SettingsSection = "line" | "google" | "calling" | "devices" | "app" | "display" | "account";
 /** The two screening lists: numbers that are declined, and numbers sent straight to voicemail. */
 export type ScreenList = "blocked" | "voicemail";
 
@@ -28,7 +28,7 @@ export interface Route {
 }
 
 export const FILTERS: CallFilter[] = ["all", "missed", "voicemail", "assistant", "human", "blocked", "flagged"];
-export const SECTIONS: SettingsSection[] = ["line", "google", "calling", "devices", "display", "account"];
+export const SECTIONS: SettingsSection[] = ["line", "google", "calling", "devices", "app", "display", "account"];
 
 const preview = __PREVIEW__;
 const isSection = (s: string | null | undefined): s is SettingsSection => SECTIONS.includes(s as SettingsSection);

@@ -373,3 +373,30 @@ describe("no loading state after the first list", () => {
     expect(screen.getByText("Pixel 9")).toBeInTheDocument();
   }, 10_000);
 });
+
+describe("Get the app", () => {
+  it("shows the newest version, its size and notes, and one download link", async () => {
+    const user = userEvent.setup();
+    renderApp({ ...fakeApi, appDownloadUrl: (code) => `/api/app/download/${code}` });
+    await listShown();
+    await user.click(tabs().getByRole("link", { name: "Settings" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: /Get the app/ }));
+    expect(window.location.pathname).toBe("/settings/app");
+    const section = await screen.findByRole("region", { name: "Get the app" });
+    expect(await within(section).findByText("0.1.2")).toBeInTheDocument();
+    expect(within(section).getByText("98.4 MB")).toBeInTheDocument();
+    expect(within(section).getByText("Rings faster when the app is closed.")).toBeInTheDocument();
+    const download = within(section).getByRole("link", { name: /Download 0\.1\.2/ });
+    expect(download).toHaveAttribute("href", "/api/app/download/3");
+    expect(download).toHaveAttribute("download");
+  });
+
+  it("says so when no build is published", async () => {
+    const user = userEvent.setup();
+    renderApp({ ...fakeApi, latestBuild: () => Promise.resolve(null) });
+    await listShown();
+    await user.click(tabs().getByRole("link", { name: "Settings" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: /Get the app/ }));
+    expect(await screen.findByText("No build is published yet.")).toBeInTheDocument();
+  });
+});

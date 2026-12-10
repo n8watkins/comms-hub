@@ -32,6 +32,19 @@
       "binding": "RECORDINGS",
       // Create it first: `wrangler r2 bucket create comms-hub-recordings` (see README).
       "bucket_name": "comms-hub-recordings"
+    },
+    // The Android app's builds, installed directly rather than from a store (see README, "App builds").
+    {
+      "binding": "APP_BUILDS",
+      // Create it first: `wrangler r2 bucket create comms-hub-app-builds` (see README).
+      "bucket_name": "comms-hub-app-builds"
+    },
+    // The nightly database backup (src/backup.ts): one dated, compressed SQL dump a day under `daily/`.
+    // A bucket of its own, so the job can never reach recordings or app builds (see README, "Nightly database backup").
+    {
+      "binding": "DB_BACKUPS",
+      // Create it first: `wrangler r2 bucket create comms-hub-db-backups` (see README).
+      "bucket_name": "comms-hub-db-backups"
     }
   ],
   "send_email": [{ "name": "EMAIL" }],
@@ -71,6 +84,18 @@
     "CALL_EMAILS": "each",
     // When the daily list goes out, America/Los_Angeles, 24-hour HH:MM (`daily` and `both` only).
     "DIGEST_TIME": "18:00",
+    // Nightly database backup (see README, "Nightly database backup"). The dump is written on the first cron
+    // run at or after BACKUP_TIME (America/Los_Angeles, 24-hour HH:MM), the newest BACKUP_KEEP_COPIES (1 to 90)
+    // daily copies are kept, and after BACKUP_ALERT_AFTER_DAYS (1 to 30) failed days in a row the owner gets one email.
+    "BACKUP_TIME": "03:00",
+    "BACKUP_KEEP_COPIES": "14",
+    "BACKUP_ALERT_AFTER_DAYS": "2",
+    // Low-balance alert (see README, "Low-balance alert"). Telnyx is prepaid: once a day, at or after
+    // BALANCE_CHECK_TIME (America/Los_Angeles, 24-hour HH:MM), the Worker reads the balance and emails the
+    // owner when it is below LOW_BALANCE_DOLLARS (whole dollars or dollars and cents; "0" switches it off).
+    // Automatic top-up adds money when the balance falls below $5, so $4 only fires when that did not work.
+    "LOW_BALANCE_DOLLARS": "4",
+    "BALANCE_CHECK_TIME": "09:00",
     // Seconds each phone rings (5 to 45).
     "RING_APP_SECS": "15",
     "RING_CELL_SECS": "20",
@@ -127,7 +152,7 @@
   },
   // Every 15 minutes, one run of every scheduled job (src/scheduled.ts): expire unanswered holds, and
   // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS, and send the daily list of calls
-  // once a day at DIGEST_TIME (CALL_EMAILS daily or both).
+  // once a day at DIGEST_TIME (CALL_EMAILS daily or both), and write the nightly database backup at BACKUP_TIME.
   "triggers": { "crons": ["*/15 * * * *"] },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
   // Optional secrets are not listed here (a listed one would make every deploy fail until it is set):

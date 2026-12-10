@@ -165,6 +165,7 @@ class MainActivity : ComponentActivity() {
                         graph.signOut()
                     },
                     onBack = { showSetup = false },
+                    ringingRows = { dev.n8builds.commshub.ui.call.RingingSettingsRows() },
                 )
             } else {
                 val chrome = TabChrome.standard(

@@ -72,6 +72,8 @@ fun SetupScreen(
     onBack: () -> Unit,
     /** "Version 0.1.4 (5)": the build's versionName and versionCode. */
     versionText: String = stringResource(R.string.setup_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+    /** The ringtone, hide-notification and test-ring rows; they need the running app, so the caller supplies them. */
+    ringingRows: @Composable () -> Unit = {},
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -110,7 +112,7 @@ fun SetupScreen(
                     checked = stayConnected,
                     onCheckedChange = onStayConnectedChange,
                 )
-                dev.n8builds.commshub.ui.call.RingingSettingsRows()
+                ringingRows()
                 if (!pushConfigured) {
                     RequirementRow(
                         icon = Icons.Outlined.CloudOff,

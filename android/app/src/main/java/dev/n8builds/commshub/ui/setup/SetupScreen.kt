@@ -105,6 +105,7 @@ fun SetupScreen(
                 checked = stayConnected,
                 onCheckedChange = onStayConnectedChange,
             )
+            dev.n8builds.commshub.ui.call.RingingSettingsRows()
             if (!pushConfigured) {
                 RequirementRow(
                     icon = Icons.Outlined.CloudOff,

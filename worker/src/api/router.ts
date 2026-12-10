@@ -20,7 +20,7 @@ import { handleAppBuilds } from "./appbuilds";
 import { block, cleanNote, listBlocked, listVoicemail, normalizeNumber, sendToVoicemail, unblock, unsendToVoicemail } from "./blocks";
 import type { ContactInfo } from "./history";
 import { callIdFor, toApiBooking, upcomingBookings } from "./meetings";
-import { handleCallingToken } from "./calling";
+import { handleCallingToken, handleOutgoingResult } from "./calling";
 import { DEFAULT_CONTACT_LIMIT, MAX_CONTACT_LIMIT, getContact, isContactId, listContacts } from "./contacts";
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
@@ -341,6 +341,9 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
       case "app":
         return await handleAppBuilds(request, env, rest);
       case "calling":
+        if (rest.length === 1 && rest[0] === "outgoing") {
+          return request.method === "GET" ? await handleOutgoingResult(url, env.DB) : methodNotAllowed("GET");
+        }
         if (rest.length !== 1 || rest[0] !== "token") return notFound();
         if (request.method !== "POST") return methodNotAllowed("POST");
         return await handleCallingToken(env, { fetch: deps.fetch, log: deps.log });

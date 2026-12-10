@@ -108,6 +108,39 @@
     <string name="call_route_headset">Wired headset</string>
     <string name="call_route_bluetooth">Bluetooth</string>
     <string name="call_route_selected">Selected</string>
+    <string name="call_from_business_line">From your business number</string>
+
+    <!-- Outgoing calls that did not go through: a short title, then one sentence -->
+    <string name="call_failure_no_answer">No answer</string>
+    <string name="call_failure_busy">Busy</string>
+    <string name="call_failure_declined">Call declined</string>
+    <string name="call_failure_declined_detail">The other phone turned the call down.</string>
+    <string name="call_failure_invalid_number">Number not in service</string>
+    <string name="call_failure_invalid_number_detail">Check the number and try again.</string>
+    <string name="call_failure_not_allowed">Call not allowed</string>
+    <string name="call_failure_not_allowed_detail">Telnyx turned it down: the number is outside the allowed places, or today\'s spending cap was reached.</string>
+    <string name="call_failure_no_funds">Out of funds</string>
+    <string name="call_failure_no_funds_detail">The Telnyx balance is too low to place calls. Add funds in the Telnyx portal.</string>
+    <string name="call_failure_refused">Can\'t call this number</string>
+    <string name="call_failure_connection_lost">Connection lost</string>
+    <string name="call_failure_connection_lost_detail">The internet connection dropped during the call.</string>
+    <string name="call_failure_failed_detail">The call could not be connected. Try again in a minute.</string>
+
+    <!-- Why a call was not started (dial pad, call back, contacts) -->
+    <string name="dial_refused_invalid">That doesn\'t look like a phone number.</string>
+    <string name="dial_refused_star_code">Star and pound codes can\'t be dialed from the business number.</string>
+    <string name="dial_refused_service_code">Service numbers like 411 can\'t be called from the business number. Use your phone\'s own dialer.</string>
+    <string name="dial_refused_international">Only US and Canada numbers can be called from the business number.</string>
+    <string name="dial_refused_outside_us_ca">That number is in the Caribbean or a US territory, which is billed like an international call. Only US and Canada numbers can be called.</string>
+    <string name="dial_refused_premium">That is a premium or special-rate number, so the business number won\'t call it.</string>
+    <string name="dial_refused_emergency">Emergency numbers are never called through the business number. Use your phone\'s own dialer.</string>
+    <string name="dial_problem_no_network">No internet connection. Connect to Wi-Fi or mobile data and try again.</string>
+    <string name="dial_problem_not_connected">Couldn\'t connect to Telnyx. Try again in a moment.</string>
+    <string name="dial_problem_in_call">You\'re already on a call.</string>
+    <string name="dial_problem_no_business_number">The server has no business number to call from yet.</string>
+    <string name="dial_problem_no_microphone">Calls need the microphone. Allow it in Settings.</string>
+    <string name="dial_problem_could_not_start">The call could not be started. Try again.</string>
+    <string name="dial_emergency_handoff">Opening your phone\'s dialer for %1$s</string>
 
     <!-- Notifications -->
     <string name="channel_incoming_name">Incoming calls</string>
@@ -146,6 +179,7 @@
     <string name="outcome_voicemail">Voicemail</string>
     <string name="outcome_receptionist">Handled by the receptionist</string>
     <string name="outcome_blocked">Blocked</string>
+    <string name="outcome_outgoing">You called</string>
     <string name="outcome_other">Call</string>
     <string name="detail_title">Call</string>
     <string name="detail_loading">Loading the call…</string>

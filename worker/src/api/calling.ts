@@ -11,6 +11,7 @@
 // This is the only Telnyx call of the owner API. It lives here, not in telnyx.ts, so this lane does not
 // touch the call-flow client that other work is changing; it uses the same timeout and error rules.
 
+import { latestOutgoing } from "../outbound";
 import { apiError, json } from "./http";
 
 const API_BASE = "https://api.telnyx.com/v2";
@@ -35,6 +36,25 @@ export function tokenExpiry(token: string, now: Date): string {
     // Not readable: fall back to the documented lifetime.
   }
   return new Date(now.getTime() + TOKEN_LIFETIME_MS).toISOString();
+}
+
+const E164 = /^\+[1-9]\d{6,14}$/;
+/** How far back the app may ask: a call is looked up seconds after it ended. */
+const OUTGOING_LOOKBACK_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * GET /api/calling/outgoing?to=<E.164>&since=<ISO time>: how the newest outgoing call to that number,
+ * stored at or after `since`, ended (outbound.ts, `Outcome`). The app asks right after a call that did not
+ * connect, to say why in plain words. `{ call: null }` when the Worker has no such call (yet).
+ */
+export async function handleOutgoingResult(url: URL, db: D1Database, now: Date = new Date()): Promise<Response> {
+  const to = url.searchParams.get("to") ?? "";
+  const since = url.searchParams.get("since") ?? "";
+  const sinceMs = Date.parse(since);
+  if (!E164.test(to)) return apiError(400, "bad_number", "The number must be in E.164 form, like +12025550123.");
+  if (Number.isNaN(sinceMs) || !/^\d{4}-\d{2}-\d{2}T/.test(since)) return apiError(400, "bad_since", "The since time must be an ISO 8601 time.");
+  const floor = new Date(Math.max(sinceMs, now.getTime() - OUTGOING_LOOKBACK_MS)).toISOString();
+  return json(200, { call: await latestOutgoing(db, to, floor) });
 }
 
 export async function handleCallingToken(

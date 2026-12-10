@@ -1,7 +1,8 @@
 // The owner API's shapes, as the Worker sends them (worker/src/api). Keep in step with worker/README.md.
 
 export type CallFilter = "all" | "missed" | "voicemail" | "assistant" | "human" | "blocked" | "flagged";
-export type CallKind = "assistant" | "human" | "voicemail" | "missed" | "blocked";
+/** `outgoing`: a call the owner placed (from the app or the keypad); every other kind is incoming. */
+export type CallKind = "assistant" | "human" | "voicemail" | "missed" | "blocked" | "outgoing";
 export type AudioStatus = "ready" | "saving" | "none";
 
 export interface FlagItem {
@@ -43,6 +44,14 @@ export interface CallListItem {
   callerAttestationValidated?: boolean | null;
   /** The text of the voicemail message (voicemail_transcript); null until it is made. */
   voicemailTranscript?: string | null;
+  /**
+   * For a call the owner placed (kind `outgoing`), the client swaps `from` and `to` on arrival
+   * (otherPartyAsFrom in client.ts), so `from` is always the other person. Missing on an older Worker.
+   */
+  to?: string | null;
+  direction?: "incoming" | "outgoing";
+  /** How an outgoing call ended (worker/src/outbound.ts, Outcome), or null. */
+  outgoingResult?: string | null;
 }
 
 /** A Google contact as the app shows it. The email address stays on the server. */

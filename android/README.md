@@ -15,7 +15,8 @@ The app uses the Worker's existing owner API with its device token, so the serve
 The server stays the only history.
 The one thing kept on the phone is the first page of the list, encrypted like the session and deleted on sign-out, so the list still opens without a connection.
 Details and audio are never stored; the player is released when the call screen closes, pauses when the app leaves the screen, and does not start while a call rings or is on.
-"Call back" puts the number on the dial pad; the owner taps Call there.
+"Call back" calls the number at once, from the business number.
+A call the owner placed shows the number he called, labeled "You called".
 Nothing from the history is written to the log.
 
 ## Voicemail, contacts and blocking
@@ -31,6 +32,23 @@ There is no texting of any kind.
   Contacts are never kept on the phone.
 - **Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
   Blocking asks first; the number changes on screen only after the server accepted it.
+
+## Outgoing calls
+
+The dial pad, Call back and (later) the contacts list all start a call through one function, `rememberStartCall` in `ui/dialer/StartCall.kt`.
+Inside the app's screens it is `LocalStartCall.current`; from outside them (a notification, a widget) it is `StartCall.intent(context, number)`.
+Each path gets the same checks, in this order:
+
+1. `call/DialPolicy.kt` checks the number: US and Canadian numbers (toll-free included) are placed; emergency numbers (911, 112, 988 and others) open the phone's own dialer with the number filled in and are never placed through the business line; international, Caribbean, premium, star and service codes are refused with one plain sentence.
+   The Worker applies the same rules again before anything reaches the phone network (`worker/src/outbound.ts`).
+2. The microphone permission, asked for if needed.
+3. The Telnyx login, waited for if the app was idle; "No internet connection" and "Couldn't connect to Telnyx" are told apart.
+4. The call screen opens: "Calling…", "Ringing…", then the timer, with "From your business number" under the status, and Mute, Keypad, Speaker and Hang up as on an incoming call.
+
+The person called sees the business number: the Worker places the call with it, and the Telnyx connection overrides the caller id of every outbound call (worker README, "Outgoing calls").
+When a call does not go through, the screen says why for a few seconds ("Busy", "No answer", "Number not in service", "Out of funds", "Call not allowed"), with one sentence on what to do.
+The first guess comes from the SIP answer at once (`call/CallFailure.kt`), and the exact reason from the Worker (`GET /api/calling/outgoing`) a moment later.
+Calls the owner places are not recorded.
 
 ## Build environment
 
@@ -463,6 +481,10 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Bluetooth: connect a headset during a call (audio moves to it), disconnect it (audio returns to the earpiece), and answer with the headset button.
 - [ ] Wi-Fi to cellular handover mid-call (walk out of Wi-Fi range or turn Wi-Fi off): the screen shows "Reconnecting…" and the call continues.
 - [ ] Outgoing call from the dial pad: the other phone shows the professional number; "Calling…", "Ringing…", then the timer.
+- [ ] Outgoing calls that do not go through: call a phone that is on another call ("Busy"), a number not in service ("Number not in service"), and let one ring out ("No answer" after a minute); each stays on screen for a few seconds.
+- [ ] Type 911 and tap Call (do not press Call in the phone's dialer): the phone's own dialer opens with 911 filled in, and the app places nothing.
+- [ ] Type a +44 number, a 900 number and an 876 number: each is refused with its own sentence and nothing is dialed.
+- [ ] Call back from Recent calls: the call starts at once, and afterwards it shows in Recent calls as "You called" with the number called.
 - [ ] A cellular call arrives during a Comms Hub call, and the reverse: neither call breaks silently.
 - [ ] Airplane mode on and off with the app open: the status line goes Offline with the reason, then back to Ready.
 - [ ] Background connection: after sign-in, a "Ready for calls" notice sits at the bottom of the shade with no status bar icon and no sound; the status line says "Connected in the background. Push is the backup."

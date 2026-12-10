@@ -33,7 +33,57 @@ object CallText {
         CallPhase.Connecting -> R.string.call_status_connecting
         CallPhase.Active -> R.string.call_status_active
         CallPhase.Reconnecting -> R.string.call_status_reconnecting
-        is CallPhase.Ended -> endReasonRes(phase.reason)
+        is CallPhase.Ended -> call.failure?.let(::failureRes) ?: endReasonRes(phase.reason)
+    }
+
+    /** A short title for why an outgoing call did not go through ("Busy", "No answer"). */
+    @StringRes
+    fun failureRes(failure: CallFailure): Int = when (failure) {
+        CallFailure.NO_ANSWER -> R.string.call_failure_no_answer
+        CallFailure.BUSY -> R.string.call_failure_busy
+        CallFailure.DECLINED -> R.string.call_failure_declined
+        CallFailure.INVALID_NUMBER -> R.string.call_failure_invalid_number
+        CallFailure.NOT_ALLOWED -> R.string.call_failure_not_allowed
+        CallFailure.NO_FUNDS -> R.string.call_failure_no_funds
+        CallFailure.REFUSED_EMERGENCY, CallFailure.REFUSED_INTERNATIONAL, CallFailure.REFUSED_OUTSIDE_US_CA,
+        CallFailure.REFUSED_PREMIUM, CallFailure.REFUSED_SERVICE_CODE -> R.string.call_failure_refused
+        CallFailure.CONNECTION_LOST -> R.string.call_failure_connection_lost
+        CallFailure.FAILED -> R.string.call_status_failed
+    }
+
+    /** One sentence under the title that says what it means or what to do; null when the title says it all. */
+    @StringRes
+    fun failureDetailRes(failure: CallFailure): Int? = when (failure) {
+        CallFailure.NO_ANSWER -> null
+        CallFailure.BUSY -> null
+        CallFailure.DECLINED -> R.string.call_failure_declined_detail
+        CallFailure.INVALID_NUMBER -> R.string.call_failure_invalid_number_detail
+        CallFailure.NOT_ALLOWED -> R.string.call_failure_not_allowed_detail
+        CallFailure.NO_FUNDS -> R.string.call_failure_no_funds_detail
+        CallFailure.REFUSED_EMERGENCY -> R.string.dial_refused_emergency
+        CallFailure.REFUSED_INTERNATIONAL -> R.string.dial_refused_international
+        CallFailure.REFUSED_OUTSIDE_US_CA -> R.string.dial_refused_outside_us_ca
+        CallFailure.REFUSED_PREMIUM -> R.string.dial_refused_premium
+        CallFailure.REFUSED_SERVICE_CODE -> R.string.dial_refused_service_code
+        CallFailure.CONNECTION_LOST -> R.string.call_failure_connection_lost_detail
+        CallFailure.FAILED -> R.string.call_failure_failed_detail
+    }
+
+    /** Why the app did not start a call, as one sentence for a snackbar. */
+    @StringRes
+    fun dialProblemRes(problem: DialProblem): Int = when (problem) {
+        DialProblem.INVALID -> R.string.dial_refused_invalid
+        DialProblem.STAR_CODE -> R.string.dial_refused_star_code
+        DialProblem.SERVICE_CODE -> R.string.dial_refused_service_code
+        DialProblem.INTERNATIONAL -> R.string.dial_refused_international
+        DialProblem.OUTSIDE_US_CA -> R.string.dial_refused_outside_us_ca
+        DialProblem.PREMIUM -> R.string.dial_refused_premium
+        DialProblem.NO_NETWORK -> R.string.dial_problem_no_network
+        DialProblem.NOT_CONNECTED -> R.string.dial_problem_not_connected
+        DialProblem.IN_CALL -> R.string.dial_problem_in_call
+        DialProblem.NO_BUSINESS_NUMBER -> R.string.dial_problem_no_business_number
+        DialProblem.NO_MICROPHONE -> R.string.dial_problem_no_microphone
+        DialProblem.COULD_NOT_START -> R.string.dial_problem_could_not_start
     }
 
     @StringRes

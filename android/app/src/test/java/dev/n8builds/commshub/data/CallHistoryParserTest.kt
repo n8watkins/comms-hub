@@ -52,6 +52,15 @@ class CallHistoryParserTest {
     }
 
     @Test
+    fun `a call the owner placed shows the number called, so Call back calls them and not the business line`() {
+        val body = """{"calls":[{"id":"out-1","from":"+15555550199","to":"+15555550123","kind":"outgoing",
+            "direction":"outgoing","startedAt":"2026-01-01T09:00:00.000Z","durationSecs":60,"outgoingResult":"connected"}],"nextCursor":null}"""
+        val call = CallHistoryParser.page(body)!!.calls.single()
+        assertEquals(CallKind.OUTGOING, call.kind)
+        assertEquals("+15555550123", call.from)
+    }
+
+    @Test
     fun `a row that cannot be read is dropped, not fatal`() {
         val body = """{"calls":[{"kind":"human"},{"id":"../x","startedAt":"2026-01-01T00:00:00Z"},{"id":"ok-1","startedAt":"2026-01-01T00:00:00Z","kind":"human"}],"nextCursor":null}"""
         val page = CallHistoryParser.page(body)!!

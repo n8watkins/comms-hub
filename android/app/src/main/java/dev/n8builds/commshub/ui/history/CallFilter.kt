@@ -7,12 +7,16 @@ import dev.n8builds.commshub.data.CallKind
 enum class CallFilter {
     ALL,
     MISSED,
-    VOICEMAIL;
+    VOICEMAIL,
+
+    /** The upcoming meetings the receptionist booked: a different list, shown by [dev.n8builds.commshub.ui.meetings.MeetingsScreen]. */
+    MEETINGS;
 
     fun matches(item: CallItem): Boolean = when (this) {
         ALL -> true
         MISSED -> item.kind == CallKind.MISSED
         VOICEMAIL -> item.kind == CallKind.VOICEMAIL
+        MEETINGS -> false
     }
 }
 

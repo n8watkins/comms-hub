@@ -14,7 +14,17 @@ import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.data.AudioStatus
 import dev.n8builds.commshub.data.CallItem
 import dev.n8builds.commshub.data.CallKind
+import dev.n8builds.commshub.data.CallDetail
+import dev.n8builds.commshub.data.CallFact
 import dev.n8builds.commshub.data.ContactItem
+import dev.n8builds.commshub.data.Meeting
+import dev.n8builds.commshub.data.MeetingKind
+import dev.n8builds.commshub.data.MeetingStatus
+import dev.n8builds.commshub.data.TranscriptLine
+import dev.n8builds.commshub.ui.history.CallDetailScreen
+import dev.n8builds.commshub.ui.history.DetailState
+import dev.n8builds.commshub.ui.meetings.MeetingsScreen
+import dev.n8builds.commshub.ui.meetings.MeetingsState
 import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
@@ -252,4 +262,107 @@ class ScreenshotTest {
 
     @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
     @Test fun setupLight() = shot("setup-light", dark = false) { Setup() }
+
+    // Meetings: starts are whole days ahead of the start of today, so the day headings are stable.
+    private fun ahead(days: Long, hours: Long, minutes: Long = 0): String {
+        val zone = ZoneId.systemDefault()
+        val startOfToday = Instant.now().atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
+        return startOfToday.plus(days, ChronoUnit.DAYS).plus(hours, ChronoUnit.HOURS).plus(minutes, ChronoUnit.MINUTES).toString()
+    }
+
+    private fun meeting(
+        id: String,
+        name: String,
+        start: String?,
+        minutes: Long?,
+        reason: String?,
+        status: MeetingStatus = MeetingStatus.CONFIRMED,
+        kind: MeetingKind = MeetingKind.CALL,
+        number: String? = null,
+        callId: String? = "call-$id",
+    ) = Meeting(
+        id = id, status = status, kind = kind, startsAt = start,
+        endsAt = if (start != null && minutes != null) Instant.parse(start).plus(minutes, ChronoUnit.MINUTES).toString() else null,
+        guestName = name, reason = reason, callId = callId, callerNumber = number,
+    )
+
+    private val meetings = listOf(
+        meeting("m1", "Alex Example", ahead(0, 15, 30), 30, "Quote for next week's kitchen job", number = "+15555550101"),
+        meeting("m2", "Blake Sample", ahead(1, 9), 60, "Walk through the site before the estimate", kind = MeetingKind.IN_PERSON, number = "+15555550103"),
+        meeting("m3", "Casey Placeholder", ahead(1, 13, 15), 15, "Follow-up on the invoice and a very long second sentence that has to be cut at two lines on a small phone", status = MeetingStatus.PENDING, number = "+15555550104"),
+        meeting("m4", "Dana Demo", ahead(4, 11), 45, null, number = null, callId = null),
+        meeting("m5", "", null, null, "Caller left no name", status = MeetingStatus.PENDING, number = "+15555550107"),
+    )
+
+    @Composable
+    private fun MeetingsView(state: MeetingsState = MeetingsState(items = meetings, loadedOnce = true)) {
+        MeetingsScreen(
+            state = state,
+            listState = rememberLazyListState(),
+            chrome = chrome(MainTab.CALLS),
+            onRefresh = {},
+            onOpenCall = {},
+            header = {
+                CallsHeader(
+                    status = HomeStatus.Ready(ReadyVia.BACKGROUND_CONNECTION),
+                    callerIdNumber = business,
+                    setupItemsMissing = 1,
+                    onRetry = {},
+                    onOpenSetup = {},
+                )
+                CallFilterChips(filter = CallFilter.MEETINGS, onChange = {})
+            },
+        )
+    }
+
+    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
+    @Test fun meetings() = shot("meetings-dark") { MeetingsView() }
+
+    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
+    @Test fun meetingsLargeFont() = shot("meetings-dark-font1.3", fontScale = 1.3f) { MeetingsView() }
+
+    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
+    @Test fun meetingsLight() = shot("meetings-light", dark = false) { MeetingsView() }
+
+    @Test fun meetingsEmpty() = shot("meetings-empty-dark") { MeetingsView(MeetingsState(loadedOnce = true)) }
+
+    private val detail = CallDetail(
+        item = call("call-m1", CallKind.ASSISTANT, ago(0, 8, 5), "Alex Example", "+15555550101", secs = 190),
+        summary = "Alex asked for a quote on next week's kitchen job and booked a call for tomorrow afternoon. They prefer the phone and gave 555-0101 as the best number.",
+        nextStep = "Call Alex tomorrow at 3:30 PM with the quote.",
+        facts = listOf(CallFact("Best number", "(555) 555-0101"), CallFact("Job", "Kitchen, next week")),
+        voicemailTranscript = null,
+        transcript = listOf(
+            TranscriptLine(TranscriptLine.Speaker.RECEPTIONIST, "Thanks for calling. How can I help?"),
+            TranscriptLine(TranscriptLine.Speaker.CALLER, "Hi, it is Alex. I would like a quote for the kitchen job next week."),
+            TranscriptLine(TranscriptLine.Speaker.RECEPTIONIST, "I can book a call for you. Does tomorrow at 3:30 work?"),
+            TranscriptLine(TranscriptLine.Speaker.CALLER, "Yes, that works."),
+        ),
+        booking = meetings[0].copy(startsAt = ahead(1, 15, 30)),
+    )
+
+    @Composable
+    private fun Detail(expanded: Boolean) {
+        CallDetailScreen(
+            state = DetailState.Loaded(detail),
+            player = null,
+            playbackBlockedByCall = false,
+            onBack = {},
+            onRetry = {},
+            onCallBack = {},
+            transcriptExpanded = expanded,
+        )
+    }
+
+    @Config(qualifiers = "w360dp-h900dp-xxhdpi")
+    @Test fun detailFolded() = shot("detail-summary-dark") { Detail(false) }
+
+    @Config(qualifiers = "w360dp-h1300dp-xxhdpi")
+    @Test fun detailOpen() = shot("detail-summary-open-dark") { Detail(true) }
+
+    @Config(qualifiers = "w360dp-h1600dp-xxhdpi")
+    @Test fun detailOpenLargeFont() = shot("detail-summary-open-dark-font1.3", fontScale = 1.3f) { Detail(true) }
+
+    @Config(qualifiers = "w360dp-h1300dp-xxhdpi")
+    @Test fun detailLight() = shot("detail-summary-light", dark = false) { Detail(false) }
 }

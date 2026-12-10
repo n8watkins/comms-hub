@@ -17,7 +17,11 @@ import dev.n8builds.commshub.connection.ReconnectBackoff
 import dev.n8builds.commshub.connection.StayConnectedService
 import dev.n8builds.commshub.data.AppSettings
 import dev.n8builds.commshub.data.CallHistoryApi
+import dev.n8builds.commshub.data.BlockListApi
 import dev.n8builds.commshub.data.CallListCache
+import dev.n8builds.commshub.data.ContactsApi
+import dev.n8builds.commshub.data.HttpBlockListApi
+import dev.n8builds.commshub.data.HttpContactsApi
 import dev.n8builds.commshub.data.KeystoreSecretCipher
 import dev.n8builds.commshub.data.SessionStore
 import dev.n8builds.commshub.data.HttpCallHistoryApi
@@ -78,6 +82,12 @@ class AppGraph(private val context: Context) {
     /** The call history routes, and the encrypted copy of the last list. Opened screens use them; nothing here loads by itself. */
     val callHistoryApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val callListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE))
+
+    /** The voicemail list (the same history, filtered on the server) with its own encrypted copy, the contacts and the block list. */
+    val voicemailApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value }, filter = "voicemail")
+    val voicemailListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE), CallListCache.VOICEMAIL_KEY)
+    val contactsApi: ContactsApi = HttpContactsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val blockListApi: BlockListApi = HttpBlockListApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
 
     private val pushTokens = FirebasePushTokens(sessionStore)
     val session = TelnyxSession(
@@ -306,6 +316,7 @@ class AppGraph(private val context: Context) {
     fun signOut() {
         val current = sessionStore.load()
         callListCache.clear()
+        voicemailListCache.clear()
         cancelRetry()
         session.disconnect()
         sessionStore.clear()
@@ -386,6 +397,7 @@ class AppGraph(private val context: Context) {
         session.disconnect()
         sessionStore.clear()
         callListCache.clear()
+        voicemailListCache.clear()
         _signedOutNotice.value = SignInProblem.SignedOutRemotely
         _signedIn.value = false
         syncBackgroundConnection()

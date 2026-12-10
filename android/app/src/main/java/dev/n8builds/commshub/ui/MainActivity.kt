@@ -33,6 +33,7 @@ import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
 import dev.n8builds.commshub.ui.call.CallActivity
+import dev.n8builds.commshub.ui.contacts.ContactsRoute
 import dev.n8builds.commshub.ui.home.HomeScreen
 import dev.n8builds.commshub.ui.home.HomeStatusResolver
 import dev.n8builds.commshub.ui.history.CallHistoryRoute
@@ -40,6 +41,7 @@ import dev.n8builds.commshub.ui.home.rememberSnackbarHostState
 import dev.n8builds.commshub.ui.setup.SetupScreen
 import dev.n8builds.commshub.ui.signin.SignInScreen
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
+import dev.n8builds.commshub.ui.voicemail.VoicemailRoute
 import dev.n8builds.commshub.update.UpdateRow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -83,6 +85,8 @@ class MainActivity : ComponentActivity() {
         var showSetup by rememberSaveable { mutableStateOf(false) }
         var dialed by rememberSaveable { mutableStateOf("") }
         var showCalls by rememberSaveable { mutableStateOf(false) }
+        var showVoicemail by rememberSaveable { mutableStateOf(false) }
+        var showContacts by rememberSaveable { mutableStateOf(false) }
         var requirements by remember { mutableStateOf(readiness.check()) }
         val snackbar = rememberSnackbarHostState()
         val scope = rememberCoroutineScope()
@@ -139,7 +143,25 @@ class MainActivity : ComponentActivity() {
 
         BackHandler(enabled = showSetup) { showSetup = false }
 
-        if (showCalls) {
+        if (showVoicemail) {
+            VoicemailRoute(
+                graph = graph,
+                onClose = { showVoicemail = false },
+                onCallBack = { number ->
+                    dialed = number
+                    showVoicemail = false
+                },
+            )
+        } else if (showContacts) {
+            ContactsRoute(
+                graph = graph,
+                onClose = { showContacts = false },
+                onCallBack = { number ->
+                    dialed = number
+                    showContacts = false
+                },
+            )
+        } else if (showCalls) {
             CallHistoryRoute(
                 graph = graph,
                 onClose = { showCalls = false },
@@ -190,6 +212,8 @@ class MainActivity : ComponentActivity() {
                 onRetry = graph::reconnect,
                 onOpenSetup = { showSetup = true },
                 onOpenCalls = { showCalls = true },
+                onOpenVoicemail = { showVoicemail = true },
+                onOpenContacts = { showContacts = true },
                 onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
                 snackbarHostState = snackbar,
                 updateRow = { UpdateRow(graph.updates) },

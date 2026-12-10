@@ -1,6 +1,8 @@
 package dev.n8builds.commshub.ui.history
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -12,7 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,6 +25,9 @@ import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.data.AudioStatus
 import dev.n8builds.commshub.data.CallAudio
 import dev.n8builds.commshub.hub.HubError
+import dev.n8builds.commshub.ui.block.BlockButton
+import dev.n8builds.commshub.ui.block.BlockController
+import dev.n8builds.commshub.ui.block.BlockError
 import dev.n8builds.commshub.hub.HubResult
 import kotlinx.coroutines.delay
 
@@ -67,8 +74,9 @@ fun CallHistoryRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String)
     }
 }
 
+/** One call opened from a list (calls, voicemails or a contact's recent calls); it marks the call seen and offers to block the caller. */
 @Composable
-private fun CallDetailRoute(
+internal fun CallDetailRoute(
     graph: AppGraph,
     id: String,
     onBack: () -> Unit,
@@ -126,6 +134,20 @@ private fun CallDetailRoute(
         }
     }
 
+    val scope = rememberCoroutineScope()
+    // One controller per loaded call: it starts from what the server said about the caller's number.
+    val caller = loaded?.item?.from
+    val blocker = remember(id, loaded != null) {
+        BlockController(
+            scope = scope,
+            api = graph.blockListApi,
+            session = { graph.sessionStore.load() },
+            onSessionRevoked = graph::sessionRevokedByServer,
+            initial = if (loaded?.blocked == true && caller != null) setOf(caller) else emptySet(),
+        )
+    }
+    val blockState by blocker.state.collectAsStateWithLifecycle()
+
     CallDetailScreen(
         state = state,
         player = player,
@@ -133,6 +155,19 @@ private fun CallDetailRoute(
         onBack = onBack,
         onRetry = { attempt++ },
         onCallBack = onCallBack,
+        extra = {
+            if (caller != null) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    BlockButton(
+                        number = caller,
+                        blocked = caller in blockState.blocked,
+                        busy = caller in blockState.busy,
+                        onToggle = { blocker.toggle(caller) },
+                    )
+                    BlockError(blockState.error)
+                }
+            }
+        },
     )
 }
 

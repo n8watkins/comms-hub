@@ -3,14 +3,8 @@ package dev.n8builds.commshub.data
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.hub.HubResponses
 import dev.n8builds.commshub.hub.HubResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 /** What happened to a call, as the server files it (`kind` in `GET /api/calls`). */
@@ -53,6 +47,10 @@ data class CallItem(
     val isSpam: Boolean,
     /** False until the owner opens the call, in the Hub or here. */
     val seen: Boolean,
+    /** How long the voicemail or recording is, in seconds; null when the server has none. */
+    val recordingSecs: Int? = null,
+    /** The words of a voicemail (speech to text) when ready. Not kept on the phone with the saved list. */
+    val voicemailTranscript: String? = null,
 )
 
 data class CallPage(val calls: List<CallItem>, val nextCursor: String?)
@@ -74,6 +72,8 @@ data class CallDetail(
     val voicemailTranscript: String?,
     /** What the caller and the receptionist said, in order. */
     val transcript: List<TranscriptLine>,
+    /** True when the caller's number is on the block list now. */
+    val blocked: Boolean = false,
 )
 
 /** Reads the server's call history JSON (worker/src/api/history.ts). Pure, so it is unit tested. */
@@ -113,6 +113,7 @@ object CallHistoryParser {
                 }
                 TranscriptLine(speaker, text)
             }.orEmpty(),
+            blocked = call.get("blocked")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false,
         )
     }
 
@@ -142,6 +143,8 @@ object CallHistoryParser {
             isSpam = obj.get("isSpam")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false,
             // A missing flag counts as seen, so an older server never makes every row look new.
             seen = obj.get("seen")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true,
+            recordingSecs = obj.get("recordingSecs")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt,
+            voicemailTranscript = obj.text("voicemailTranscript"),
         )
     }
 
@@ -178,65 +181,30 @@ object CallAudio {
     fun headers(session: AppSession): Map<String, String> = mapOf("Authorization" to "Bearer ${session.token}")
 }
 
-/** [CallHistoryApi] over HTTPS, like [dev.n8builds.commshub.hub.HttpHubApi]. Nothing here is ever logged. */
+/**
+ * [CallHistoryApi] over HTTPS, like [dev.n8builds.commshub.hub.HttpHubApi]. [filter] is one of the
+ * server's call filters (the voicemail list uses `voicemail`); null lists every call.
+ */
 class HttpCallHistoryApi(
-    private val baseUrl: String,
-    private val isOnline: () -> Boolean,
+    baseUrl: String,
+    isOnline: () -> Boolean,
+    private val filter: String? = null,
 ) : CallHistoryApi {
+
+    private val http = OwnerHttp(baseUrl, isOnline)
 
     override suspend fun list(session: AppSession, cursor: String?, limit: Int): HubResult<CallPage> {
         val query = buildString {
             append("?limit=").append(limit)
+            if (filter != null) append("&filter=").append(URLEncoder.encode(filter, "UTF-8"))
             if (cursor != null) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
         }
-        return request("GET", "/api/calls$query", session, CallHistoryParser::page)
+        return http.request("GET", "/api/calls$query", session, read = CallHistoryParser::page)
     }
 
     override suspend fun detail(session: AppSession, id: String): HubResult<CallDetail> =
-        request("GET", "/api/calls/${URLEncoder.encode(id, "UTF-8")}", session, CallHistoryParser::detail)
+        http.request("GET", "/api/calls/${URLEncoder.encode(id, "UTF-8")}", session, read = CallHistoryParser::detail)
 
     override suspend fun markSeen(session: AppSession, id: String): HubResult<Unit> =
-        request("POST", "/api/calls/${URLEncoder.encode(id, "UTF-8")}/seen", session) { Unit }
-
-    private suspend fun <T : Any> request(
-        method: String,
-        path: String,
-        session: AppSession,
-        read: (String?) -> T?,
-    ): HubResult<T> {
-        if (baseUrl.isEmpty()) return HubResult.Failed(HubError.NotSetUp("This build has no Comms Hub server address."))
-        if (!isOnline()) return HubResult.Failed(HubError.NoNetwork)
-        return withContext(Dispatchers.IO) {
-            val connection = try {
-                URL(baseUrl + path).openConnection() as HttpURLConnection
-            } catch (_: IOException) {
-                return@withContext HubResult.Failed(HubError.Unreachable)
-            }
-            try {
-                connection.requestMethod = method
-                connection.connectTimeout = TIMEOUT_MILLIS
-                connection.readTimeout = TIMEOUT_MILLIS
-                connection.instanceFollowRedirects = false
-                connection.useCaches = false
-                connection.setRequestProperty("accept", "application/json")
-                connection.setRequestProperty("authorization", "Bearer ${session.token}")
-                val status = connection.responseCode
-                val text = (if (status in 200..299) connection.inputStream else connection.errorStream)
-                    ?.use { stream -> stream.readBytes().toString(Charsets.UTF_8) }
-                if (status in 200..299) {
-                    read(text)?.let { HubResult.Ok(it) } ?: HubResult.Failed(HubError.Unreachable)
-                } else {
-                    HubResult.Failed(HubResponses.error(status, text))
-                }
-            } catch (_: IOException) {
-                HubResult.Failed(if (isOnline()) HubError.Unreachable else HubError.NoNetwork)
-            } finally {
-                connection.disconnect()
-            }
-        }
-    }
-
-    private companion object {
-        const val TIMEOUT_MILLIS = 10_000
-    }
+        http.request("POST", "/api/calls/${URLEncoder.encode(id, "UTF-8")}/seen", session) { Unit }
 }

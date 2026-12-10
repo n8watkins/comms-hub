@@ -16,12 +16,14 @@ import java.util.Base64
 class CallListCache(
     private val cipher: SecretCipher,
     private val store: KeyValueStore,
+    /** The key the copy is kept under, so the voicemail list can have its own beside the call list. */
+    private val key: String = KEY,
 ) {
     private val gson = Gson()
 
     /** The cached calls of [deviceId]'s session, or null when there are none or they cannot be read. */
     fun load(deviceId: String): List<CallItem>? {
-        val encoded = store.getString(KEY) ?: return null
+        val encoded = store.getString(key) ?: return null
         val stored = try {
             val plain = cipher.decrypt(Base64.getDecoder().decode(encoded))
             gson.fromJson(String(plain, Charsets.UTF_8), Stored::class.java)
@@ -45,11 +47,11 @@ class CallListCache(
     fun save(deviceId: String, calls: List<CallItem>) {
         val stored = Stored(VERSION, deviceId, calls.take(MAX_ITEMS).map(StoredCall::from))
         val cipherText = cipher.encrypt(gson.toJson(stored).toByteArray(Charsets.UTF_8))
-        store.putString(KEY, Base64.getEncoder().encodeToString(cipherText))
+        store.putString(key, Base64.getEncoder().encodeToString(cipherText))
     }
 
     fun clear() {
-        store.remove(KEY)
+        store.remove(key)
     }
 
     /** The on-disk shape, versioned and tolerant of missing fields. */
@@ -66,6 +68,7 @@ class CallListCache(
         val gist: String? = null,
         val isSpam: Boolean? = null,
         val seen: Boolean? = null,
+        val recordingSecs: Int? = null,
     ) {
         fun toItem() = CallItem(
             id = id.orEmpty(),
@@ -78,18 +81,21 @@ class CallListCache(
             gist = gist,
             isSpam = isSpam ?: false,
             seen = seen ?: true,
+            recordingSecs = recordingSecs,
         )
 
         companion object {
             fun from(c: CallItem) = StoredCall(
-                c.id, c.from, c.name, c.kind.name, c.startedAt, c.durationSecs, c.audio.name, c.gist, c.isSpam, c.seen,
+                c.id, c.from, c.name, c.kind.name, c.startedAt, c.durationSecs, c.audio.name, c.gist, c.isSpam, c.seen, c.recordingSecs,
             )
         }
     }
 
-    private companion object {
-        const val VERSION = 1
+    companion object {
+        /** The key of the recent calls copy and of the voicemail copy (see the constructor). */
         const val KEY = "call_list.v1"
-        const val MAX_ITEMS = 100
+        const val VOICEMAIL_KEY = "voicemail_list.v1"
+        private const val VERSION = 1
+        private const val MAX_ITEMS = 100
     }
 }

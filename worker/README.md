@@ -221,6 +221,89 @@ The outbound voice profile has a Telnyx-enforced daily spending cap of 5 USD (se
    `pass-env run -- node scripts/telnyx-setup-calling.mjs password | pass-env set comms-hub/APP_SIP_PASSWORD` stores the password for the phone app without showing it.
 5. With `--android-push-credential <id>`: the Android push credential attached to the connection.
 
+## Outgoing calls
+
+The owner calls out from the Android app (dial pad, Call back, contacts) and the Hub's keypad.
+Every such call goes through this Worker, which decides whether it may be placed, places it from the business number and stores it in the history (`src/outbound.ts`).
+
+### What happens on a call
+
+1. The app places the call to the credential connection "N8 Builds App".
+   With `call_parking_enabled` on, Telnyx does not route it: it parks it and sends `call.initiated` (direction `outgoing`, state `parked`) to the connection's webhook, `/telnyx/outbound`.
+   Telnyx's outbound-dialer guide describes this flow: a parked app call, a Dial to the phone network from the backend, then a bridge on answer.
+2. The Worker checks the number (`classifyDestination`, below) and stores the call (`direction` `outgoing`, `from` the business number, `to` the number in E.164).
+   A number it refuses is turned away with a SIP answer the app can read (603), and the reason is stored.
+3. It Dials the number with `from` set to `BUSINESS_NUMBER`, on the same connection, with a 60 second ring and a 4 hour limit, and the far leg's events coming back to `/telnyx/outbound`.
+   The app leg gets a client state naming the far leg; the far leg gets one naming the app leg; neither carries a phone number.
+4. When the far leg answers, the Worker bridges it to the app leg, and the app's call screen starts its timer.
+5. Either side hanging up ends the other.
+   A call that did not connect turns the app leg away with the closest SIP answer: 486 busy, 404 not in service, 603 declined or refused, 480 no answer or anything else.
+
+The outcome is stored in `calls.end_reason` (`connected`, `no_answer`, `busy`, `declined`, `invalid_number`, `not_allowed`, `no_funds`, `failed`, `cancelled`, or `refused:<reason>`), and the far leg in `human_leg_control_id`, so no migration is needed.
+The app asks `GET /api/calling/outgoing` for the outcome when a call did not connect, so it can say "Out of funds" or "Only US and Canada numbers" instead of a bare SIP code.
+
+Calls the owner places are not recorded and send no email, the same rule as calls he answers himself.
+They show in the history as kind `outgoing`, never as missed, and are marked seen.
+
+### Which numbers are called
+
+Only US and Canadian numbers, including toll-free.
+The Worker refuses, and the Android app refuses before dialing (`call/DialPolicy.kt`, the same rules):
+
+| Number | Reason | Why |
+| --- | --- | --- |
+| 911, 112, 999, 000, 933, 988 | `emergency` | An emergency call through a cloud line carries no location for the dispatcher. The app hands these to the phone's own dialer and never places them. |
+| 411, 611 and the other N11 codes | `service_code` | They mean nothing on a business line. |
+| `+` with a country code other than 1, or `011` | `international` | US and Canada only. |
+| +1 numbers in the Caribbean and the US territories (876, 809, 787 and others) | `outside_us_ca` | Billed like international calls, and a common callback scam. |
+| 900, 976 exchanges, 500, 52x, 533, 544, 566, 577, 588, 600, 622, 700, unassigned 8YY codes, 880 to 889 | `premium` | Special rates. |
+| Anything else that is not a valid North American number | `invalid` | |
+
+Telnyx enforces the same limit a second time: the outbound voice profile allows only the US and Canada, with a ceiling on the per-minute rate (`scripts/telnyx-app-outbound.mjs`), and keeps its daily spending cap.
+
+### Caller id
+
+The person called always sees the business number, set on the server side twice:
+
+- the Worker's Dial sends `from` = `BUSINESS_NUMBER`;
+- the credential connection's `outbound.ani_override` is the business number with `ani_override_type` `always`, so even a call that somehow skipped the Worker would show it.
+
+The app's own caller number is never used, and the owner's cell number is not known to the app at all.
+
+### What it costs
+
+Read on telnyx.com on 2026-12-10, for a US number:
+
+- [Call Control](https://telnyx.com/pricing/call-control): "Make outbound calls: $0.002 per minute + the SIP Trunking fee for outbound calls", and calls from the app: "$0.002 per minute".
+- [Elastic SIP Trunking](https://telnyx.com/pricing/elastic-sip), United States: outbound local "Starting at $0.005 per minute", outbound toll-free "Free"; "Rates may vary by destination and volume tier."
+
+So a call to a US local number costs about $0.009 per minute ($0.005 + $0.002 for the phone network leg, $0.002 for the app leg), about $0.54 an hour.
+A call to a toll-free number costs about $0.004 per minute.
+Canada is not on those pages; check the Telnyx portal's rate sheet before relying on it.
+
+### What Telnyx needs for outgoing calls
+
+`scripts/telnyx-app-outbound.mjs` shows the current values and what would change; it changes nothing without `apply`.
+
+1. Deploy the Worker with `/telnyx/outbound` first.
+   Once parking is on, an outgoing call waits for the Worker, so turning it on before the deploy makes every outgoing call from the app fail (incoming calls are not affected).
+2. `pass-env run -- node scripts/telnyx-app-outbound.mjs` and read the "To change" line.
+3. `pass-env run -- node scripts/telnyx-app-outbound.mjs apply https://<the Worker's workers.dev address>` sets, on "N8 Builds App": `call_parking_enabled` on, `ani_override` the business number with type `always`, `webhook_event_url` `<worker>/telnyx/outbound` with API version 2; and on "N8 Builds Outbound": destinations US and CA, `max_destination_rate` 0.05 USD.
+   It reads everything back and fails if any other outbound setting of the connection moved.
+4. To undo, turn "Park outbound calls" off in the portal; the app then places calls directly through the connection again, still with the business number as caller id, but without the Worker's checks or history.
+
+### Not proven yet
+
+No real call has been placed with this code.
+These are taken from Telnyx's documentation and checked only against the fake Telnyx in the tests:
+
+- that Dial accepts the credential connection's id as `connection_id` (the field is documented as the Call Control app or connection id);
+- that `reject` works on a parked outgoing leg (the Worker falls back to `hangup` if it does not, and the app then shows "Call failed" until it asks the server);
+- the form of `to` on a parked app call (the Worker strips `sip:` and the domain either way);
+- whether the app hears ringback while the far leg rings (the connection's `instant_ringback_enabled` is on by default);
+- the exact error Telnyx gives for a low balance (the Worker reads 402 or the words balance, funds or credit as `no_funds`);
+- whether the connection's webhook also sends events for incoming calls to the app (they are ignored).
+
 ## Google contacts and calendar
 
 The assistant can greet a known caller by name, offer real open times from the owner's Google Calendar, and pencil one in as a hold that the owner confirms.
@@ -532,6 +615,7 @@ To switch it off, set it back to `off` and deploy; stored transcripts stay and s
 | `GET /audio/<id>/<exp>/<sig>` | The recording of one call, with range requests. Signed link only. |
 | `GET /brand/<file>` | The line icons. Public, cached. |
 | `POST /telnyx/events` | The Call Control application's webhook. Every call event arrives here. Signed by Telnyx. |
+| `POST /telnyx/outbound` | The app connection's webhook: the parked calls the owner places, and the far legs the Worker dials for them. Signed by Telnyx. See "Outgoing calls". |
 | `POST /telnyx/insight` | The insight group's webhook. Stores the summary and emails it once. Signed by Telnyx. |
 | `POST /telnyx/variables` | The assistant's dynamic variables webhook (the caller card). Always 200. Signed by Telnyx. |
 | `POST /telnyx/tools/find-times` | Webhook tool `find_times`. Signed by Telnyx. |
@@ -626,6 +710,7 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `DELETE /api/blocked/<E.164, URL-encoded>` | 204, or 404 when it was not blocked. |
 | `GET /api/status` | `{status: LineStatus}`. Read-only. |
 | `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |
+| `GET /api/calling/outgoing?to=&since=` | `{call: {id, outcome, status} \| null}`: the newest outgoing call to `to` (E.164) stored at or after `since` (ISO time, at most 6 hours back). `outcome` is null while the call is still going. 400 `bad_number` or `bad_since`. See "Outgoing calls". |
 | `GET /api/devices` | `{devices: [{id, name, prefix, createdAt, lastUsedAt, current}]}`. |
 | `POST /api/devices` | Body `{name}`. 201 `{device, token}`; the token is never shown again. Browser session only. |
 | `DELETE /api/devices/<id>` | 204. |
@@ -640,7 +725,7 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 Filters: `all`, `missed` (the voicemail route, with or without a message), `voicemail` (with a recording), `assistant`, `human` (answered by the owner, once the human-first routing is deployed), `blocked`, `flagged` (any flag in `insight_flags`).
 The cursor is opaque; it encodes the last row's time and id, so pages never repeat or skip a call.
 
-A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed` or `blocked`), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`), `recordingSecs`, `contact` (the Google contact for the number from `contacts_cache`, `{name, organization, personal}`, or null), `booking` (the meeting the assistant proposed or held on the call, matched by call control id, or null), `seen` (false until the owner opens the call; a call he answered himself is seen), `callerAttestation` (`A`, `B`, `C` or null) with `callerAttestationValidated`, and `voicemailTranscript` (the voicemail's words, or null).
+A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed`, `blocked` or `outgoing`), `direction` (`incoming` or `outgoing`), `to` (the number called, on an outgoing call), `outgoingResult` (the outcome of an outgoing call, or null), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`), `recordingSecs`, `contact` (the Google contact for the number from `contacts_cache`, `{name, organization, personal}`, or null), `booking` (the meeting the assistant proposed or held on the call, matched by call control id, or null), `seen` (false until the owner opens the call; a call he answered himself is seen), `callerAttestation` (`A`, `B`, `C` or null) with `callerAttestationValidated`, and `voicemailTranscript` (the voicemail's words, or null).
 A `CallDetail` adds `to`, `answeredAt`, `screening`, `endedBy`, `summary` (`{gist, nextStep, facts: [{label, value}], missing, blockFirst, spokenLanguage}` or null; a callback number and email the caller gave come first in `facts`; `spokenLanguage` is the caller's language when it was not English, such as `"Spanish"`, and the summary is then a translation, otherwise null), `transcript` (`[{role: "assistant" | "caller" | "other", text, at}]`, without system and tool messages), `blocked` (whether the number is blocked now) and `contactSuggestion` (`{kind: "new" | "email", name, organization, hasEmail, status: "open" | "done"}` or null: the suggestion made for the number within three hours after the call, since a suggestion stores the number, not the call).
 A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
 The guest's and the caller's email addresses never leave the server.
@@ -716,9 +801,7 @@ How an inbound call reaches the browser: the human-first routing dials `APP_SIP_
 A browser registered with a login token for the same credential receives that call as an inbound call; the Hub shows its incoming-call sheet with Answer and Decline.
 So the two lanes meet at one value: `APP_SIP_URI` names the credential whose id is `WEBRTC_CREDENTIAL_ID`.
 
-Outbound calls from the dial pad and "Call back" go out through the same credential connection and its outbound voice profile.
-Set the connection's caller id to the professional number (the credential connection's `outbound.ani_override`, with `ani_override_type` `always`; OpenAPI: "Set a phone number as the ani_override value to override caller id number on outbound calls"), so the person called sees the line.
-The app does not send a caller number of its own.
+Outbound calls from the dial pad and "Call back" go out through the same credential connection, parked and placed by the Worker; see "Outgoing calls".
 
 The browser's rules, as the app explains them on screen: a page may only play sound after the person has clicked, tapped or pressed a key on it, so the ringtone is silent until the first interaction (the incoming sheet says so); the microphone is asked for on the first call, after a plain sentence about why.
 Hold uses the SDK's `hold()` and `unhold()`; the microphone and speaker pickers use `setAudioInDevice` and the audio element's `setSinkId` (not in Safari, where the system speaker is used).
@@ -778,8 +861,7 @@ Playwright runs on a phone, a phone held sideways (844 by 390) and a desktop; `e
 - Whether a browser and the Android app may register with the same telephony credential at once, and which one rings; Telnyx's docs do not say.
   If not, give each its own credential and ring both.
 - Whether the Telnyx Android SDK accepts the same login token.
-- Whether calls placed from the browser through the credential connection send Call Control events to this Worker.
-  Today the Worker stores incoming calls only (`events.ts`), so a call placed from the Hub does not appear in the history yet; the events lane should store outgoing legs.
+- Calls placed from the browser or the app are parked and sent to `/telnyx/outbound` once `scripts/telnyx-app-outbound.mjs apply` has run; the Worker then stores them (see "Outgoing calls").
   The Hub already refreshes the list after every call, so they appear as soon as the server has them.
 - The exact signaling hosts of the SDK beyond `rtc.telnyx.com`; the policy allows `wss://*.telnyx.com`.
 

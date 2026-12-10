@@ -241,6 +241,12 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    // The app is English only; libraries ship about 90 translations of their own strings
+    // (permission dialogs, Play services, Compose), which would only go unused.
+    androidResources {
+        localeFilters += "en"
+    }
+
     packaging {
         // Native libraries are stored compressed in the APK and unpacked on install, which makes
         // the download smaller and the installed app bigger (see android/README.md).

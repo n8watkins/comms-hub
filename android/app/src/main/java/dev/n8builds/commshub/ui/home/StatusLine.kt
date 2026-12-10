@@ -37,7 +37,7 @@ fun StatusLine(
 ) {
     val colors = LocalCallColors.current
     val (dot, text) = when (status) {
-        HomeStatus.Ready -> colors.connected to (
+        is HomeStatus.Ready -> colors.connected to (
             callerIdNumber?.let { stringResource(R.string.status_connected, PhoneNumbers.formatForDisplay(it)) }
                 ?: stringResource(R.string.status_connected_no_number)
             )
@@ -66,9 +66,15 @@ fun StatusLine(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (status == HomeStatus.Ready) {
+            if (status is HomeStatus.Ready) {
                 Text(
-                    text = stringResource(R.string.status_ready_hint),
+                    text = stringResource(
+                        when (status.via) {
+                            ReadyVia.PUSH -> R.string.status_ready_hint
+                            ReadyVia.BACKGROUND_CONNECTION -> R.string.status_ready_hint_background
+                            ReadyVia.BACKGROUND_CONNECTION_NO_PUSH -> R.string.status_ready_hint_background_no_push
+                        },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

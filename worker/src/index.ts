@@ -3,7 +3,9 @@ import { runBalanceCheck } from "./balance";
 import { runDatabaseBackup } from "./backup";
 import { handleBlocklistRoute, handleListsRoute } from "./blocklist";
 import { handleAudio, handleCallPage } from "./callpage";
-import { handleCallEvent, parseCallEvent } from "./events";
+import { handleCallEvent, parseCallEvent, type CallEvent } from "./events";
+import { decodeFarState, handleOutboundEvent, OUTBOUND_PATH } from "./outbound";
+import { businessNumber } from "./api/native";
 import { readCallEmails, runDailyDigest } from "./digest";
 import { handleDeepHealth } from "./health";
 import { GOOGLE_WEBHOOK_PATHS, defaultGoogle, googleJobs, handleGoogleRoute, handleGoogleWebhook, type GoogleFactory } from "./google/routes";
@@ -133,6 +135,8 @@ type Background = Pick<ExecutionContext, "waitUntil">;
 async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: string, ctx: Background | undefined): Promise<Response> {
   const event = parseCallEvent(parseJson(raw));
   if (!event) return text(400, "unrecognized payload");
+  // A far leg of an outgoing call whose webhook_url was not honored: it belongs to the outbound handler.
+  if (decodeFarState(event.payload.client_state)) return handleOutboundRoute(env, deps, event, origin);
   // Work that runs after the answer (the recording copy, the voicemail email). In a Worker it is handed
   // to waitUntil; without a context (tests) it is awaited before the function returns.
   const pending: Promise<unknown>[] = [];
@@ -177,6 +181,24 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
   } catch (error) {
     // 5xx makes Telnyx redeliver the event; command_id keeps the retry from repeating a command.
     log("event_error", { type: event.type, id: event.id, message: String(error) });
+    return text(500, "try again");
+  }
+}
+
+/**
+ * Outgoing calls (outbound.ts): the app's credential connection sends its events here, and so does every far
+ * leg the Worker dials for it. Same answers as /telnyx/events: 5xx makes Telnyx redeliver.
+ */
+async function handleOutboundRoute(env: Env, deps: Deps, event: CallEvent, origin: string): Promise<Response> {
+  try {
+    const outcome = await handleOutboundEvent(
+      { db: env.DB, client: deps.makeClient(env), businessNumber: businessNumber(env), origin, log },
+      event,
+    );
+    log("outbound_event", { type: event.type, id: event.id, outcome });
+    return text(200, outcome);
+  } catch (error) {
+    log("event_error", { route: OUTBOUND_PATH, type: event.type, id: event.id, message: String(error) });
     return text(500, "try again");
   }
 }
@@ -259,7 +281,7 @@ export function createWorker(deps: Deps): {
         return response;
       }
       const isGoogleWebhook = GOOGLE_WEBHOOK_PATHS.includes(pathname);
-      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight" && !isGoogleWebhook) {
+      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight" && pathname !== OUTBOUND_PATH && !isGoogleWebhook) {
         return env.ASSETS ? serveApp(request, env.ASSETS) : text(404, "not found");
       }
       if (request.method !== "POST") return text(405, "method not allowed");
@@ -280,6 +302,10 @@ export function createWorker(deps: Deps): {
         });
         await Promise.all(pending);
         return response;
+      }
+      if (pathname === OUTBOUND_PATH) {
+        const event = parseCallEvent(parseJson(raw));
+        return event ? handleOutboundRoute(env, deps, event, origin) : text(400, "unrecognized payload");
       }
       return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw, origin, ctx) : handleInsightRoute(env, raw, origin);
     },

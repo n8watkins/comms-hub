@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The direct flavor only (installed from an APK file): the in-app updater.
+     A store build has neither the permission nor the receiver. See android/README.md, "In-app updates". -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Hands a downloaded, verified update to Android's installer (PackageInstaller session). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <!-- The installer's result for an update session. Reached only by our own explicit PendingIntent. -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

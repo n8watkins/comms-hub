@@ -32,10 +32,12 @@
     <string name="status_connected">Ready for calls on %1$s</string>
     <string name="status_connected_no_number">Ready for incoming calls. No business number is set for calling out.</string>
     <string name="status_ready_hint">Calls ring even when the app is closed.</string>
+    <string name="status_ready_hint_background">Connected in the background. Push is the backup.</string>
+    <string name="status_ready_hint_background_no_push">Connected in the background. Push is not set up, so calls ring only while this connection is up.</string>
     <string name="status_no_push">Calls will not ring when the app is closed. Push is not set up on this phone.</string>
     <string name="status_notifications_off">Calls cannot ring. Notifications are turned off for this app.</string>
     <string name="status_offline">Offline: %1$s</string>
-        <string name="status_retry">Retry</string>
+    <string name="status_retry">Retry</string>
 
     <!-- Home -->
     <string name="home_dial_hint">Enter a number</string>
@@ -53,6 +55,8 @@
     <string name="setup_section_calls">Ringing and calls</string>
     <string name="setup_section_account">Account</string>
     <string name="setup_intro">Your business calls ring here first. Android must allow each of these, or a call can be missed and go to the receptionist.</string>
+    <string name="setup_stay_connected_title">Stay connected in the background</string>
+    <string name="setup_stay_connected_body">Calls ring at once over a quiet connection. When it is off, calls still ring through push.</string>
     <string name="setup_allow">Allow</string>
     <string name="setup_open_settings">Open settings</string>
     <string name="setup_done">Allowed</string>
@@ -104,6 +108,39 @@
     <string name="call_route_headset">Wired headset</string>
     <string name="call_route_bluetooth">Bluetooth</string>
     <string name="call_route_selected">Selected</string>
+    <string name="call_from_business_line">From your business number</string>
+
+    <!-- Outgoing calls that did not go through: a short title, then one sentence -->
+    <string name="call_failure_no_answer">No answer</string>
+    <string name="call_failure_busy">Busy</string>
+    <string name="call_failure_declined">Call declined</string>
+    <string name="call_failure_declined_detail">The other phone turned the call down.</string>
+    <string name="call_failure_invalid_number">Number not in service</string>
+    <string name="call_failure_invalid_number_detail">Check the number and try again.</string>
+    <string name="call_failure_not_allowed">Call not allowed</string>
+    <string name="call_failure_not_allowed_detail">Telnyx turned it down: the number is outside the allowed places, or today\'s spending cap was reached.</string>
+    <string name="call_failure_no_funds">Out of funds</string>
+    <string name="call_failure_no_funds_detail">The Telnyx balance is too low to place calls. Add funds in the Telnyx portal.</string>
+    <string name="call_failure_refused">Can\'t call this number</string>
+    <string name="call_failure_connection_lost">Connection lost</string>
+    <string name="call_failure_connection_lost_detail">The internet connection dropped during the call.</string>
+    <string name="call_failure_failed_detail">The call could not be connected. Try again in a minute.</string>
+
+    <!-- Why a call was not started (dial pad, call back, contacts) -->
+    <string name="dial_refused_invalid">That doesn\'t look like a phone number.</string>
+    <string name="dial_refused_star_code">Star and pound codes can\'t be dialed from the business number.</string>
+    <string name="dial_refused_service_code">Service numbers like 411 can\'t be called from the business number. Use your phone\'s own dialer.</string>
+    <string name="dial_refused_international">Only US and Canada numbers can be called from the business number.</string>
+    <string name="dial_refused_outside_us_ca">That number is in the Caribbean or a US territory, which is billed like an international call. Only US and Canada numbers can be called.</string>
+    <string name="dial_refused_premium">That is a premium or special-rate number, so the business number won\'t call it.</string>
+    <string name="dial_refused_emergency">Emergency numbers are never called through the business number. Use your phone\'s own dialer.</string>
+    <string name="dial_problem_no_network">No internet connection. Connect to Wi-Fi or mobile data and try again.</string>
+    <string name="dial_problem_not_connected">Couldn\'t connect to Telnyx. Try again in a moment.</string>
+    <string name="dial_problem_in_call">You\'re already on a call.</string>
+    <string name="dial_problem_no_business_number">The server has no business number to call from yet.</string>
+    <string name="dial_problem_no_microphone">Calls need the microphone. Allow it in Settings.</string>
+    <string name="dial_problem_could_not_start">The call could not be started. Try again.</string>
+    <string name="dial_emergency_handoff">Opening your phone\'s dialer for %1$s</string>
 
     <!-- Notifications -->
     <string name="channel_incoming_name">Incoming calls</string>
@@ -112,7 +149,105 @@
     <string name="channel_ongoing_description">Shows the call in progress.</string>
     <string name="channel_missed_name">Missed calls</string>
     <string name="channel_missed_description">Calls to your business number that you did not answer.</string>
+    <string name="channel_connection_name">Background connection</string>
+    <string name="channel_connection_description">A quiet notice that the app stays connected for calls. Never makes a sound.</string>
+    <string name="notification_connection_title">Ready for calls</string>
+    <string name="notification_connection_text">Connected in the background</string>
     <string name="notification_incoming_text">Business line</string>
     <string name="notification_missed_title">Missed call</string>
     <string name="action_call_back">Call back</string>
+
+    <!-- Call history -->
+    <string name="history_title">Recent calls</string>
+    <string name="history_open">Recent calls</string>
+    <string name="history_empty_title">No calls yet</string>
+    <string name="history_empty_body">Calls to your business number show up here, with voicemails and the receptionist\'s summaries.</string>
+    <string name="history_loading">Loading calls…</string>
+    <string name="history_retry">Try again</string>
+    <string name="history_load_more">Load more</string>
+    <string name="history_error_offline">No internet connection.</string>
+    <string name="history_error_unreachable">Cannot reach the Comms Hub server. Try again in a minute.</string>
+    <string name="history_error_other">The calls could not be loaded.</string>
+    <string name="history_saved_banner">Showing your last list. %1$s</string>
+    <string name="history_more_failed">More calls could not be loaded.</string>
+    <string name="history_new">New</string>
+    <string name="history_has_recording">Has a recording</string>
+    <string name="history_spam">Possible spam</string>
+    <string name="history_yesterday">Yesterday</string>
+    <string name="outcome_answered">Answered</string>
+    <string name="outcome_missed">Missed</string>
+    <string name="outcome_voicemail">Voicemail</string>
+    <string name="outcome_receptionist">Handled by the receptionist</string>
+    <string name="outcome_blocked">Blocked</string>
+    <string name="outcome_outgoing">You called</string>
+    <string name="outcome_other">Call</string>
+    <string name="detail_title">Call</string>
+    <string name="detail_loading">Loading the call…</string>
+    <string name="detail_summary">Summary</string>
+    <string name="detail_next_step">Next step</string>
+    <string name="detail_details">Details</string>
+    <string name="detail_voicemail">Voicemail</string>
+    <string name="detail_transcript">Conversation</string>
+    <string name="detail_speaker_receptionist">Receptionist</string>
+    <string name="detail_speaker_caller">Caller</string>
+    <string name="detail_speaker_other">Other</string>
+    <string name="detail_recording">Recording</string>
+    <string name="detail_audio_saving">The recording is still being saved. Check again in a minute.</string>
+    <string name="detail_audio_failed">The recording could not be played.</string>
+    <string name="detail_audio_call">Playback is off while a call is on.</string>
+    <string name="detail_play">Play</string>
+    <string name="detail_pause">Pause</string>
+    <string name="detail_seek">Position in the recording</string>
+    <string name="detail_route_speaker">Speaker</string>
+    <string name="detail_route_earpiece">Earpiece</string>
+    <string name="detail_route_to_earpiece">Play through the earpiece</string>
+    <string name="detail_route_to_speaker">Play through the speaker</string>
+    <string name="detail_call_back">Call back</string>
+    <string name="voicemail_open">Voicemail</string>
+    <string name="voicemail_title">Voicemail</string>
+    <string name="voicemail_empty_title">No voicemail</string>
+    <string name="voicemail_empty_body">Messages callers leave on your business number show up here, with their words when there are some.</string>
+    <string name="voicemail_no_transcript">No transcript</string>
+    <string name="voicemail_mark_heard">Mark heard</string>
+    <string name="contacts_open">Contacts</string>
+    <string name="contacts_title">Contacts</string>
+    <string name="contacts_search">Search contacts</string>
+    <string name="contacts_search_clear">Clear search</string>
+    <string name="contacts_loading">Loading contacts…</string>
+    <string name="contacts_empty_title">No contacts</string>
+    <string name="contacts_empty_body">Your Google contacts show up here once Google is connected in the Hub.</string>
+    <string name="contacts_no_match">No contact matches</string>
+    <string name="contacts_cut">Showing %1$d of %2$d. Search to narrow the list.</string>
+    <string name="contacts_personal">Personal</string>
+
+    <!-- Bottom navigation, filters and the restyled lists -->
+    <string name="tab_calls">Calls</string>
+    <string name="tab_keypad">Keypad</string>
+    <string name="tab_voicemail">Voicemail</string>
+    <string name="tab_contacts">Contacts</string>
+    <string name="filter_all">All</string>
+    <string name="filter_missed">Missed</string>
+    <string name="filter_voicemail">Voicemail</string>
+    <string name="filter_empty_missed">No missed calls</string>
+    <string name="filter_empty_voicemail">No voicemails</string>
+    <string name="history_today">Today</string>
+    <string name="call_number_action">Call %1$s</string>
+    <string name="keypad_from_business">From your business number</string>
+    <string name="keypad_from_business_number">From your business number, %1$s</string>
+    <string name="setup_version">Version %1$s (%2$d)</string>
+    <string name="direction_incoming">Incoming</string>
+    <string name="direction_outgoing">Outgoing</string>
+    <string name="contact_title">Contact</string>
+    <string name="contact_loading">Loading the contact…</string>
+    <string name="contact_numbers">Numbers</string>
+    <string name="contact_blocked">Blocked</string>
+    <string name="contact_call">Call %1$s</string>
+    <string name="contact_recent_calls">Recent calls</string>
+    <string name="block_block">Block</string>
+    <string name="block_unblock">Unblock</string>
+    <string name="block_cancel">Cancel</string>
+    <string name="block_confirm_title">Block %1$s?</string>
+    <string name="block_confirm_body">Calls from this number are rejected without ringing. You can unblock it here or in the Hub at any time.</string>
+    <string name="block_failed">Nothing was changed. %1$s</string>
+    <string name="detail_length">%1$s long</string>
 </resources>

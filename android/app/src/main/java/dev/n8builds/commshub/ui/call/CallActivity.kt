@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,8 +24,11 @@ import dev.n8builds.commshub.CommsHubApp
 import dev.n8builds.commshub.call.AudioRoute
 import dev.n8builds.commshub.call.CallPhase
 import dev.n8builds.commshub.call.CallSession
+import dev.n8builds.commshub.call.TestRingState
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -34,8 +38,19 @@ import kotlinx.coroutines.launch
  */
 class CallActivity : ComponentActivity() {
 
-    private val controller get() = (application as CommsHubApp).graph.callController
+    private val graph get() = (application as CommsHubApp).graph
+    private val controller get() = graph.callController
     private var proximityLock: PowerManager.WakeLock? = null
+
+    /** The call to show: the real one, or the made-up caller of the Settings "Test ring". */
+    private val shown: Flow<CallSession?> by lazy {
+        combine(controller.state, graph.testRing.state) { call, test ->
+            call ?: graph.testRing.fakeCall.takeIf { test == TestRingState.Ringing }
+        }
+    }
+
+    private val isTestRing: Boolean
+        get() = controller.state.value == null && graph.testRing.state.value == TestRingState.Ringing
 
     private val micThenAnswer = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // Answer even without the microphone: the user can still hear the caller and
@@ -49,7 +64,7 @@ class CallActivity : ComponentActivity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
 
-        if (controller.state.value == null) {
+        if (controller.state.value == null && !isTestRing) {
             finishAndRemoveTask()
             return
         }
@@ -57,7 +72,7 @@ class CallActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                controller.state.collect { call ->
+                shown.collect { call ->
                     updateProximityLock(call)
                     if (call == null) finishAndRemoveTask()
                 }
@@ -66,7 +81,7 @@ class CallActivity : ComponentActivity() {
 
         setContent {
             CommsHubTheme {
-                val call by controller.state.collectAsStateWithLifecycle()
+                val call by shown.collectAsStateWithLifecycle(initialValue = controller.state.value ?: graph.testRing.fakeCall)
                 var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
                 val active = call?.phase == CallPhase.Active
                 LaunchedEffect(active) {
@@ -80,7 +95,7 @@ class CallActivity : ComponentActivity() {
                         call = current,
                         nowMillis = now,
                         onAnswer = ::answerWithMicrophone,
-                        onDecline = controller::decline,
+                        onDecline = ::decline,
                         onHangUp = controller::hangUp,
                         onMute = controller::setMuted,
                         onToggleSpeaker = controller::toggleSpeaker,
@@ -106,7 +121,28 @@ class CallActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_ANSWER, false) == true) answerWithMicrophone()
     }
 
+    /** Volume keys while ringing quiet the ringtone and vibration, as in the system phone app. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val volumeKey = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
+        val ringing = controller.state.value?.isRinging == true || isTestRing
+        if (volumeKey && ringing && graph.ringing.playing.value != null) {
+            graph.ringing.silence()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun decline() {
+        if (isTestRing) graph.testRing.stop() else controller.decline()
+    }
+
     private fun answerWithMicrophone() {
+        if (isTestRing) {
+            // The test caller does not exist: answering just ends the test.
+            graph.testRing.stop()
+            return
+        }
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) controller.answer() else micThenAnswer.launch(Manifest.permission.RECORD_AUDIO)

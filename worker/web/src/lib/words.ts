@@ -42,6 +42,8 @@ export function kindLabel(kind: CallKind, assistant: string): string {
       return "Missed";
     case "blocked":
       return "Blocked";
+    case "outgoing":
+      return "You called";
   }
 }
 
@@ -106,5 +108,44 @@ export function whyWords(call: Pick<CallDetail, "fallbackReason" | "route" | "sc
   if (call.kind === "blocked") reasons.push("The number is on your block list, so the call was declined without being answered.");
   if (call.endedBy === "assistant_ended_early") reasons.push(`${name} ended the call early.`);
   if (call.kind === "missed") reasons.push("The caller hung up without leaving a message.");
+  if (call.kind === "outgoing") {
+    const words = outgoingResultWords((call as { outgoingResult?: string | null }).outgoingResult ?? null);
+    if (words) reasons.push(words);
+  }
   return reasons.join(" ");
+}
+
+/** How a call the owner placed ended, in the same words as the Android app (CallFailureText); "" when it connected. */
+export function outgoingResultWords(result: string | null): string {
+  switch (result) {
+    case "no_answer":
+      return "Nobody answered.";
+    case "busy":
+      return "The line was busy.";
+    case "declined":
+      return "The call was declined.";
+    case "invalid_number":
+    case "refused:invalid":
+      return "That number is not in service.";
+    case "not_allowed":
+      return "Telnyx did not allow the call: the number is outside the allowed places, or the daily spending cap was reached.";
+    case "no_funds":
+      return "The Telnyx balance is too low to place calls. Add funds in the Telnyx portal.";
+    case "failed":
+      return "The call could not be placed.";
+    case "cancelled":
+      return "You hung up before it was answered.";
+    case "refused:emergency":
+      return "Emergency numbers are not called through the business line.";
+    case "refused:international":
+      return "Calls outside the US and Canada are off.";
+    case "refused:outside_us_ca":
+      return "That number is in the Caribbean or a US territory, billed like an international call, so it was not called.";
+    case "refused:premium":
+      return "That is a premium or special-rate number, so it was not called.";
+    case "refused:service_code":
+      return "Service codes like 411 are not called through the business line.";
+    default:
+      return "";
+  }
 }

@@ -28,6 +28,10 @@ data class CallSession(
     /** Wall-clock time the media connected, for the call timer. */
     val connectedAtMillis: Long? = null,
     val endedAtMillis: Long? = null,
+    /** Wall-clock time an outgoing call was started, to ask the server how it ended. */
+    val startedAtMillis: Long? = null,
+    /** Why an outgoing call did not connect or dropped, once ended; null for a normal end. */
+    val failure: CallFailure? = null,
 ) {
     val isIncoming: Boolean get() = direction == CallDirection.INCOMING
     val isRinging: Boolean get() = phase == CallPhase.Ringing
@@ -44,7 +48,7 @@ data class CallSession(
     /** Never print push metadata: it carries routing data the logs do not need. */
     override fun toString(): String =
         "CallSession(localId=$localId, direction=$direction, phase=$phase, " +
-            "telnyxCallId=$telnyxCallId, muted=$muted)"
+            "telnyxCallId=$telnyxCallId, muted=$muted, failure=$failure)"
 }
 
 enum class CallDirection { INCOMING, OUTGOING }
@@ -115,10 +119,17 @@ sealed interface CallEvent {
         val callerNumber: String?,
     ) : CallEvent
 
+    /**
+     * A push announced the call that is already here (it came first by socket): keep the push
+     * id and metadata, so cleanup pushes match and a decline can still go through push.
+     */
+    data class PushJoined(val pushCallId: String, val pushMetadata: String) : CallEvent
+
     data class OutgoingStarted(
         val localId: String,
         val telnyxCallId: String,
         val number: String,
+        val nowMillis: Long = 0,
     ) : CallEvent
 
     data object RemoteRinging : CallEvent
@@ -144,7 +155,15 @@ sealed interface CallEvent {
         val reason: EndReason,
         val nowMillis: Long,
         val callId: String? = null,
+        /** Why an outgoing call failed, as far as the SIP answer tells. Ignored for incoming calls. */
+        val failure: CallFailure? = null,
     ) : CallEvent
+
+    /**
+     * The server said how an outgoing call that did not connect ended (`GET /api/calling/outgoing`).
+     * Replaces the first guess from the SIP answer.
+     */
+    data class FailureExplained(val localId: String, val failure: CallFailure) : CallEvent
 
     /** The "call ended" screen has been shown long enough; forget the call. */
     data object Cleared : CallEvent
@@ -180,6 +199,11 @@ object CallReducer {
             else -> state
         }
 
+        is CallEvent.PushJoined -> state?.takeIf { it.isIncoming && !it.isEnded }?.copy(
+            pushCallId = state.pushCallId ?: event.pushCallId,
+            pushMetadata = state.pushMetadata ?: event.pushMetadata,
+        ) ?: state
+
         is CallEvent.OutgoingStarted -> state ?: CallSession(
             localId = event.localId,
             direction = CallDirection.OUTGOING,
@@ -187,6 +211,7 @@ object CallReducer {
             remoteName = null,
             phase = CallPhase.Dialing,
             telnyxCallId = event.telnyxCallId,
+            startedAtMillis = event.nowMillis,
         )
 
         CallEvent.RemoteRinging -> state?.takeIf { it.phase == CallPhase.Dialing }
@@ -214,7 +239,15 @@ object CallReducer {
             ?.copy(
                 phase = CallPhase.Ended(endReasonFor(state, event.reason)),
                 endedAtMillis = event.nowMillis,
+                failure = if (state.isIncoming || event.reason == EndReason.HUNG_UP_HERE) null else event.failure,
             ) ?: state
+
+        // Only for the same call, only an outgoing call that never connected: once a call was answered,
+        // the server's outcome is "connected" and says nothing about how it ended.
+        is CallEvent.FailureExplained -> state?.takeIf {
+            it.localId == event.localId && it.isEnded && !it.isIncoming && it.connectedAtMillis == null &&
+                (it.phase as CallPhase.Ended).reason != EndReason.HUNG_UP_HERE
+        }?.copy(failure = event.failure) ?: state
 
         CallEvent.Cleared -> if (state?.isEnded == true) null else state
     }

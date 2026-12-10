@@ -106,8 +106,8 @@ android {
         applicationId = appId
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 7
+        versionName = "0.1.6"
 
         // Phones only: the calling engine ships one native library per chip type, and the two
         // emulator ones (x86, x86_64) would make the app file about twice as large.
@@ -124,6 +124,27 @@ android {
         resValue("string", "project_id", firebase.projectId)
         resValue("string", "gcm_defaultSenderId", firebase.senderId)
         resValue("string", "google_storage_bucket", firebase.storageBucket)
+    }
+
+    /**
+     * How the app reaches the phone. Both flavors keep the same application id and signing, so a
+     * `direct` build installs over the debug build the owner already has.
+     *
+     * - `direct`: installed from an APK file. Has the in-app updater (`src/direct`) and the
+     *   REQUEST_INSTALL_PACKAGES permission.
+     * - `store`: for Google Play, which forbids an app updating itself. The updater code and the
+     *   permission are absent: `src/store` holds a no-op with the same names.
+     *
+     * See android/README.md, "In-app updates".
+     */
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+        }
+        create("store") {
+            dimension = "distribution"
+        }
     }
 
     buildTypes {
@@ -155,10 +176,16 @@ android {
         // targetSdk stays at 36 until the app has been tried on an Android 17 phone;
         // raising it opts in to behavior changes that need a device test.
         disable += "OldTargetApi"
+        // Phones only on purpose (see abiFilters): the app is not meant for ChromeOS or x86.
+        disable += "ChromeOsAbiSupport"
     }
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric needs the app's resources for the screenshot tests.
+        unitTests.isIncludeAndroidResources = true
+        // The screenshot tests write their PNGs (app/build/screenshots); nothing is compared.
+        unitTests.all { it.systemProperty("roborazzi.test.record", "true") }
     }
 
     packaging {
@@ -188,6 +215,8 @@ dependencies {
     implementation(libs.googleid)
 
     debugImplementation(libs.compose.ui.tooling)
+    // Screenshot tests (Robolectric + Roborazzi) need the empty test activity in the debug manifest.
+    debugImplementation(libs.compose.ui.test.manifest)
 
     constraints {
         // The Telnyx SDK pulls appcompat 1.2.0, which brings fragment 1.1.0. That version
@@ -199,4 +228,9 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 }

@@ -251,6 +251,8 @@ android {
         // Native libraries are stored compressed in the APK and unpacked on install, which makes
         // the download smaller and the installed app bigger (see android/README.md).
         jniLibs.useLegacyPackaging = true
+        // The same for the code: compressed in the APK, read once at install.
+        dex.useLegacyPackaging = true
         resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/AL2.0", "META-INF/LGPL2.1")
     }
 }

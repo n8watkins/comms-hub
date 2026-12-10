@@ -77,16 +77,46 @@ The versions are pinned in `gradle/libs.versions.toml`: Android Gradle Plugin 9.
 The build for the phone is `directRelease`: shrunk by R8, with unused resources removed, and signed with the app's own release key.
 Android installs an update only when it is signed with the same key as the installed app, so every build the phone gets from now on must be signed with this key.
 
-| | debug (`app-direct-debug.apk`) | release (`app-direct-release.apk`) |
+| Release APK (`app-direct-release.apk`) | before | after |
 | --- | --- | --- |
-| Whole APK | 98.5 MB | 24.5 MB |
-| Code (dex) | 73.2 MB in 17 files | 3.7 MB in 1 file |
-| Native, arm64-v8a | 11.6 MB | 11.6 MB |
-| Native, armeabi-v7a | 7.2 MB | 7.2 MB |
-| Resources | 1.7 MB | 0.6 MB |
+| Whole APK | 24.5 MB | 8.2 MB |
+| Native, arm64-v8a | 11.6 MB (stored) | 5.9 MB (compressed) |
+| Native, armeabi-v7a | 7.2 MB | not shipped |
+| Code (dex), one file | 3.7 MB (stored) | 1.8 MB (compressed) |
+| Resources (`resources.arsc` and `res/`) | 0.6 MB | 0.3 MB |
 
-Measured on version 0.1.2 with `unzip -lv` (bytes as stored in the APK).
-The calling engine's native library is now most of the file; it is already stripped, and it is stored uncompressed so Android can load it straight from the APK.
+Measured on version 0.1.2 with `unzip -lv` (sizes as stored in the APK, in decimal megabytes).
+The calling engine's native library is most of the file; it is already stripped, so compression is the only thing left to take from it.
+Each change, in the order measured:
+
+| Change | Release APK after it |
+| --- | --- |
+| Starting point | 24.46 MB |
+| arm64-v8a only (drops armeabi-v7a) | 16.86 MB |
+| Compressed native libraries (`jniLibs.useLegacyPackaging = true`) | 10.52 MB |
+| English resources only (`androidResources.localeFilters`) | 10.19 MB |
+| Compressed code (`dex.useLegacyPackaging = true`) | 8.18 MB |
+
+What each one means:
+
+- **arm64-v8a only.**
+  Every phone sold since about 2018 runs 64-bit code, including the owner's, so the 32-bit library is dead weight for him.
+  A phone that is 32-bit only (an old one) cannot install the release APK, and Android says so at install time.
+  Debug builds also keep armeabi-v7a, so they run on the same phones as before; x86 and x86_64 were never included.
+- **Compressed native libraries.**
+  Uncompressed libraries let Android map them straight out of the APK without a second copy, which makes the installed app smaller but the download twice as large.
+  Compressed, Android unpacks them at install, so the installed app takes about 12 MB more storage (the unpacked engine) and installing takes slightly longer.
+  Startup is not slower, because the unpacked file is loaded like any other.
+  Because the app is downloaded every update, the download is what matters here.
+- **English resources only.**
+  The libraries ship about 90 translations of their own strings; the app itself is English only.
+  Add a language to `localeFilters` if the app ever gets a translation.
+- **Compressed code.**
+  Android 9 and later can run code stored uncompressed; compressing it saves about 2 MB of download and costs a little install time (the installer unpacks it once before compiling it).
+- **Not done:** weakening the R8 rules (they are untouched, so the shrunk code is the same as before); removing `kotlin_builtins`, license files and the OkHttp public-suffix list (about 0.07 MB together, not worth any risk); density filtering (the app has only vector and adaptive icons, and densities in `res/` are tiny).
+
+Debug builds got smaller as a side effect (the code is compressed there too).
+This has been measured on file sizes only; the smaller build has not been installed on a phone.
 
 ### The release key
 

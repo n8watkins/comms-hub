@@ -142,9 +142,12 @@ android {
         versionName = "0.1.2"
 
         // Phones only: the calling engine ships one native library per chip type, and the two
-        // emulator ones (x86, x86_64) would make the app file about twice as large.
+        // emulator ones (x86, x86_64) would make the app file about twice as large. Release
+        // builds are for 64-bit ARM phones (every phone sold since about 2018, and the owner's),
+        // because armeabi-v7a would add about 7.5 MB to every download; debug builds also keep
+        // armeabi-v7a (see buildTypes).
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += "arm64-v8a"
         }
 
         buildConfigField("boolean", "PUSH_CONFIGURED", pushConfigured.toString())
@@ -192,6 +195,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            ndk {
+                abiFilters += "armeabi-v7a"
+            }
+        }
         release {
             // R8 shrinks and obfuscates the code; the resource shrinker then drops what no kept
             // code references. Every keep rule is explained in proguard-rules.pro. The mapping
@@ -233,7 +241,18 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    // The app is English only; libraries ship about 90 translations of their own strings
+    // (permission dialogs, Play services, Compose), which would only go unused.
+    androidResources {
+        localeFilters += "en"
+    }
+
     packaging {
+        // Native libraries are stored compressed in the APK and unpacked on install, which makes
+        // the download smaller and the installed app bigger (see android/README.md).
+        jniLibs.useLegacyPackaging = true
+        // The same for the code: compressed in the APK, read once at install.
+        dex.useLegacyPackaging = true
         resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/AL2.0", "META-INF/LGPL2.1")
     }
 }

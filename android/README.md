@@ -33,6 +33,68 @@ There is no texting of any kind.
 - **Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
   Blocking asks first; the number changes on screen only after the server accepted it.
 
+## Ringing
+
+The app rings by itself, like the system phone app, instead of leaving the sound to the incoming-call notification.
+
+- While an incoming call rings, `RingingController` (`call/RingingController.kt`) plays the chosen ringtone in a loop and vibrates one second on, one second off.
+- It stops both the moment the call stops ringing, whatever stopped it: Answer or Decline here, a headset or car kit answering through Telecom, the caller hanging up, a "Missed call!" or "Answered Elsewhere" push, a failure.
+- It follows the phone's settings (`call/RingPolicy.kt`): ringer on rings, and vibrates when "vibrate while ringing" is on; vibrate mode only vibrates; silent mode stays quiet.
+- Do Not Disturb stays quiet unless it lets calls from anyone through, because the app cannot tell whether a caller is a contact without the contacts permission.
+- Changing the ringer switch or Do Not Disturb while it rings takes effect at once, and a volume key on the call screen quiets the current call.
+- The ringtone plays through Android's `Ringtone` with ringtone audio attributes, so the ring volume applies; the vibration uses the ringtone vibration usage, so the phone's ring vibration strength applies.
+- Neither takes audio focus or changes the audio mode, and both end with the process, since the player and the vibration belong to it.
+- The incoming-call notification (channel `incoming_calls_v2`, "Incoming calls") is silent and does not vibrate; it only shows the call and opens the full-screen call screen.
+  The old channel `incoming_calls_v1`, which carried the ringtone, is deleted at start, because a channel's sound cannot change once it exists.
+
+Why: on the owner's phone, calls only vibrated, with the ringer on.
+What the code showed:
+
+- Telnyx SDK 3.8.3 runs `TelnyxClient.playRingtone` for every incoming invite before the app hears of it, even with no ringtone configured: it sets the audio mode to `MODE_RINGTONE` and turns the speakerphone on.
+- Every answer, hang-up or decline in the SDK (`stopMediaPlayer`) sets `MODE_IN_COMMUNICATION`, and nothing resets it after the call.
+  With the background connection the process keeps running, so the phone counts as "in a call" from the first call on.
+  Android then replaces notification sounds with a short in-call beep and skips their vibration (`isInCall()` in `NotificationAttentionHelper`), for every app.
+- A notification's sound is also dropped, while its vibration still plays, when another app holds exclusive audio focus, when the stream reads as muted, and with Android 15+ "notification cooldown" set to vibrate only while the phone is unlocked.
+  A ringer the app owns depends on none of these.
+- Which of these silenced the owner's phone is not proven without the phone; the vibration he felt fits these cases better than the in-call one, which also skips vibration.
+
+So `AppAudioMode` gives back the app's audio mode and speakerphone requests right after an invite that will ring, when a call ends and when it is cleared; Telecom keeps its own for a call in progress.
+
+The ringtone choice: Settings, "Ringtone", opens Android's ringtone picker (ringtones, with "Default" offered).
+The choice is kept in the plain settings file (`data/RingtoneSetting.kt`); "Default" follows the phone's own default ringtone when that changes.
+If the chosen sound can no longer be opened (deleted, or its app removed), the phone's default plays and Settings shows the default.
+
+"Test ring" in Settings counts down five seconds, so the phone can be locked first, then rings for eight seconds exactly as a call does (the ringtone, the vibration and the incoming notification with its full-screen call screen), with "Test caller".
+It never touches Telnyx or Telecom and places no call; Answer, Decline and Stop end it, and a real call takes over at once.
+
+### The full-screen call screen on a locked phone
+
+The chain, checked in the code:
+
+1. `USE_FULL_SCREEN_INTENT` is declared; on Android 14+ an app installed outside Play gets it at install, and Settings shows a "Full-screen calls" row when it is off (`NotificationManager.canUseFullScreenIntent`).
+2. The notification is on a high-importance channel, `CATEGORY_CALL`, `PRIORITY_MAX`, `CallStyle.forIncomingCall`, with `setFullScreenIntent(..., true)`; it is not marked silent (a silent `NotificationCompat` notification joins a non-alerting group, which would also stop the full-screen screen).
+3. Both arrival paths post it: a push through `CallService`, a socket invite through `CallService` or, when Android refuses the service from the background, through the same notification posted directly.
+4. `CallActivity` has `showWhenLocked` and `turnScreenOn` in the manifest and in code, and answering does not ask to unlock.
+
+Android shows a banner instead of the full screen when the phone is in use (screen on and unlocked); that is by design.
+Settings on the phone that also turn it into a banner: "Full screen notifications" (Apps, Comms Hub) switched off, the "Incoming calls" notification category set to silent or its pop-up switched off, and a Do Not Disturb schedule that hides full-screen notifications.
+
+### The "Ready for calls" notification
+
+Android requires a notification for as long as the background connection's foreground service runs, and an app cannot hide it by itself.
+The owner can: Settings, "Hide the connected notification" opens that one notification category ("Background connection") in Android's settings, where it can be switched off.
+The service keeps running and calls still ring; Android lists the app under its active apps instead.
+The notification itself is as quiet as Android allows: a minimized channel, no sound, vibration, light or badge, collapsed, secret on the lock screen, not bridged to a watch, and shown only after Android's 10-second foreground delay.
+Android raises a foreground service's minimized channel to low importance the first time it shows, which is why it is visible at all.
+
+Sources:
+
+- [Notification runtime permission, Exemptions](https://developer.android.com/develop/ui/views/notifications/notification-permission): "if the user denies the notification permission, they still see notices related to foreground services in the Task Manager but don't see them in the notification drawer".
+- [Time-sensitive notifications](https://developer.android.com/develop/ui/views/notifications/time-sensitive): with a full-screen intent, "the system UI displays a heads-up notification instead while the user actively uses the device".
+- [Full-screen intent limits](https://source.android.com/docs/core/permissions/fsi-limits): on Android 14 `USE_FULL_SCREEN_INTENT` is enabled by default for installed apps, and Google Play revokes it for apps without calling or alarm features.
+- [AOSP `NotificationAttentionHelper`](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/notification/NotificationAttentionHelper.java): `isInCall()` is true in `MODE_IN_COMMUNICATION`, and then notification sounds become the in-call beep and vibration is skipped.
+- AOSP `NotificationManagerService`, change "Bump the importance of foreground service notis" and its follow-up: a minimized foreground-service channel is raised to low the first time, unless the user set its importance.
+
 ## Outgoing calls
 
 The dial pad, Call back and (later) the contacts list all start a call through one function, `rememberStartCall` in `ui/dialer/StartCall.kt`.
@@ -165,7 +227,7 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | `AppGraph`, `CommsHubApp` | The objects for the whole process and the connection policy (below). No DI framework: the graph is small and explicit. |
 | `telnyx` | `TelnyxSession` wraps the one `TelnyxClient`: connect, status for the status line, call events, and decline-from-push. `RegistrationStatus` and `TelnyxErrors` turn SDK errors into plain sentences. The home status line is `HomeStatusResolver` (ui/home): "ready" means the phone will ring (by push, or over the background connection while it is logged in), not that the socket is up. |
 | `connection` | `StayConnectedService` (the quiet foreground service that keeps the app running so the socket stays up while the app is closed), `StartAtBootReceiver` (starts it after a restart or an update), and `ConnectionPolicy.kt` (when the service runs and the socket is wanted, the retry backoff, the token refresh timing). |
-| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `IncomingPushRouting` (the duplicate-call guard), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing, missed-call and background-connection notifications), `CallActionReceiver` (Decline and Hang up from the notification). |
+| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `IncomingPushRouting` (the duplicate-call guard), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing, missed-call and background-connection notifications), `CallActionReceiver` (Decline and Hang up from the notification), `RingingController` and `RingPolicy` (the app's ringer), `AndroidRinger.kt` (the ringtone, vibration, ringer settings and audio mode on the phone), `TestRing` (Settings, "Test ring"). |
 | `push` | `CommsHubMessagingService` (FCM), `PushMessageParser`, `FirebasePushTokens`. |
 | `auth` | `GoogleSignIn` (Credential Manager) and `SignInProblem` (what the sign-in screen explains). |
 | `hub` | `HubApi` and `HttpHubApi` (the Worker's sign-in, calling token, session and sign-out routes) and `CallingTokens` (Telnyx login tokens, cached until shortly before expiry). |
@@ -192,7 +254,8 @@ Settings has the switch "Stay connected in the background", on by default.
 What happens while it is on:
 
 1. `StayConnectedService` runs as a foreground service with a quiet notification, "Ready for calls", on its own channel ("Background connection").
-   The channel is minimized (`IMPORTANCE_MIN`): no status bar icon, no sound, no vibration, no badge, hidden on the lock screen; tapping it opens the app.
+   The channel is minimized (`IMPORTANCE_MIN`): no sound, no vibration, no badge, hidden on the lock screen; tapping it opens the app.
+   The owner can switch the channel off and stay connected (see "Ringing", "The Ready for calls notification").
 2. The service holds no socket of its own.
    It only tells `AppGraph` that the socket may stay up while the app is closed; `TelnyxSession` keeps its one login, as when the app is on screen.
 3. Push stays registered (the FCM token goes with every login), so when Android stops the service, or the socket is down, the next call still comes as a push.
@@ -247,7 +310,7 @@ Changed:
 
 - One `CallController` and a pure reducer replace the sample's separate repository and manager, so every transition is unit tested.
 - The service calls `startForeground` at once with a phone-call type, as Android requires after `startForegroundService`; the sample did not.
-- Ringing uses the notification channel's ringtone with `FLAG_INSISTENT`, so silent and vibrate mode and Do Not Disturb apply; the SDK plays no ringtone of its own.
+- The app plays the ringtone and the vibration itself (see "Ringing"); the SDK plays no ringtone of its own, and the audio mode it sets for an invite is given back.
 - "Missed call!" and "Answered Elsewhere" pushes are handled; the sample ignored the first and did not know the second.
 - Declining a push call uses the SDK's dedicated decline client (`createDeclinePushClient` and `connectWithDeclinePush`), also when the process was restarted.
 - Audio routing (earpiece, speaker, Bluetooth, wired headset) goes through Core-Telecom endpoints only, so Android moves the call when a headset connects or disconnects.
@@ -472,7 +535,12 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Phone locked, app in the background: a call rings with the system ringtone and fills the screen; Answer works without unlocking.
 - [ ] App swiped away from Recents: same as above.
 - [ ] Doze: screen off and unplugged for over an hour (or `adb shell dumpsys deviceidle force-idle`), then call: it rings within a few seconds.
-- [ ] Silent mode and vibrate mode: no ringtone, vibration only as the system setting says; Do Not Disturb follows its rules for calls.
+- [ ] Ringer on: the ringtone plays and the phone vibrates (if "vibrate while ringing" is on), and both stop at once on Answer, Decline and when the caller hangs up.
+- [ ] Silent mode and vibrate mode: no ringtone, vibration only in vibrate mode; Do Not Disturb stays quiet unless it lets calls from anyone through.
+- [ ] Settings, Ringtone: pick another ringtone, then Test ring: the new one plays; pick "Default": the phone's ringtone plays.
+- [ ] Settings, Test ring, lock the phone during the countdown: the call screen fills the locked screen with "Test caller", rings and vibrates, and stops after a few seconds or on Decline.
+- [ ] After a call has ended, another app's notification plays its normal sound (the phone is not left "in a call").
+- [ ] Settings, Hide the connected notification: switch off "Background connection": the notice is gone, the status line still says connected in the background, and a call still rings at once.
 - [ ] Decline from the notification while locked: ringing stops at once and the caller reaches the receptionist right away.
 - [ ] Decline from the full-screen call screen: same.
 - [ ] Caller hangs up while ringing: ringing stops and a "Missed call" notification appears, with Call back.

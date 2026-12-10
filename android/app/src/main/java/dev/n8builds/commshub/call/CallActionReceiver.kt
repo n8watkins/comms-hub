@@ -26,6 +26,11 @@ class CallActionReceiver : BroadcastReceiver() {
         val localId = intent.getStringExtra(EXTRA_LOCAL_ID)
         val current = controller.state.value
 
+        if (localId == RingingController.TEST_KEY) {
+            // Decline on the Settings "Test ring": nothing to tell Telnyx.
+            graph.testRing.stop()
+            return
+        }
         if (current != null && current.localId == localId) {
             when (intent.action) {
                 ACTION_DECLINE -> controller.decline()

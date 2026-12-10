@@ -10,8 +10,15 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import dev.n8builds.commshub.auth.GoogleSignIn
 import dev.n8builds.commshub.auth.GoogleSignInResult
 import dev.n8builds.commshub.auth.SignInProblem
+import dev.n8builds.commshub.call.AndroidRingEnvironment
+import dev.n8builds.commshub.call.AndroidRingOutputs
+import dev.n8builds.commshub.call.AppAudioMode
 import dev.n8builds.commshub.call.CallController
 import dev.n8builds.commshub.call.CallNotifications
+import dev.n8builds.commshub.call.RingingController
+import dev.n8builds.commshub.call.RingtoneChoice
+import dev.n8builds.commshub.call.TestRing
+import dev.n8builds.commshub.data.RingtoneSetting
 import dev.n8builds.commshub.connection.ConnectionPolicy
 import dev.n8builds.commshub.connection.ReconnectBackoff
 import dev.n8builds.commshub.connection.StayConnectedService
@@ -106,6 +113,11 @@ class AppGraph(private val context: Context) {
         }
     }
 
+    /** The ringtone chosen in Settings, and the app's own ringer (sound and vibration of a ringing call). */
+    val ringtones = RingtoneChoice(context, RingtoneSetting(SharedPreferencesStore(context, SETTINGS_FILE)))
+    private val ringEnvironment = AndroidRingEnvironment(context)
+    val ringing = RingingController(AndroidRingOutputs(context, ringtones), ringEnvironment::decide, scope)
+
     val callController = CallController(
         context = context,
         scope = scope,
@@ -118,6 +130,17 @@ class AppGraph(private val context: Context) {
         outgoingResults = { number, since ->
             sessionStore.load()?.let { current -> (api.outgoingResult(current, number, since) as? HubResult.Ok)?.value }
         },
+        releaseAppAudio = AppAudioMode(context)::release,
+    )
+
+    /** "Test ring" in Settings: the real ringing path with a made-up caller, no call placed. */
+    val testRing = TestRing(
+        scope = scope,
+        ringing = ringing,
+        showNotification = { call -> notifications.update(CallNotifications.ID_TEST_RING, notifications.incoming(call)) },
+        hideNotification = { notifications.cancel(CallNotifications.ID_TEST_RING) },
+        callInProgress = { callController.state.value != null },
+        callerName = context.getString(R.string.test_ring_caller),
     )
 
     private val _signedIn = MutableStateFlow(sessionStore.load() != null)
@@ -153,6 +176,14 @@ class AppGraph(private val context: Context) {
     fun start() {
         notifications.createChannels()
         network.start()
+        // The ringer follows the call: it rings while an incoming call rings, and stops on any change.
+        scope.launch {
+            callController.state.collect { call ->
+                ringing.onCall(call)
+                if (call != null) testRing.onRealCall()
+            }
+        }
+        ringEnvironment.watch(ringing::onRingerSettingsChanged)
         callController.onCallCleared = {
             disconnectIfUnwanted()
             // A call push may have woken the app; this is a chance to start holding the socket.

@@ -66,6 +66,11 @@ class CallController(
      * (`GET /api/calling/outgoing`, an outcome such as `busy`), or null when it does not know (yet).
      */
     private val outgoingResults: suspend (number: String, sinceMillis: Long) -> String? = { _, _ -> null },
+    /**
+     * Gives back the audio mode and speakerphone the Telnyx SDK takes for an invite and leaves behind
+     * after a call ([AppAudioMode]). Nothing in the app changes the audio mode before a call is answered.
+     */
+    private val releaseAppAudio: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<CallSession?>(null)
     val state: StateFlow<CallSession?> = _state.asStateFlow()
@@ -310,6 +315,10 @@ class CallController(
 
     private fun onInvite(event: SessionEvent.Invite, call: CallSession?) {
         val callId = event.callId.toString()
+        // The SDK has just set MODE_RINGTONE and turned the speakerphone on for this invite
+        // (TelnyxClient.playRingtone runs even without a ringtone). When this invite is the call that
+        // rings, give both back: before an answer the app's own ringer needs neither.
+        if (call == null || call.isEnded || call.isWaitingForInvite) releaseAppAudio()
         when {
             call == null || call.isEnded -> {
                 // The app is open and connected, so the invite came straight over the socket.
@@ -367,8 +376,11 @@ class CallController(
             }
             callId.equals(call.telnyxCallId, ignoreCase = true) -> Unit
             else -> {
-                // Already in a call: turn the second one away so it goes to the receptionist.
+                // Already in a call: turn the second one away so it goes to the receptionist. The SDK's
+                // MODE_RINGTONE is replaced by MODE_IN_COMMUNICATION again when it ends the invite; put
+                // the call's audio route back (it switched the speakerphone on for the invite).
                 endTelnyx(callId)
+                call.currentEndpoint?.let { selectEndpoint(it.id) }
             }
         }
     }
@@ -593,6 +605,9 @@ class CallController(
 
     private fun onEnded(call: CallSession) {
         answerWhenInviteArrives = false
+        // The SDK leaves MODE_IN_COMMUNICATION set after every hang-up or decline; while the app stays
+        // running, the phone would otherwise count as in a call (notification sounds become a short beep).
+        releaseAppAudio()
         // Stops a ringing notification that was shown without the call service.
         notifications.cancel(CallNotifications.ID_INCOMING)
         val reason = (call.phase as CallPhase.Ended).reason
@@ -605,6 +620,8 @@ class CallController(
             // A call that did not go through stays on screen long enough to read why.
             delay(if (notConnected || call.failure != null) FAILED_SCREEN_MS else ENDED_SCREEN_MS)
             reduce(CallEvent.Cleared)
+            // Again, for SDK calls that came after the end (a late bye or call state).
+            if (_state.value == null) releaseAppAudio()
             telecomJob?.cancel()
             telecomJob = null
             onCallCleared()

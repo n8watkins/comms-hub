@@ -18,6 +18,20 @@ Details and audio are never stored; the player is released when the call screen 
 "Call back" puts the number on the dial pad; the owner taps Call there.
 Nothing from the history is written to the log.
 
+## Voicemail, contacts and blocking
+
+Two more icons on the home screen open Voicemail and Contacts.
+There is no texting of any kind.
+
+- **Voicemail** is the call history filtered on the server (`GET /api/calls?filter=voicemail`), in the same list screen as Recent calls: who, when, length, the start of the words (when the server has them), a dot for messages not heard yet and a "Mark heard" button on those (`POST /api/calls/:id/seen`).
+  A tap opens the same call screen and the same player as Recent calls; opening a message also marks it heard.
+  Like the call list, the first page is kept encrypted on the phone (under its own key, without the words) and deleted on sign-out.
+- **Contacts** is the owner's Google contacts, read-only: `GET /api/contacts?q=` (search is done by the server) and `GET /api/contacts/:id`.
+  A contact shows its numbers (call, block or unblock each) and its latest calls, which open in the call screen.
+  Contacts are never kept on the phone.
+- **Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
+  Blocking asks first; the number changes on screen only after the server accepted it.
+
 ## Build environment
 
 The toolchain lives in user space under `~/.local/share/android/`, with no system changes:

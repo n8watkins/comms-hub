@@ -21,6 +21,7 @@ import { block, cleanNote, listBlocked, listVoicemail, normalizeNumber, sendToVo
 import type { ContactInfo } from "./history";
 import { callIdFor, toApiBooking, upcomingBookings } from "./meetings";
 import { handleCallingToken } from "./calling";
+import { DEFAULT_CONTACT_LIMIT, MAX_CONTACT_LIMIT, getContact, isContactId, listContacts } from "./contacts";
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
 import { API_SECURITY_HEADERS, apiError, json, methodNotAllowed, readJsonObject } from "./http";
@@ -252,6 +253,24 @@ async function handleBlocked(request: Request, env: ApiEnv, parts: string[]): Pr
   return notFound();
 }
 
+/** /api/contacts?q=&limit= and /api/contacts/:id: the owner's Google contacts, read-only. */
+async function handleContacts(request: Request, env: ApiEnv, parts: string[]): Promise<Response> {
+  if (request.method !== "GET") return methodNotAllowed("GET");
+  if (parts.length === 0) {
+    const url = new URL(request.url);
+    const limitText = url.searchParams.get("limit");
+    const limit = limitText === null ? DEFAULT_CONTACT_LIMIT : Number(limitText);
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_CONTACT_LIMIT) {
+      return apiError(400, "bad_limit", `The limit must be a whole number from 1 to ${MAX_CONTACT_LIMIT}.`);
+    }
+    return json(200, await listContacts(env.DB, { query: url.searchParams.get("q") ?? "", limit }));
+  }
+  const id = decodeURIComponent(parts[0] ?? "");
+  if (parts.length !== 1 || !isContactId(id)) return notFound();
+  const contact = await getContact(env.DB, id);
+  return contact ? json(200, { contact }) : notFound();
+}
+
 async function handleDevices(request: Request, env: ApiEnv, caller: Caller, parts: string[]): Promise<Response> {
   if (parts.length === 0) {
     if (request.method === "GET") {
@@ -313,6 +332,8 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return await handleBlocked(request, env, rest);
       case "voicemail-list":
         return await handleVoicemailList(request, env, rest);
+      case "contacts":
+        return await handleContacts(request, env, rest);
       case "bookings":
         return await handleBookings(request, env, deps, rest);
       case "devices":

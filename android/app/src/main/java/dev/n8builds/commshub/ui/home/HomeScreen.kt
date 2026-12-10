@@ -17,8 +17,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Voicemail
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -76,6 +78,8 @@ fun HomeScreen(
     /** The update card under the status line; empty in store builds and when there is no update. */
     updateRow: @Composable () -> Unit = {},
     onOpenCalls: () -> Unit = {},
+    onOpenVoicemail: () -> Unit = {},
+    onOpenContacts: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -84,6 +88,12 @@ fun HomeScreen(
                 actions = {
                     IconButton(onClick = onOpenCalls) {
                         Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.history_open))
+                    }
+                    IconButton(onClick = onOpenVoicemail) {
+                        Icon(Icons.Outlined.Voicemail, contentDescription = stringResource(R.string.voicemail_open))
+                    }
+                    IconButton(onClick = onOpenContacts) {
+                        Icon(Icons.Outlined.Contacts, contentDescription = stringResource(R.string.contacts_open))
                     }
                     IconButton(onClick = onOpenSetup) {
                         BadgedBox(badge = { if (setupItemsMissing > 0) Badge() }) {

@@ -76,6 +76,8 @@ fun CallDetailScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onCallBack: ((String) -> Unit)?,
+    /** Extra controls under the call-back button (the block button); empty by default. */
+    extra: @Composable () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -117,7 +119,7 @@ fun CallDetailScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 24.dp),
             ) {
-                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack)
+                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra)
             }
         }
     }
@@ -130,6 +132,7 @@ private fun DetailBody(
     playbackBlockedByCall: Boolean,
     onRecheck: () -> Unit,
     onCallBack: ((String) -> Unit)?,
+    extra: @Composable () -> Unit,
 ) {
     val item = call.item
     val locale = LocalConfiguration.current.locales[0]
@@ -166,6 +169,8 @@ private fun DetailBody(
             Text(stringResource(R.string.detail_call_back), modifier = Modifier.padding(start = 8.dp))
         }
     }
+
+    extra()
 
     when (item.audio) {
         AudioStatus.READY -> {

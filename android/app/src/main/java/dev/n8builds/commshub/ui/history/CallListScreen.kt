@@ -64,11 +64,17 @@ fun CallListScreen(
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onOpen: (CallItem) -> Unit,
+    /** The screen's title and its words for an empty list; the voicemail list passes its own. */
+    title: Int = R.string.history_title,
+    emptyTitle: Int = R.string.history_empty_title,
+    emptyBody: Int = R.string.history_empty_body,
+    /** How one row looks; null is the call row. */
+    row: (@Composable (call: CallItem, now: Instant, zone: ZoneId, locale: Locale) -> Unit)? = null,
 ) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.history_title)) },
+                title = { Text(stringResource(title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
@@ -94,9 +100,9 @@ fun CallListScreen(
                     )
                 }
                 CallListMode.Empty -> Centered {
-                    Text(stringResource(R.string.history_empty_title), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(emptyTitle), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        stringResource(R.string.history_empty_body),
+                        stringResource(emptyBody),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -107,7 +113,7 @@ fun CallListScreen(
                         Text(stringResource(R.string.history_retry))
                     }
                 }
-                CallListMode.Content -> CallRows(state, listState, onLoadMore, onRefresh, onOpen)
+                CallListMode.Content -> CallRows(state, listState, onLoadMore, onRefresh, onOpen, row)
             }
         }
     }
@@ -120,6 +126,7 @@ private fun CallRows(
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
     onOpen: (CallItem) -> Unit,
+    row: (@Composable (call: CallItem, now: Instant, zone: ZoneId, locale: Locale) -> Unit)?,
 ) {
     // The clock is read once per list, so every row of a screen agrees on "today".
     val now = remember { Instant.now() }
@@ -155,7 +162,7 @@ private fun CallRows(
             }
         }
         items(state.items, key = { it.id }) { call ->
-            CallRow(call, now, zone, locale, onClick = { onOpen(call) })
+            if (row != null) row(call, now, zone, locale) else CallRow(call, now, zone, locale, onClick = { onOpen(call) })
             HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
         }
         item(key = "footer") {

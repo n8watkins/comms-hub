@@ -1,19 +1,19 @@
 package dev.n8builds.commshub.ui.settings
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -49,12 +48,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.ui.hours.HoursFailureOf
+import dev.n8builds.commshub.ui.hours.scheduleLine
 import dev.n8builds.commshub.ui.theme.LocalCallColors
 
 /** The categories, in two groups: what calls do, then who you are and which build this is. */
@@ -64,8 +65,8 @@ private val Groups = listOf(
 )
 
 /**
- * The top of Settings: a search field, then one row per category with a live line of its state. Typing replaces the
- * categories with the matching settings; tapping one opens its category at that row.
+ * The top of Settings: a search field, then one row per category with a live line of its state, in two cards. Typing
+ * replaces the categories with the matching settings; tapping one opens its category at that row.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,18 +101,12 @@ fun SettingsListScreen(
         ) {
             SettingsSearchField(query, onQueryChange)
             if (query.isBlank()) {
-                Groups.forEach { group ->
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+                Groups.forEachIndexed { g, group ->
+                    if (g > 0) Spacer(Modifier.height(12.dp))
+                    SettingsCard {
                         group.forEachIndexed { index, category ->
-                            CategoryRow(
-                                category = category,
-                                summary = summaryFor(category, state),
-                                shape = segmentShape(index, group.size),
-                                onClick = { onOpen(category, null) },
-                            )
+                            if (index > 0) SettingsDivider()
+                            CategoryRow(category, summaryFor(category, state), onClick = { onOpen(category, null) })
                         }
                     }
                 }
@@ -148,7 +143,7 @@ private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) 
         ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(min = 56.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp).heightIn(min = 52.dp),
     )
 }
 
@@ -189,11 +184,11 @@ private fun hoursSummary(state: SettingsState): String {
         )
     if (server.takeAll) return stringResource(R.string.settings_hours_take_all)
     val now = stringResource(if (server.ringsNow) R.string.settings_hours_ringing_now else R.string.settings_hours_receptionist_now)
-    return when (val week = SettingsSummary.week(server.days)) {
-        WeekShape.None -> stringResource(R.string.settings_hours_week_none, now)
-        is WeekShape.EveryDay -> stringResource(R.string.settings_hours_week_every_day, now, SettingsSummary.shortWindow(week.window))
-        is WeekShape.Weekdays -> stringResource(R.string.settings_hours_week_weekdays, now, SettingsSummary.shortWindow(week.window))
-        is WeekShape.SomeDays -> pluralStringResource(R.plurals.settings_hours_week_days, week.days, week.days, now)
+    val active = SettingsSummary.activeSchedules(server.schedules)
+    return when (active.size) {
+        0 -> stringResource(R.string.settings_hours_none_on, now)
+        1 -> stringResource(R.string.settings_hours_one_on, now, scheduleLine(active.single()))
+        else -> pluralStringResource(R.plurals.settings_hours_many_on, active.size, active.size, now)
     }
 }
 
@@ -207,76 +202,37 @@ fun categoryIcon(category: SettingsCategory, update: Boolean = false): ImageVect
     SettingsCategory.ABOUT -> if (update) Icons.Outlined.SystemUpdate else Icons.Outlined.Info
 }
 
-/** The round disc behind a category's icon, one tone per category so the list can be read at a glance. */
 @Composable
-private fun CategoryDisc(category: SettingsCategory, tone: Tone = Tone.PLAIN, size: Int = 40) {
-    val scheme = MaterialTheme.colorScheme
-    val calls = LocalCallColors.current
-    // Color is kept for meaning: blue and mauve mark the two everyday categories, green or amber says whether the
-    // phone is ready, the update turns About blue; the rest stay neutral so they never read as a warning.
-    val (container, content) = when (tone) {
-        Tone.WARNING -> calls.connecting.copy(alpha = 0.22f) to calls.connecting
-        Tone.GOOD -> calls.connected.copy(alpha = 0.18f) to calls.connected
-        Tone.NEWS -> scheme.primary to scheme.onPrimary
-        Tone.PLAIN -> when (category) {
-            SettingsCategory.HOURS -> scheme.primaryContainer to scheme.onPrimaryContainer
-            SettingsCategory.RINGING -> scheme.tertiaryContainer to scheme.onTertiaryContainer
-            SettingsCategory.ACCOUNT -> scheme.secondaryContainer to scheme.onSecondaryContainer
-            SettingsCategory.PHONE_SETUP, SettingsCategory.BLOCKED, SettingsCategory.ABOUT ->
-                scheme.surfaceContainerHighest to scheme.onSurfaceVariant
-        }
-    }
-    Box(
-        modifier = Modifier.size(size.dp).background(container, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(categoryIcon(category, update = tone == Tone.NEWS), contentDescription = null, tint = content, modifier = Modifier.size((size * 0.55f).dp))
-    }
-}
-
-/** Rounded outer corners on the first and last row of a group, small ones between, as in Android's own Settings. */
-private fun segmentShape(index: Int, count: Int): RoundedCornerShape {
-    val outer = 20.dp
-    val inner = 4.dp
-    return RoundedCornerShape(
-        topStart = if (index == 0) outer else inner,
-        topEnd = if (index == 0) outer else inner,
-        bottomStart = if (index == count - 1) outer else inner,
-        bottomEnd = if (index == count - 1) outer else inner,
-    )
-}
-
-@Composable
-private fun CategoryRow(category: SettingsCategory, summary: Summary, shape: RoundedCornerShape, onClick: () -> Unit) {
+private fun toneColor(tone: Tone): Color {
     val colors = LocalCallColors.current
-    val summaryColor = when (summary.tone) {
+    return when (tone) {
         Tone.PLAIN -> MaterialTheme.colorScheme.onSurfaceVariant
         Tone.GOOD -> colors.connected
         Tone.WARNING -> colors.connecting
         Tone.NEWS -> MaterialTheme.colorScheme.primary
     }
-    Surface(
-        onClick = onClick,
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
+}
+
+/**
+ * A plain 24 dp icon in the line's color: the round badges were dropped to save room; color is kept only where it
+ * means something (amber: needs attention, green: ready, blue: an update waits).
+ */
+@Composable
+private fun CategoryRow(category: SettingsCategory, summary: Summary, onClick: () -> Unit) {
+    val color = toneColor(summary.tone)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            CategoryDisc(category, summary.tone)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(category.title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                Text(
-                    summary.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = summaryColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        Icon(categoryIcon(category, update = summary.tone == Tone.NEWS), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(category.title), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(summary.text, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -307,33 +263,28 @@ private fun SearchResults(state: SettingsState, query: String, onOpen: (Settings
         }
         return
     }
-    Column(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
+    SettingsCard {
         matches.forEachIndexed { index, item ->
-            Surface(
-                onClick = { onOpen(item.category, item.key) },
-                shape = segmentShape(index, matches.size),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
+            if (index > 0) SettingsDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { onOpen(item.category, item.key) }
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Row(
-                    modifier = Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    CategoryDisc(item.category, size = 36)
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(stringResource(item.title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            stringResource(item.category.title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                Icon(categoryIcon(item.category), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(item.title), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        stringResource(item.category.title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

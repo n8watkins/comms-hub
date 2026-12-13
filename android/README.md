@@ -38,16 +38,16 @@ Nothing from search is kept: no recent searches, no saved results, nothing writt
 A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
 
 **Hours** (Settings, the first category) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
-The big switch "The receptionist takes every call" is one tap and saves at once, with the week as the server holds it, never with unsaved edits; while it is on, the week stays visible and says it applies again when the switch is turned off.
-Under it, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
-The week is seven rows, Monday first, each with its ring windows as chips such as "9:00 AM to 5:00 PM".
-Tap a chip to change it with Material 3's time picker, tap its cross to remove it, tap the plus to add one (up to four a day, never overlapping, the end after the start; an end at 12:00 AM means the end of the day).
-"Copy Monday to weekdays" gives Tuesday to Friday Monday's windows.
-Saving the week is explicit: Save and Discard appear only while something differs from what the server holds.
-A refused or failed save says so in plain words and keeps the edits on screen as unsaved; the saved value shown is always the last one the server accepted.
-Until the owner saves once, the server's own quiet hours are shown as the starting week and the section says nothing is saved yet.
+At the top, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
+The switch "Receptionist takes every call" is one tap and saves at once; while it is on, the schedules stay visible and say they are paused.
+Under "When calls ring you" each named schedule is one row: its name, its days and times in the accent color ("Weekdays, 9 AM to 5 PM", "Fri, 10 PM to 2 AM next day"), a thin line, and its own switch, which also saves at once.
+Schedules may overlap (any one that is on rings) and may run past midnight: an end at or before the start is on the next day, and the row says "next day".
+"Add schedule" and a tap on a row open the schedule editor: a name, seven day circles (S M T W T F S), Start and End with Material 3's time picker, "Delete this schedule", and Cancel and Save pinned at the bottom.
+Nothing in the editor is saved until Save; Back is Cancel; a refused or failed save says so in plain words and keeps the editor open with the edits.
+Until the owner saves once, the server suggests one schedule from its quiet hours ("Ring me", every day, 8 AM to 9 PM) and the screen says nothing is saved yet; the first change saves it with the rest.
 While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings, Hours.
-The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` draws it) and `data/RingHours.kt`.
+The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` and `ScheduleEditorScreen` draw it) and `data/RingHours.kt`.
+The app reads an answer from a Worker older than schedules (seven lists of windows) as schedules, but saves only in the new shape, so the Worker must be deployed before an app build with schedules goes out.
 
 **Meetings** is a schedule (`GET /api/bookings?upcoming=1`).
 Holds waiting for the owner come first under "Waiting for your OK", each with Confirm and Decline: `POST /api/bookings/:id/confirm` and `POST /api/bookings/:id/decline`, the routes the Hub's summary-email links use (`decideBooking`).
@@ -680,11 +680,12 @@ Nothing from either screen is kept on the phone.
 
 ## Settings
 
-The gear opens Settings: a "Search settings" field, then six categories, each a row with an icon and one live line of its state (`ui/settings`).
+The gear opens Settings: a "Search settings" field, then six categories in two cards, each a row with a small icon and one live line of its state (`ui/settings`).
+Every screen uses the same compact rows (`SettingsRows.kt`): cards whose rows are divided by thin lines, a small caption above each card, and the current value under a row's title in the accent color (amber when something needs attention, green when it is done).
 
 | Category | What it holds | Its line |
 | --- | --- | --- |
-| Hours | The receptionist switch and the week (`ui/hours`) | "Ringing you now, weekdays 9 AM to 5 PM" |
+| Hours | The receptionist switch and the schedules (`ui/hours`) | "Ringing you now. Weekdays, 9 AM to 5 PM", or "Ringing you now. 2 schedules on" |
 | Ringing | Ringtone and Test ring; Stay connected in the background and Hide the connected notification | The ringtone's name |
 | Phone setup | Notifications, Microphone, Full-screen calls, Bluetooth headsets, Battery, and the no-push warning | "All set for calls", or "2 things need attention" in amber |
 | Blocked numbers | The block list (opens straight to it) | "3 numbers blocked" |
@@ -699,8 +700,8 @@ The searchable list is data (`SettingsIndex`); `SettingsCoverageTest` draws ever
 ## Screenshot tests
 
 `ScreenshotTest` (Robolectric with Roborazzi) draws the main screens with obviously fake data to PNG files in `app/build/screenshots`, in dark and light, at 360 dp wide and at font scale 1.3.
-`HoursScreenshotTest` does the same for the Hours section of Settings (`hours-*.png`: switch off with a schedule, switch on, an empty week, unsaved changes, a refused save, a failed load, and font scale 1.3), on a taller phone so the whole week fits in one picture.
+`HoursScreenshotTest` does the same for the Hours screen and the schedule editor (`hours-*.png`: three schedules in dark, light and font scale 1.3, nothing saved, no schedules, outside the hours, the switch on, a switch saving, a failed switch, a failed load, loading, and the editor for a schedule past midnight, a new one, one with problems, and at font scale 1.3), on a 360 x 780 dp phone so what falls below the fold shows.
 It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.
 `TabBadgesScreenshotTest` draws the tab bar with the unread badges the same way (`tabbar-*.png`): dark, light, font scale 1.3, a badge on the selected tab, "99+", none, and the whole Messages screen with its badges.
-`SettingsScreenshotTest` draws Settings (`settings-*.png`): the list all good, with attention items, in light and at font scale 1.3, search with matches and with none, and each category screen.
+`SettingsScreenshotTest` draws Settings (`settings-*.png`): the list all good, with attention items, in light and at font scale 1.3, search with matches and with none, and each category screen, all on a 360 x 780 dp phone.
 `SaveBlockedScreenshotTest` draws the Save as contact sheet and the Blocked numbers list (`savecontact-*.png`, `blocked-*.png`): dark, light, font scale 1.3, an empty list, a failed load and a failed save.

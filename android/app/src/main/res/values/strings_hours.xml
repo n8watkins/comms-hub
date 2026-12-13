@@ -1,21 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Ringing hours: when calls ring this phone and when the receptionist takes them (ui/hours, shown in Settings). -->
 <resources>
-    <string name="hours_take_all_title">The receptionist takes every call</string>
+    <string name="hours_take_all_title">Receptionist takes every call</string>
     <string name="hours_take_all_body">Calls stop ringing this phone until you turn this off.</string>
-    <string name="hours_take_all_on_note">Your weekly hours apply again when you turn this off.</string>
+    <string name="hours_take_all_on">On: calls do not ring this phone</string>
+    <string name="hours_take_all_off">Off: calls ring you in your hours</string>
     <string name="hours_week_title">When calls ring you</string>
-    <string name="hours_week_body">Outside these hours, the receptionist takes the calls. Times are Pacific.</string>
-    <string name="hours_not_saved_yet">Nothing is saved yet. These are the server\'s usual hours.</string>
-    <string name="hours_day_empty">The receptionist takes every call</string>
-    <string name="hours_add">Add hours for %1$s</string>
-    <string name="hours_remove">Remove %1$s on %2$s</string>
-    <string name="hours_edit">Change %1$s on %2$s</string>
-    <string name="hours_copy_monday">Copy Monday to weekdays</string>
-    <string name="hours_unsaved">You have changes that are not saved.</string>
-    <string name="hours_save">Save</string>
-    <string name="hours_saving">Saving…</string>
-    <string name="hours_discard">Discard</string>
+    <string name="hours_week_note">Pacific time. Outside these, the receptionist answers.</string>
+    <string name="hours_week_paused">Paused while the receptionist takes every call.</string>
+    <string name="hours_not_saved_yet">Suggested from the server\'s quiet hours. Nothing is saved until you change something.</string>
+    <string name="hours_none">No schedules: the receptionist takes every call.</string>
+    <string name="hours_add_schedule">Add schedule</string>
+    <string name="hours_range">%1$s to %2$s</string>
+    <string name="hours_range_next_day">%1$s to %2$s next day</string>
+    <string name="hours_schedule_line">%1$s, %2$s</string>
+    <string name="hours_every_day">Every day</string>
+    <string name="hours_weekdays">Weekdays</string>
+    <string name="hours_weekends">Weekends</string>
+    <string name="hours_schedule_switch">%1$s on or off</string>
     <string name="hours_loading">Loading your hours…</string>
     <string name="hours_retry">Try again</string>
     <string name="hours_load_failed">Your hours could not be loaded. %1$s</string>
@@ -25,15 +27,27 @@
     <string name="hours_problem_unreachable">The Comms Hub server cannot be reached. Try again in a minute.</string>
     <string name="hours_problem_other">Something went wrong.</string>
 
-    <string name="hours_dialog_title_add">Add hours on %1$s</string>
-    <string name="hours_dialog_title_edit">%1$s hours</string>
-    <string name="hours_dialog_from">From %1$s</string>
-    <string name="hours_dialog_until">Until %1$s</string>
-    <string name="hours_dialog_ok">OK</string>
-    <string name="hours_dialog_remove">Remove</string>
-    <string name="hours_problem_ends_before_start">The end must come after the start.</string>
-    <string name="hours_problem_overlaps">This overlaps other hours on the same day.</string>
-    <string name="hours_problem_too_many">A day can have at most four sets of hours.</string>
-
-    <string name="hours_status_open">Open Settings to change your hours</string>
+    <string name="hours_editor_title_new">Add schedule</string>
+    <string name="hours_editor_title">Schedule</string>
+    <string name="hours_editor_name">Name</string>
+    <string name="hours_editor_days">Days</string>
+    <string name="hours_editor_no_days">No days picked</string>
+    <string name="hours_editor_day">%1$s, %2$s</string>
+    <string name="hours_editor_day_on">on</string>
+    <string name="hours_editor_day_off">off</string>
+    <string name="hours_editor_start">Start</string>
+    <string name="hours_editor_end">End</string>
+    <string name="hours_editor_time">Time</string>
+    <string name="hours_editor_end_next_day">%1$s next day</string>
+    <string name="hours_editor_midnight_note">An end before the start runs past midnight into the next day.</string>
+    <string name="hours_editor_delete">Delete this schedule</string>
+    <string name="hours_editor_save">Save</string>
+    <string name="hours_editor_saving">Saving…</string>
+    <string name="hours_editor_pick_start">Start time</string>
+    <string name="hours_editor_pick_end">End time</string>
+    <string name="hours_editor_ok">OK</string>
+    <string name="hours_problem_no_name">Give the schedule a name.</string>
+    <string name="hours_problem_no_days">Pick at least one day.</string>
+    <string name="hours_problem_same_times">The start and the end cannot be the same time.</string>
+    <string name="hours_problem_too_many">There can be at most 28 schedules.</string>
 </resources>

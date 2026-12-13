@@ -56,8 +56,11 @@ object SettingsIndex {
             listOf("receptionist", "assistant", "answer", "away", "vacation", "pause", "do not disturb", "quiet"),
         ),
         SettingItem(
-            SettingKey.HOURS_WEEK, SettingsCategory.HOURS, R.string.hours_week_title, R.string.hours_week_body,
-            listOf("hours", "schedule", "business hours", "weekdays", "weekend", "quiet hours", "time", "ring times", "copy monday"),
+            SettingKey.HOURS_WEEK, SettingsCategory.HOURS, R.string.hours_week_title, R.string.hours_week_note,
+            listOf(
+                "hours", "schedule", "schedules", "add schedule", "business hours", "weekdays", "weekend", "days", "quiet",
+                "quiet hours", "time", "ring times", "night", "midnight",
+            ),
         ),
         SettingItem(
             SettingKey.RINGTONE, SettingsCategory.RINGING, R.string.ringtone_title, R.string.settings_ringtone_body,

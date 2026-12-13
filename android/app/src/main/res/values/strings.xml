@@ -54,11 +54,13 @@
     <string name="setup_title">Settings</string>
     <string name="setup_intro">Your business calls ring here first. Android must allow each of these, or a call can be missed and go to the receptionist.</string>
     <string name="setup_stay_connected_title">Stay connected in the background</string>
-    <string name="setup_stay_connected_body">Calls ring at once over a quiet connection. When it is off, calls still ring through push.</string>
+    <string name="setup_stay_connected_body">Calls ring at once. When off, they still ring through push.</string>
     <string name="setup_allow">Allow</string>
     <string name="setup_open_settings">Open settings</string>
     <string name="setup_done">Allowed</string>
-    <string name="setup_optional">Optional</string>
+    <string name="setup_status_needed">Not allowed yet</string>
+    <string name="setup_status_optional">Optional, not allowed</string>
+    <string name="setup_status_missing">Not set up in this build</string>
     <string name="setup_notifications_title">Notifications</string>
     <string name="setup_notifications_body">Incoming calls ring through a notification. Without it the phone stays silent.</string>
     <string name="setup_microphone_title">Microphone</string>

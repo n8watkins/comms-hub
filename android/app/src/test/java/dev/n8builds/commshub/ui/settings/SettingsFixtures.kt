@@ -3,7 +3,7 @@ package dev.n8builds.commshub.ui.settings
 import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.data.BlockedNumber
 import dev.n8builds.commshub.data.RingHours
-import dev.n8builds.commshub.data.RingWindow
+import dev.n8builds.commshub.data.RingSchedule
 import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
@@ -15,16 +15,21 @@ import dev.n8builds.commshub.ui.call.PreviewRingtoneSettingRow
 import dev.n8builds.commshub.ui.call.PreviewTestRingSettingRow
 import dev.n8builds.commshub.ui.hours.HoursSection
 import dev.n8builds.commshub.ui.hours.HoursState
+import dev.n8builds.commshub.ui.hours.ScheduleEditorScreen
 import java.time.Instant
 import java.time.ZoneId
 
 /** Made-up Settings data for the screenshot and coverage tests. Numbers are in the 555-01xx range. */
 object SettingsFixtures {
 
-    private val nineToFive = RingWindow(9 * 60, 17 * 60)
-    val weekdays: List<List<RingWindow>> = List(7) { if (it < 5) listOf(nineToFive) else emptyList() }
+    /** Three schedules: weekdays 9 to 5, weekend late mornings, and a Friday night shift past midnight that is off. */
+    val schedules = listOf(
+        RingSchedule("s1", "Office hours", listOf(0, 1, 2, 3, 4), 9 * 60, 17 * 60, enabled = true),
+        RingSchedule("s2", "Weekend", listOf(5, 6), 10 * 60, 14 * 60, enabled = true),
+        RingSchedule("s3", "Late shift", listOf(4), 22 * 60, 2 * 60, enabled = false),
+    )
 
-    val hours = HoursState(server = RingHours(takeAll = false, days = weekdays, saved = true, ringsNow = true, message = "Ringing you now."))
+    val hours = HoursState(server = RingHours(takeAll = false, schedules = schedules, saved = true, ringsNow = true, message = "Ringing you now."))
 
     private fun requirement(r: Requirement, satisfied: Boolean, optional: Boolean = false) =
         RequirementState(r, satisfied, optional, Fix.Permission("p"))
@@ -77,7 +82,12 @@ object SettingsFixtures {
     )
 
     fun slots(hoursState: HoursState = hours) = SettingsSlots(
-        hours = { HoursSection(hoursState, onTakeAll = {}, onEdit = {}, onSave = {}, onDiscard = {}, onRetry = {}) },
+        hours = { HoursSection(hoursState, onTakeAll = {}, onToggle = { _, _ -> }, onOpen = {}, onAdd = {}, onRetry = {}) },
+        scheduleEditor = {
+            hoursState.editor?.let { editor ->
+                ScheduleEditorScreen(editor, hoursState, onChange = {}, onCancel = {}, onSave = {}, onDelete = {})
+            }
+        },
         ringtone = { PreviewRingtoneSettingRow("Default (Example Tone)") },
         testRing = { PreviewTestRingSettingRow() },
         hideConnection = { PreviewHideConnectionSettingRow() },

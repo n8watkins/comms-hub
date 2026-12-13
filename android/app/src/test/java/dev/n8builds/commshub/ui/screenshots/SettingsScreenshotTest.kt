@@ -76,20 +76,20 @@ class SettingsScreenshotTest {
 
     @Test fun searchNoMatch() = shot("search-none-dark") { Top(query = "xyzzy") }
 
-    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
-    @Test fun hours() = shot("hours-dark") { Category(SettingsCategory.HOURS) }
+    // Every screen is drawn on a 360 x 780 dp phone (see the class), so whatever does not fit shows as cut off.
+    // The Hours screen and its editor are in HoursScreenshotTest.
 
-    @Config(qualifiers = "w360dp-h1900dp-xxhdpi")
-    @Test fun hoursLargeFont() = shot("hours-dark-font1.3", fontScale = 1.3f) { Category(SettingsCategory.HOURS) }
-
-    @Config(qualifiers = "w360dp-h1100dp-xxhdpi")
     @Test fun ringing() = shot("ringing-dark") { Category(SettingsCategory.RINGING) }
 
-    @Config(qualifiers = "w360dp-h1100dp-xxhdpi")
+    @Test fun ringingLight() = shot("ringing-light", dark = false) { Category(SettingsCategory.RINGING) }
+
     @Test fun ringingHighlighted() = shot("ringing-highlight-dark", settle = 500) { Category(SettingsCategory.RINGING, highlight = SettingKey.STAY_CONNECTED) }
 
-    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
     @Test fun phoneSetup() = shot("phone-setup-dark") { Category(SettingsCategory.PHONE_SETUP, SettingsFixtures.attention) }
+
+    @Test fun phoneSetupAllGood() = shot("phone-setup-ready-dark") { Category(SettingsCategory.PHONE_SETUP) }
+
+    @Test fun phoneSetupEveryRow() = shot("phone-setup-every-row-dark") { Category(SettingsCategory.PHONE_SETUP, SettingsFixtures.everyRow) }
 
     @Test fun blocked() = shot("blocked-dark") { Category(SettingsCategory.BLOCKED) }
 

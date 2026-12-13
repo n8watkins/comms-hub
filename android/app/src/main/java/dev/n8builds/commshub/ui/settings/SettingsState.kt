@@ -47,7 +47,10 @@ class SettingsActions(
  * the live rows; the screenshot tests pass the preview rows.
  */
 class SettingsSlots(
+    /** The Hours screen's content: the switch, the schedules and their notes, as several cards. */
     val hours: @Composable () -> Unit,
+    /** The whole schedule editor, with its own top bar, drawn while [HoursState.editor] is set. */
+    val scheduleEditor: @Composable () -> Unit,
     val ringtone: @Composable () -> Unit,
     val testRing: @Composable () -> Unit,
     val hideConnection: @Composable () -> Unit,

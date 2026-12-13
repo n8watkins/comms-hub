@@ -23,6 +23,7 @@ import dev.n8builds.commshub.ui.call.RingtoneSettingRow
 import dev.n8builds.commshub.ui.call.TestRingSettingRow
 import dev.n8builds.commshub.ui.hours.HoursController
 import dev.n8builds.commshub.ui.hours.HoursSettingsRows
+import dev.n8builds.commshub.ui.hours.ScheduleEditorRoute
 import dev.n8builds.commshub.update.UpdateRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,6 +55,8 @@ fun SettingsRoute(
 
     // Each time Settings opens, the list lines ask for what they show; the category screens refresh on their own too.
     LaunchedEffect(Unit) {
+        // A schedule left open in the editor when Settings closed is not kept: Settings always opens on its list or page.
+        hoursController.close()
         hoursController.refresh()
         blocked.load()
     }
@@ -76,6 +79,7 @@ fun SettingsRoute(
     )
     val slots = SettingsSlots(
         hours = { HoursSettingsRows(hoursController) },
+        scheduleEditor = { ScheduleEditorRoute(hoursController) },
         ringtone = { RingtoneSettingRow() },
         testRing = { TestRingSettingRow() },
         hideConnection = { HideConnectionSettingRow() },

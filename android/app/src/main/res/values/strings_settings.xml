@@ -18,14 +18,12 @@
     <string name="settings_hours_take_all">The receptionist takes every call</string>
     <string name="settings_hours_ringing_now">Ringing you now</string>
     <string name="settings_hours_receptionist_now">The receptionist is answering</string>
-    <string name="settings_hours_week_none">%1$s, no hours set</string>
-    <string name="settings_hours_week_every_day">%1$s, every day %2$s</string>
-    <string name="settings_hours_week_weekdays">%1$s, weekdays %2$s</string>
-    <plurals name="settings_hours_week_days">
-        <item quantity="one">%2$s, hours on %1$d day</item>
-        <item quantity="other">%2$s, hours on %1$d days</item>
+    <string name="settings_hours_none_on">%1$s. No schedule is on.</string>
+    <string name="settings_hours_one_on">%1$s. %2$s</string>
+    <plurals name="settings_hours_many_on">
+        <item quantity="one">%2$s. %1$d&#160;schedule on</item>
+        <item quantity="other">%2$s. %1$d&#160;schedules on</item>
     </plurals>
-
     <string name="settings_ringing_push_only">%1$s, ringing through push only</string>
 
     <string name="settings_setup_ready">All set for calls</string>

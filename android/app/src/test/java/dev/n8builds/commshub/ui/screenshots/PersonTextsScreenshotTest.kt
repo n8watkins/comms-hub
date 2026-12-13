@@ -169,6 +169,15 @@ class PersonTextsScreenshotTest {
         }
     }
 
+    // Every pill a stranger's screen can have, on a server with "delete this person's data".
+    @Test fun historyDeletePill() = shot("person-history-delete-pill-dark") {
+        Person(state(stranger, callsOnly, texting = false), texting = false) {
+            BlockButton(number = number, blocked = false, busy = false, onToggle = {}, pill = true)
+            SaveContactButton(onClick = {})
+            dev.n8builds.commshub.ui.people.PersonDeleteButton(busy = false, onClick = {})
+        }
+    }
+
     @Test fun historyMixed() = shot("person-history-mixed-dark") { Person(state(alex, mixed, texting = true), texting = true) }
 
     @Test fun historyMixedLight() = shot("person-history-mixed-light", dark = false) { Person(state(alex, mixed, texting = true), texting = true) }

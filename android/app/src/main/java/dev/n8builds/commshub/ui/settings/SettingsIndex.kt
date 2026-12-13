@@ -9,6 +9,7 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
     RINGING(R.string.settings_ringing),
     PHONE_SETUP(R.string.settings_phone_setup),
     BLOCKED(R.string.settings_blocked),
+    DATA_STORAGE(R.string.settings_data_storage),
     ACCOUNT(R.string.settings_account),
     ABOUT(R.string.settings_about),
 }
@@ -28,6 +29,10 @@ enum class SettingKey {
     BLUETOOTH,
     BATTERY,
     BLOCKED_NUMBERS,
+    STORAGE_USE,
+    RETENTION_SUGGESTION,
+    RETENTION_RECORDINGS,
+    RETENTION_TRANSCRIPTS,
     GOOGLE_ACCOUNT,
     CALLER_ID,
     SIGN_OUT,
@@ -105,6 +110,22 @@ object SettingsIndex {
         SettingItem(
             SettingKey.BLOCKED_NUMBERS, SettingsCategory.BLOCKED, R.string.blocked_row_title, R.string.blocked_row_body,
             listOf("block", "spam", "unblock", "ban"),
+        ),
+        SettingItem(
+            SettingKey.STORAGE_USE, SettingsCategory.DATA_STORAGE, R.string.data_storage_database_title, R.string.data_storage_intro,
+            listOf("storage", "space", "size", "megabytes", "mb", "backup", "usage", "how much", "full"),
+        ),
+        SettingItem(
+            SettingKey.RETENTION_SUGGESTION, SettingsCategory.DATA_STORAGE, R.string.data_storage_suggest_title, R.string.data_storage_suggest_apply,
+            listOf("suggested", "recommended", "default", "retention", "delete", "keep"),
+        ),
+        SettingItem(
+            SettingKey.RETENTION_RECORDINGS, SettingsCategory.DATA_STORAGE, R.string.data_storage_recordings_title, R.string.data_storage_recordings_body,
+            listOf("retention", "keep", "delete", "audio", "voicemail", "how long", "privacy", "days"),
+        ),
+        SettingItem(
+            SettingKey.RETENTION_TRANSCRIPTS, SettingsCategory.DATA_STORAGE, R.string.data_storage_transcripts_title, R.string.data_storage_transcripts_body,
+            listOf("retention", "keep", "delete", "summary", "words", "how long", "privacy", "days"),
         ),
         SettingItem(
             SettingKey.GOOGLE_ACCOUNT, SettingsCategory.ACCOUNT, R.string.setup_account_google, R.string.settings_account_google_body,

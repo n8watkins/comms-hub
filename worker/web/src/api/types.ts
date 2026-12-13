@@ -192,6 +192,35 @@ export interface AppBuild {
   publishedAt: string;
 }
 
+/** How long the server keeps recordings, and transcripts and summaries (worker/src/retention.ts). */
+export type RetentionPeriod = "30d" | "90d" | "6m" | "1y" | "2y" | "forever";
+
+/** GET /api/settings/retention. `chosen` is false until the owner saves; nothing he can see is deleted until then. */
+export interface Retention {
+  recordings: RetentionPeriod;
+  transcripts: RetentionPeriod;
+  chosen: boolean;
+  updatedAt: string | null;
+  recommended: { recordings: RetentionPeriod; transcripts: RetentionPeriod };
+  choices: { id: RetentionPeriod; label: string }[];
+  logDays: number;
+}
+
+/** GET /api/settings/retention/preview: what a choice would delete, counted by the cleanup's own rules. */
+export interface RetentionPreview {
+  recordings: { period: RetentionPeriod; cutoff: string | null; count: number; bytes: number };
+  transcripts: { period: RetentionPeriod; cutoff: string | null; count: number };
+}
+
+/** GET /api/storage. Sizes in bytes. */
+export interface StorageUse {
+  database: { bytes: number | null; backupLimitBytes: number; percentOfBackupLimit: number | null; attention: boolean };
+  calls: { count: number; oldest: string | null };
+  recordings: { count: number; bytes: number; oldest: string | null };
+  transcripts: { count: number; oldest: string | null };
+  measuredAt: string;
+}
+
 export interface CallingToken {
   token: string;
   expiresAt: string;

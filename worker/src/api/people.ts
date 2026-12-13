@@ -5,7 +5,8 @@
 // sort by when they arrived, texts by when they arrived or were sent, ties by id.
 
 import { encodeCursor, type CallKind, type ContactInfo } from "./history";
-import { apiError, json, methodNotAllowed } from "./http";
+import { apiError, json, methodNotAllowed, readJsonObject } from "./http";
+import { deletePerson } from "../retention";
 import { readPaging } from "./texts";
 import { normalizeSummary } from "../summaryfields";
 import { clean } from "../summary";
@@ -144,6 +145,31 @@ export async function personHistory(
     items: page.map((e) => e.item),
     nextCursor: entries.length > opts.limit && last ? encodeCursor(last.key, last.id) : null,
   };
+}
+
+/**
+ * POST /api/people/:number/delete with `{confirm: "<the same number>"}`: removes everything stored about the
+ * number (retention.ts, deletePerson). The confirm field is a second, typed statement of the number, so a
+ * mistyped or replayed path alone can never delete. `texts` is whether TEXTING is on.
+ */
+export async function handlePersonDelete(
+  request: Request,
+  deps: { db: D1Database; bucket: R2Bucket; log: (event: string, data?: Record<string, unknown>) => void },
+  rawNumber: string,
+  texts: boolean,
+): Promise<Response> {
+  if (request.method !== "POST") return methodNotAllowed("POST");
+  const number = partyNumber(decodeURIComponent(rawNumber));
+  if (!number) return apiError(400, "bad_number", "That is not a phone number in international form.");
+  const body = await readJsonObject(request);
+  if (!body || partyNumber(body.confirm) !== number) {
+    return apiError(400, "not_confirmed", "Confirm by sending the same number as confirm. Nothing was deleted.");
+  }
+  const result = await deletePerson(deps, number, { texts });
+  if (!result.ok) {
+    return json(502, { error: { code: "storage_failed", message: "The recordings could not be deleted right now, so the rest was left as it was. Try again in a minute." }, deletion: result.partial });
+  }
+  return json(200, { deletion: result.value });
 }
 
 /** /api/people/:number/history. `texts` is whether TEXTING is on. */

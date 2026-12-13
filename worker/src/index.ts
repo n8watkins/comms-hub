@@ -16,6 +16,7 @@ import { AUDIO_PATH, CALL_PAGE_PATH, GOOGLE_PATH, LINK_PATH, LISTS_PATH } from "
 import { readLimitConfig } from "./limits";
 import { readRingConfig } from "./ring";
 import { runJobs, type ScheduledJob } from "./scheduled";
+import { runRetention } from "./retention";
 import { parseInsightEvent } from "./summary";
 import { createTelnyxClient, type TelnyxClient } from "./telnyx";
 import { transcriptionOn, whisper } from "./transcribe";
@@ -114,6 +115,14 @@ export function scheduledJobs(env: Env, makeGoogle: GoogleFactory, now: () => Da
             alertAfterDays: env.BACKUP_ALERT_AFTER_DAYS,
             log,
           },
+          now(),
+        ),
+    },
+    {
+      name: "retention",
+      run: () =>
+        runRetention(
+          { db: env.DB, bucket: env.RECORDINGS, client: createTelnyxClient({ apiKey: env.TELNYX_API_KEY, fetch: fetchImpl }), log },
           now(),
         ),
     },

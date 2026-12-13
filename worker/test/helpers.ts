@@ -102,6 +102,10 @@ export class FakeTelnyx {
   files = new Map<string, { status?: number; bytes?: Uint8Array; type?: string }>();
   /** What `GET /v2/recordings/<id>` answers: the download URL, or null for 404. */
   recordingLookup: (id: string) => string | null = () => null;
+  /** Recording ids `DELETE /v2/recordings/<id>` was asked for, in order. */
+  readonly recordingDeletes: string[] = [];
+  /** What `DELETE /v2/recordings/<id>` answers: an HTTP status, or a network failure. */
+  recordingDelete: (id: string) => number | "network" = () => 200;
   /** The call control id a Dial answers with: `v3:leg-app` for a SIP address, `v3:leg-cell` otherwise. */
   legFor: (body: Record<string, unknown>) => string = (body) => (String(body.to).startsWith("sip:") ? "v3:leg-app" : "v3:leg-cell");
   /** What `GET /v2/calls/<id>` says about a leg: alive, gone, or a server error. */
@@ -111,6 +115,13 @@ export class FakeTelnyx {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const auth = new Headers(init?.headers).get("authorization");
     const lookup = /^\/v2\/recordings\/(.+)$/.exec(url.pathname);
+    if (lookup && url.origin === "https://api.telnyx.com" && (init?.method ?? "GET").toUpperCase() === "DELETE") {
+      const id = decodeURIComponent(lookup[1] ?? "");
+      this.recordingDeletes.push(id);
+      const status = this.recordingDelete(id);
+      if (status === "network") return Promise.reject(new TypeError("network down"));
+      return Promise.resolve(new Response(status < 300 ? JSON.stringify({ data: { id } }) : "{}", { status }));
+    }
     if (lookup && url.origin === "https://api.telnyx.com") {
       this.downloads.push(`GET ${url.href}${auth ? " (auth)" : ""}`);
       const found = this.recordingLookup(decodeURIComponent(lookup[1] ?? ""));

@@ -66,6 +66,27 @@ describe("httpApi", () => {
     await expect(httpApi.markSeen("abc")).resolves.toBeUndefined();
   });
 
+  it("reads retention and storage, and a server without them as not available", async () => {
+    let f = stub(new Response(JSON.stringify({ retention: { recordings: "forever", transcripts: "forever", chosen: false } }), { status: 200 }));
+    await expect(httpApi.retention()).resolves.toMatchObject({ chosen: false });
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe("/api/settings/retention");
+    f = stub(new Response(JSON.stringify({ retention: { recordings: "90d", transcripts: "1y", chosen: true } }), { status: 200 }));
+    await httpApi.saveRetention("90d", "1y");
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/settings/retention");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({ recordings: "90d", transcripts: "1y" });
+    f = stub(new Response(JSON.stringify({ preview: { recordings: { count: 2 }, transcripts: { count: 0 } } }), { status: 200 }));
+    await expect(httpApi.retentionPreview("30d", "forever")).resolves.toMatchObject({ recordings: { count: 2 } });
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe("/api/settings/retention/preview?recordings=30d&transcripts=forever");
+    stub(new Response("", { status: 404 }));
+    await expect(httpApi.storage()).resolves.toBeNull();
+    stub(new Response("", { status: 404 }));
+    await expect(httpApi.retention()).resolves.toBeNull();
+    stub(new Response("", { status: 404 }));
+    await expect(httpApi.saveRetention("90d", "1y")).rejects.toMatchObject({ code: "not_supported" });
+  });
+
   it("turns a write to a planned endpoint into a sentence that says nothing changed", async () => {
     stub(new Response("", { status: 404 }));
     await expect(httpApi.decideBooking("bk1", "confirm")).rejects.toMatchObject({ code: "not_supported", message: expect.stringMatching(/Nothing was changed/) as unknown });

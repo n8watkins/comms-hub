@@ -2,7 +2,10 @@ package dev.n8builds.commshub.ui.settings
 
 import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.data.BlockedNumber
+import dev.n8builds.commshub.data.RetentionPeriod
+import dev.n8builds.commshub.data.RetentionSettings
 import dev.n8builds.commshub.data.RingHours
+import dev.n8builds.commshub.data.StorageUse
 import dev.n8builds.commshub.data.RingSchedule
 import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
@@ -53,6 +56,24 @@ object SettingsFixtures {
 
     val noneAllowed = Requirement.entries.map { requirement(it, false, optional = it == Requirement.BLUETOOTH) }
 
+    private const val MB = 1024L * 1024L
+
+    /** 0.5 MB of 20 MB, 12 recordings with 48 MB of audio, the oldest call from Nov 30. */
+    val storage = StorageUse(MB / 2, 20 * MB, false, 48, 12, 48 * MB, 30, "2026-11-30T18:00:00Z")
+
+    /** Never chosen: everything kept, the suggestion shown. */
+    val dataUnset = DataStorageState(
+        retention = RetentionSettings(RetentionPeriod.FOREVER, RetentionPeriod.FOREVER, chosen = false),
+        storage = storage,
+        loading = false,
+    )
+
+    /** Chosen: recordings 90 days, transcripts and summaries 1 year. */
+    val dataSet = dataUnset.copy(retention = RetentionSettings(RetentionPeriod.DAYS_90, RetentionPeriod.YEAR_1, chosen = true))
+
+    /** The database past 70% of what the backup can copy. */
+    val dataFull = dataSet.copy(storage = storage.copy(databaseBytes = 16 * MB, attention = true, calls = 4210, recordings = 380, recordingBytes = 1229 * MB))
+
     val allGood = SettingsState(
         requirements = allAllowed,
         pushConfigured = true,
@@ -63,12 +84,13 @@ object SettingsFixtures {
         ringtone = "Default (Example Tone)",
         hours = hours,
         blockedCount = 3,
+        dataStorage = dataSet,
     )
 
-    val attention = allGood.copy(requirements = twoMissing, pendingUpdate = "0.2.0")
+    val attention = allGood.copy(requirements = twoMissing, pendingUpdate = "0.2.0", dataStorage = dataFull)
 
-    /** Every row that can exist shows: push missing, every requirement still to allow. */
-    val everyRow = allGood.copy(requirements = noneAllowed, pushConfigured = false)
+    /** Every row that can exist shows: push missing, every requirement still to allow, retention not chosen. */
+    val everyRow = allGood.copy(requirements = noneAllowed, pushConfigured = false, dataStorage = dataUnset)
 
     val now: Instant = Instant.parse("2026-12-12T18:00:00Z")
 
@@ -81,7 +103,7 @@ object SettingsFixtures {
         ),
     )
 
-    fun slots(hoursState: HoursState = hours) = SettingsSlots(
+    fun slots(hoursState: HoursState = hours, data: DataStorageState = dataUnset) = SettingsSlots(
         hours = { HoursSection(hoursState, onTakeAll = {}, onToggle = { _, _ -> }, onOpen = {}, onAdd = {}, onRetry = {}) },
         scheduleEditor = {
             hoursState.editor?.let { editor ->
@@ -95,6 +117,7 @@ object SettingsFixtures {
         blocked = { onBack ->
             BlockedNumbersScreen(state = blocked, onBack = onBack, onRetry = {}, onUnblock = {}, now = now, zone = ZoneId.of("America/Los_Angeles"))
         },
+        dataStorage = { highlight -> DataStoragePage(data, DataStorageActions.NONE, highlight, now = now, zone = ZoneId.of("America/Los_Angeles")) },
     )
 
     val actions = SettingsActions(onFix = {}, onStayConnectedChange = {}, onSignOut = {})

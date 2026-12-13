@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings, Data and storage (ui/settings/DataStorage*), and "Delete this person's data" on the person screen (ui/people). -->
+<resources>
+    <string name="settings_data_storage">Data and storage</string>
+    <string name="data_storage_summary_loading">Recordings, transcripts and space used</string>
+    <string name="data_storage_summary">%1$s of %2$s, %3$s</string>
+
+    <string name="data_storage_intro">What the server keeps about your calls, and for how long.</string>
+    <string name="data_storage_heading_space">Space used</string>
+    <string name="data_storage_heading_keep">How long to keep</string>
+    <string name="data_storage_loading">Loading…</string>
+    <string name="data_storage_failed">Could not load this. %1$s</string>
+    <string name="data_storage_retry">Try again</string>
+
+    <string name="data_storage_database_title">Database</string>
+    <string name="data_storage_database_value">%1$s of %2$s</string>
+    <string name="data_storage_database_body">The nightly backup copies up to %1$s.</string>
+    <string name="data_storage_database_attention">Nearly too big for the nightly backup (%1$s at most). Keeping recordings and transcripts for less time makes room.</string>
+    <string name="data_storage_database_unknown">Size not known yet</string>
+    <string name="data_storage_audio_title">Audio</string>
+    <string name="data_storage_audio_value">%1$s, %2$s</string>
+    <string name="data_storage_calls_title">Calls</string>
+    <string name="data_storage_calls_value">%1$s, oldest from %2$s</string>
+    <string name="data_storage_storage_body">Stored apart from the database, so it does not count toward the backup limit.</string>
+    <!-- The count is passed already formatted ("4,210"). -->
+    <plurals name="data_storage_recordings">
+        <item quantity="one">%1$s recording</item>
+        <item quantity="other">%1$s recordings</item>
+    </plurals>
+    <plurals name="data_storage_transcripts">
+        <item quantity="one">%1$s transcript</item>
+        <item quantity="other">%1$s transcripts</item>
+    </plurals>
+    <plurals name="data_storage_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="data_storage_calls">
+        <item quantity="one">%1$s call</item>
+        <item quantity="other">%1$s calls</item>
+    </plurals>
+
+    <string name="data_storage_suggest_title">Nothing is deleted yet</string>
+    <string name="data_storage_suggest_body">Everything is kept until you choose. Suggested: recordings for %1$s, transcripts and summaries for %2$s.</string>
+    <string name="data_storage_suggest_apply">Use suggested</string>
+
+    <string name="data_storage_recordings_title">Recordings</string>
+    <string name="data_storage_recordings_body">Voicemail and call audio.</string>
+    <string name="data_storage_transcripts_title">Transcripts and summaries</string>
+    <string name="data_storage_transcripts_body">What was said, the receptionist\'s summary and voicemail words.</string>
+    <string name="data_storage_not_chosen">%1$s (not chosen yet)</string>
+    <string name="data_storage_keep_note">Your call log is always kept. Calls with an upcoming meeting keep everything until it has passed. Internal logs are kept %1$s.</string>
+
+    <string name="retention_30d">30 days</string>
+    <string name="retention_90d">90 days</string>
+    <string name="retention_6m">6 months</string>
+    <string name="retention_1y">1 year</string>
+    <string name="retention_2y">2 years</string>
+    <string name="retention_forever">Keep forever</string>
+    <string name="retention_recommended">Suggested</string>
+
+    <string name="retention_choose_recordings">Keep recordings for</string>
+    <string name="retention_choose_transcripts">Keep transcripts and summaries for</string>
+
+    <string name="retention_confirm_title">Delete old data?</string>
+    <string name="retention_confirm_one">This deletes %1$s older than %2$s.</string>
+    <string name="retention_confirm_same">This deletes %1$s and %2$s older than %3$s.</string>
+    <string name="retention_confirm_both">This deletes %1$s older than %2$s and %3$s older than %4$s.</string>
+    <string name="retention_confirm_final">This cannot be undone. The calls stay in your call log.</string>
+    <string name="retention_confirm_delete">Delete</string>
+
+    <string name="person_delete_action">Delete data</string>
+    <string name="person_delete_title">Delete everything about %1$s?</string>
+    <string name="person_delete_body">This removes their calls from your history, with every recording, transcript and summary.</string>
+    <string name="person_delete_body_texts">This removes their calls and texts from your history, with every recording, transcript and summary.</string>
+    <string name="person_delete_kept">Kept: meetings still to come, the block list, your Google contact and any opt-out from texts.</string>
+    <string name="person_delete_continue">Continue</string>
+    <string name="person_delete_final_title">This cannot be undone</string>
+    <string name="person_delete_final_body">Everything about %1$s goes now, for good.</string>
+    <string name="person_delete_confirm">Delete everything</string>
+    <string name="person_delete_done_title">Deleted</string>
+    <string name="person_delete_nothing">There was nothing to delete.</string>
+    <string name="person_delete_kept_meetings">%1$s kept, because it has not happened yet.</string>
+    <plurals name="person_delete_meetings">
+        <item quantity="one">%d upcoming meeting</item>
+        <item quantity="other">%d upcoming meetings</item>
+    </plurals>
+    <plurals name="person_delete_texts">
+        <item quantity="one">%d text</item>
+        <item quantity="other">%d texts</item>
+    </plurals>
+    <plurals name="person_delete_past_meetings">
+        <item quantity="one">%d past meeting</item>
+        <item quantity="other">%d past meetings</item>
+    </plurals>
+    <string name="person_delete_removed">Removed %1$s.</string>
+    <string name="person_delete_failed">Not everything was deleted. %1$s</string>
+    <string name="person_delete_ok">OK</string>
+</resources>

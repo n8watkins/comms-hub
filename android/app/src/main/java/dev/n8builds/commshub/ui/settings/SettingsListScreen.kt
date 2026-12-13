@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RingVolume
@@ -58,10 +59,10 @@ import dev.n8builds.commshub.ui.hours.HoursFailureOf
 import dev.n8builds.commshub.ui.hours.scheduleLine
 import dev.n8builds.commshub.ui.theme.LocalCallColors
 
-/** The categories, in two groups: what calls do, then who you are and which build this is. */
+/** The categories, in two groups: what calls do, then what is kept, who you are and which build this is. */
 private val Groups = listOf(
     listOf(SettingsCategory.HOURS, SettingsCategory.RINGING, SettingsCategory.PHONE_SETUP, SettingsCategory.BLOCKED),
-    listOf(SettingsCategory.ACCOUNT, SettingsCategory.ABOUT),
+    listOf(SettingsCategory.DATA_STORAGE, SettingsCategory.ACCOUNT, SettingsCategory.ABOUT),
 )
 
 /**
@@ -104,7 +105,7 @@ fun SettingsListScreen(
                 Groups.forEachIndexed { g, group ->
                     if (g > 0) Spacer(Modifier.height(12.dp))
                     SettingsCard {
-                        group.forEachIndexed { index, category ->
+                        group.filter { state.shows(it) }.forEachIndexed { index, category ->
                             if (index > 0) SettingsDivider()
                             CategoryRow(category, summaryFor(category, state), onClick = { onOpen(category, null) })
                         }
@@ -171,9 +172,26 @@ private fun summaryFor(category: SettingsCategory, state: SettingsState): Summar
             else -> pluralStringResource(R.plurals.settings_blocked_count, count, count)
         },
     )
+    SettingsCategory.DATA_STORAGE -> dataStorageSummary(state.dataStorage)
     SettingsCategory.ACCOUNT -> Summary(state.account?.email?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_account_signed_in))
     SettingsCategory.ABOUT -> state.pendingUpdate?.let { Summary(stringResource(R.string.settings_about_update, it), Tone.NEWS) }
         ?: Summary(stringResource(R.string.settings_about_summary, state.versionName))
+}
+
+/** "0.5 MB of 20 MB, 12 recordings"; amber when the database nears what the nightly backup can copy. */
+@Composable
+private fun dataStorageSummary(data: DataStorageState?): Summary {
+    val storage = data?.storage ?: return Summary(stringResource(R.string.data_storage_summary_loading))
+    val bytes = storage.databaseBytes ?: return Summary(stringResource(R.string.data_storage_summary_loading))
+    return Summary(
+        stringResource(
+            R.string.data_storage_summary,
+            DataStorageText.size(bytes),
+            DataStorageText.size(storage.backupLimitBytes),
+            counted(R.plurals.data_storage_recordings, storage.recordings),
+        ),
+        if (storage.attention) Tone.WARNING else Tone.PLAIN,
+    )
 }
 
 @Composable
@@ -198,6 +216,7 @@ fun categoryIcon(category: SettingsCategory, update: Boolean = false): ImageVect
     SettingsCategory.RINGING -> Icons.Outlined.RingVolume
     SettingsCategory.PHONE_SETUP -> Icons.Outlined.PhoneAndroid
     SettingsCategory.BLOCKED -> Icons.Outlined.Block
+    SettingsCategory.DATA_STORAGE -> Icons.Outlined.DataUsage
     SettingsCategory.ACCOUNT -> Icons.Outlined.AccountCircle
     SettingsCategory.ABOUT -> if (update) Icons.Outlined.SystemUpdate else Icons.Outlined.Info
 }
@@ -240,7 +259,7 @@ private fun CategoryRow(category: SettingsCategory, summary: Summary, onClick: (
 @Composable
 private fun SearchResults(state: SettingsState, query: String, onOpen: (SettingsCategory, SettingKey?) -> Unit) {
     val context = LocalContext.current
-    val matches = remember(query, state) { SettingsIndex.search(query, context::getString, state::shows) }
+    val matches = remember(query, state) { SettingsIndex.search(query, context::getString) { state.shows(it) } }
     if (matches.isEmpty()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),

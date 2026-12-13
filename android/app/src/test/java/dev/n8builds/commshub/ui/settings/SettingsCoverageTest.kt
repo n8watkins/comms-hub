@@ -67,6 +67,8 @@ class SettingsCoverageTest {
 
     @Test fun phoneSetup() = check(SettingsCategory.PHONE_SETUP)
 
+    @Test fun dataStorage() = check(SettingsCategory.DATA_STORAGE)
+
     @Test fun account() = check(SettingsCategory.ACCOUNT)
 
     @Test fun about() = check(SettingsCategory.ABOUT)

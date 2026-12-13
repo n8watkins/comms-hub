@@ -29,6 +29,7 @@ import {
 } from "./links";
 import { listState, numberActions, type ListState } from "./blocklist";
 import { copyRecording, getRecording, needsRetry, type RecordingDeps, type RecordingRow } from "./recordings";
+import { PERIOD_LABELS, isPeriod } from "./retention";
 import { assistantNameCapitalized } from "./assistant";
 import { lineFor } from "./lines";
 import { DEFAULT_CENTS_PER_MINUTE } from "./limits";
@@ -249,6 +250,10 @@ function messagesHtml(call: CallRow, messages: TranscriptMessage[], assistant: s
 
 /** The recording: a Listen button like the emails', a seek bar once it plays, and the native player as fallback. */
 function audioHtml(recording: RecordingRow | null, audioUrl: string | null, lengthSecs: number | null): string {
+  if (recording?.removed_at) {
+    const label = isPeriod(recording.removed_after) && recording.removed_after !== "forever" ? PERIOD_LABELS[recording.removed_after] : null;
+    return `<p class="none">${label ? `Recording removed after ${escapeHtml(label)}.` : "The recording was removed."}</p>`;
+  }
   if (!(recording?.stored_at && audioUrl)) return `<p class="none">The recording is still being saved. Reload this page in a minute.</p>`;
   const len = lengthSecs !== null && lengthSecs > 0 ? relative(lengthSecs) : "";
   return `<audio id="rec" controls preload="metadata" src="${escapeHtml(audioUrl)}"${lengthSecs ? ` data-len="${Math.round(lengthSecs)}"` : ""}></audio>
@@ -277,6 +282,8 @@ export interface CallPageInput {
   centsPerMinute: number;
   /** What a voicemail caller said; see VoicemailTranscript. Omitted or null: no such block. */
   voicemailTranscript?: VoicemailTranscript | null;
+  /** The retention period the transcript and summary were removed after ("" when unknown), or null when not removed. */
+  transcriptRemovedAfter?: string | null;
   /** The nonce of the page's style and script elements. */
   nonce: string;
 }
@@ -396,8 +403,15 @@ ${nextHtml}
 
   // A voicemail has no conversation; its words are in "What they said" above. A call the owner took
   // himself has no assistant conversation either.
+  const removedAfter = input.transcriptRemovedAfter;
   const transcriptHtml =
-    (isVoicemail || call.route === "human") && input.messages.length === 0
+    removedAfter != null
+      ? `<section class="card" id="transcript"><h2 class="ih">${DOC_ICON}Transcript</h2><p class="none">${
+          isPeriod(removedAfter) && removedAfter !== "forever"
+            ? `Transcript and summary removed after ${escapeHtml(PERIOD_LABELS[removedAfter].toLowerCase())}.`
+            : "The transcript and summary were removed."
+        }</p></section>`
+      : (isVoicemail || call.route === "human") && input.messages.length === 0
       ? ""
       : `<section class="card" id="transcript"><h2 class="ih">${DOC_ICON}Transcript</h2>${
           translation && summary && input.messages.some((m) => m.role !== "system" && m.role !== "tool") ? `<p class="lang tlang">As spoken, in ${escapeHtml(summary.spokenLanguage)}. The summary above is in English.</p>` : ""
@@ -456,19 +470,25 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
   }
   if (!call) return forbidden();
 
-  const [summary, messages, recording, state, contact] = await Promise.all([
+  const [summary, messages, recording, state, contact, transcriptRemoved] = await Promise.all([
     loadSummary(deps.db, sessionId).catch(() => null),
     getTranscript(deps.db, sessionId).catch(() => []),
     getRecording(deps.db, sessionId).catch(() => null),
     listState(deps.db, call.from_number),
     call.from_number ? lookupContact(deps.db, call.from_number).catch(() => null) : Promise.resolve(null),
+    // Its own query, so the page still opens on a database without migration 0023.
+    deps.db
+      .prepare("SELECT transcript_removed_at, transcript_removed_after FROM calls WHERE call_session_id = ?1")
+      .bind(sessionId)
+      .first<{ transcript_removed_at: string | null; transcript_removed_after: string | null }>()
+      .catch(() => null),
   ]);
 
   // A copy that failed earlier is tried again through the API, in the background.
   if (needsRetry(recording)) deps.background(copyRecording(deps, sessionId, [], recording?.recording_id ?? null));
 
   const origin = url.origin;
-  const audioUrl = recording?.stored_at ? await buildCallLink(origin, deps.linkSecret, "audio", sessionId, AUDIO_LINK_TTL_SECONDS) : null;
+  const audioUrl = recording?.stored_at && !recording.removed_at ? await buildCallLink(origin, deps.linkSecret, "audio", sessionId, AUDIO_LINK_TTL_SECONDS) : null;
   const actions = await numberActions(origin, deps.linkSecret, call.from_number, state, PAGE_LINK_TTL_SECONDS, deps.assistantName);
   const listsUrl = hubListsUrl(deps.hubUrl) ?? (await buildListsLink(origin, deps.linkSecret, PAGE_LINK_TTL_SECONDS));
 
@@ -489,6 +509,7 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
       centsPerMinute: deps.centsPerMinute ?? DEFAULT_CENTS_PER_MINUTE,
       // Stored by transcribe.ts after the voicemail; null while transcription is off or it failed.
       voicemailTranscript: voicemailTranscriptOf(call),
+      transcriptRemovedAfter: transcriptRemoved?.transcript_removed_at ? (transcriptRemoved.transcript_removed_after ?? "") : null,
       nonce: n,
     }),
   );

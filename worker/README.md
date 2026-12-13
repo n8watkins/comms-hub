@@ -131,10 +131,10 @@ What this limit does not count, each with its own bound:
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0022 is applied, one probe each; 0021 only while `TEXTING` is on), `email_binding`, `limits_config` (the three limit variables are usable numbers and `MAX_OPEN_ASSISTANT_CALLS` a whole number), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0023 is applied, one probe each; 0021 only while `TEXTING` is on), `email_binding`, `limits_config` (the three limit variables are usable numbers and `MAX_OPEN_ASSISTANT_CALLS` a whole number), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`), `0019` (`bookings.rescheduled_at`) and `0022` (`calls.assistant_started_at`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`), `0019` (`bookings.rescheduled_at`) `0022` (`calls.assistant_started_at`) and `0023` (the retention tables and columns), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
@@ -169,6 +169,8 @@ The alternatives were rejected:
 - Relying on Time Travel alone leaves nothing after 7 days (free) or 30 days (paid) and nothing outside Cloudflare's D1.
 The price is a size ceiling: one run holds the database in memory (128 MB per Worker run), so the job refuses a database over 20 MB (`too_large`, the step word logged and emailed).
 The live database was about 0.4 MB on 2026-12-09, so that is far away; if it ever fails that way, switch to the REST export in a Workflow.
+To give warning well before that, a successful backup whose dump is at 70% of the ceiling (14 MB) emails the owner once that month, and again in the same month if it passes 90% (`storage_alerts`, migration 0023); the apps' storage view shows the same share.
+Choosing shorter periods for transcripts and summaries is what makes the database smaller; audio is in R2 and does not count.
 On the Workers Free plan a cron run has only 10 ms of CPU time (Workers limits page), and compressing and encoding a large dump takes CPU; on Workers Paid the limit is 30 seconds by default.
 If the job fails on a plan with the free limit, the failure shows up as a failed day and an email, not as a problem for calls.
 
@@ -182,7 +184,7 @@ Within that bucket it only ever lists the prefix `daily/` and only deletes a key
 R2's free allowance is 10 GB-month, shared with call recordings and app builds, and 1 million write and 10 million read operations a month; the job makes about 4 operations a day (a list, a put, a head, a delete).
 So it costs $0.00.
 At R2's published standard price ($0.015 per GB-month, rising to $0.0185 for new subscriptions from 2027-01-01) even 100 MB of copies would be about 2 cents a month.
-Call recordings are out of scope: they are in R2 already and have their own 90-day rule.
+Call recordings are out of scope: they are in R2 already, and how long they are kept is the owner's choice (see "Retention and storage").
 
 **When it fails.**
 A failed run never touches calls: it is its own cron job, and one failing job cannot stop the others.
@@ -821,8 +823,77 @@ When `call.recording.saved` arrives, the Worker answers the event and then, in t
 The links in the event are tried first, then the API (`GET /v2/recordings/{recording_id}`).
 If every try fails, the event is still answered 200 and the failure is stored; the next time the call page is opened, a missing copy is tried again (at most every five minutes, ten tries in all).
 
-Audio is kept for 90 days by an R2 lifecycle rule on the prefix `recordings/` (created in the deploy order below); transcripts, summaries and call rows are kept.
-After 90 days the call page shows the transcript and says there is no recording.
+How long audio, transcripts and summaries are kept is the owner's choice; see "Retention and storage" below.
+The deploy order below also created an R2 lifecycle rule that deletes everything under `recordings/` after 90 days.
+That rule deletes audio whatever the owner chose, including "Keep forever", so with retention in place it should be removed (see "The old 90-day R2 rule").
+When a recording is gone, the call page and the app say so ("Recording removed after 90 days.") and keep the transcript if it is still kept.
+
+### Retention and storage
+
+The owner chooses how long the Worker keeps two things, in the Android app (Settings, Data and storage) or the Hub (Settings, Data and storage):
+- **Recordings:** voicemail and call audio (the R2 copy under `recordings/` and the Telnyx copy).
+- **Transcripts and summaries:** what was said (`transcript_messages`), the receptionist's summary (`insights.summary_json`) and its flags (`insight_flags`), the voicemail words (`calls.voicemail_transcript`), and the contact suggestions taken from a call (`contact_suggestions`).
+
+The choices are 30 days, 90 days, 6 months, 1 year, 2 years and Keep forever.
+The apps suggest recordings 90 days and transcripts and summaries 1 year, and say so as a suggestion.
+
+**Nothing is deleted until the owner chooses.**
+Migration 0023 adds the setting as `retention_settings`, which starts empty.
+An empty table reads as Keep forever for both (`chosen: false`), and the cleanup then removes nothing the owner can see.
+`test/retention.test.ts` proves it with old recordings and transcripts in place, both with no row and with an explicit Keep forever.
+
+**What a period deletes.**
+A call is old enough when it started before midnight (Los Angeles time) of the day that many days or months ago.
+So with 90 days, on the evening of March 15 every call from before midnight of December 15 is removed, and none newer; the boundary follows the clock changes, and "6 months" from August 31 is February 28 (or 29).
+The cleanup never removes a call row, so the call log is complete whatever the setting.
+A removed recording keeps its `call_recordings` row with `removed_at` and `removed_after` (the period), and the call's audio link is cleared.
+A removed transcript clears the fields above and sets `calls.transcript_removed_at` and `transcript_removed_after`.
+`GET /api/calls/<id>` returns both as `recordingRemoved` and `transcriptRemoved` (`{removedAt, period, periodLabel}` or null), and the call page says "Recording removed after 90 days." and "Transcript and summary removed after 1 year.".
+
+**What is never removed by a period.**
+- The call log itself (`calls`): only "Delete this person's data" removes call rows.
+- A call with a meeting still to come (a booking from that call that is pending, being confirmed, or confirmed and not yet over) keeps its recording and transcript until the meeting has passed, so the owner can still listen before it.
+- Bookings, the block and voicemail lists, Google contacts and texting opt-outs.
+- There is no "keep this one" marker on a call yet, so nothing else is exempt; the assistant's flags are not an owner's mark and are removed with the transcript.
+
+**Internal logs are pruned after 30 days, always.**
+`events` (webhook and job events), `push_sends` (notification claims) and `call_tool_state` (the assistant's per-call scratch state) older than 30 days are deleted on every run whatever the owner chose, because nothing reads them later.
+They are not owner-visible: no screen, email or report shows them.
+
+**The cleanup.**
+The cron job `retention` runs every 15 minutes with the others.
+Each run removes at most 50 recordings and 200 calls' transcripts, prunes at most 1,000 rows of each log table, and makes at most 20 Telnyx deletes, so it never runs long; a backlog shrinks over the next runs.
+Every step is idempotent: what is removed is marked, a run that stops half way leaves the rest for the next run, and running twice changes nothing.
+A recording is removed from R2 first; if R2 fails, nothing in D1 changes and the next run tries again.
+The Telnyx copy is then deleted with `DELETE /v2/recordings/{recording_id}` (developers.telnyx.com/api-reference/call-recordings/delete-a-call-recording); a 404 counts as already gone, and a failure is queued in `recording_deletes` and tried again after an hour, up to 20 times.
+The job logs counts and fixed step words only (`retention_run`, `retention_step_failed`), never a number, a name or a word of a call.
+Each Los Angeles day's totals are kept in `retention_days` (runs, recordings and transcripts removed, Telnyx deletes, log rows pruned, people deleted, failures, the last failing step), which is the job's daily report:
+`npx wrangler d1 execute comms-hub-calls --remote --command "SELECT * FROM retention_days ORDER BY day_key DESC LIMIT 14"`.
+
+**Before a period is saved.**
+`GET /api/settings/retention/preview?recordings=90d&transcripts=1y` counts what that choice would delete, with the same SQL as the cleanup, and changes nothing.
+The apps ask first whenever the count is above zero ("This deletes 14 recordings and 3 transcripts older than 90 days. This cannot be undone.") and save only after the owner confirms; a choice that deletes nothing is saved at once.
+The deletion itself happens in the next cleanup runs.
+
+**Delete this person's data.**
+`POST /api/people/<number>/delete` with `{"confirm": "<the same number>"}` removes everything about one caller: every call with them (in either direction) with its recordings (R2 and Telnyx), transcripts, summaries, flags, events, notification claims and the assistant's state, their contact suggestions, their meetings that are over, and while `TEXTING` is on their texts.
+It keeps a meeting still to come (and says so), the block and voicemail lists, the Google contact, and a texting opt-out (that one is the law: a STOP must outlive the history).
+While texting is off it never reads the texting tables.
+It removes at most 500 calls per request and answers `done: false` when more are left; the Android app asks again until it is done.
+The person screen of the Android app has the button, behind two questions.
+
+**The storage view.**
+`GET /api/storage` returns the database size, its share of the backup's 20 MB ceiling, the number of calls, recordings and transcripts with the oldest date of each, and the bytes of audio.
+The database size is D1's own figure: every D1 result carries `meta.size_after`, "the size of the database after the query is successfully applied" (developers.cloudflare.com/d1/worker-api/return-object/).
+The audio bytes are the sum of the sizes stored when each recording was copied (`call_recordings.size_bytes`); the bucket is never listed.
+So one request is one D1 batch of three small queries, and no R2 call.
+`attention` is true at 70% of the backup ceiling; the apps then show the size in amber (the Android app) or a red meter (the Hub).
+
+**The old 90-day R2 rule.**
+The lifecycle rule `expire-recordings-90d` from deploy step 4 deletes audio after 90 days on its own.
+It makes "Keep forever" and the longer periods untrue for audio, and it removes objects behind the Worker's back, so the storage view counts audio that may already be gone.
+Once migration 0023 and this Worker are live, the owner should delete that rule (`npx wrangler r2 bucket lifecycle remove comms-hub-recordings --name expire-recordings-90d`), and choose a period in the app.
+The cleanup does not mind an object that is already gone.
 
 ### Voicemail transcripts
 
@@ -1161,8 +1232,12 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/contacts?q=&limit=` | `{contacts: [{id, name, organization, personal, numbers}], total}`: the owner's Google contacts from `contacts_cache`, one entry per person with all their numbers (E.164), sorted by name. `q` matches the name, organization or number (wildcards are plain text); `limit` is 1 to 1000 (default 500), and `total` counts all matches. `id` is the Google resource name without `people/`. The email address is never sent. Read-only; used by the Android app. |
 | `GET /api/contacts/<id>` | `{contact: {id, name, organization, personal, numbers, blockedNumbers, recentCalls: [{id, startedAt, kind, durationSecs}]}}`: `blockedNumbers` are the contact's numbers on the block list now, `recentCalls` the latest 10 calls from any of the numbers. 404 for an unknown id. |
 | `POST /api/contacts` | Body `{name, number, company?}`: saves a new contact to Google Contacts (label from `LABEL_N8BUILDS`) and puts it in `contacts_cache` at once, so the next call list shows the name. The name is required (up to 100 characters, no links), the number must be E.164 exactly (`+15555550100`), the company is optional (up to 100). Answers 201 `{contact: {name, organization, personal}, created: true}`, or 200 with `created: false` and the existing contact when the number already belongs to one (nothing is sent to Google). 400 `bad_name`, `bad_number`, `bad_company` or `bad_body`; 503 `google_not_connected`; 403 `needs_contacts_write` when Google refuses because the stored token has no contacts write permission (nothing is saved); 502 `google_refused` for any other Google refusal. Used by the Android app, "Save as contact". |
-| `GET /api/status` | `{status: LineStatus}`. Read-only. |
+| `GET /api/status` | `{status: LineStatus}`. Read-only. `status.dataControls: true` tells the apps the retention, storage and person-delete routes exist. |
 | `GET /api/settings/ringing`, `PUT /api/settings/ringing` | The owner's ringing hours (see "Ringing hours set from the app"). |
+| `GET /api/settings/retention`, `PUT /api/settings/retention` | How long recordings and transcripts are kept: `{retention: {recordings, transcripts, chosen, recommended}}`; the PUT takes `{recordings, transcripts}` (each `30d`, `90d`, `6m`, `1y`, `2y` or `forever`). See "Retention and storage". |
+| `GET /api/settings/retention/preview?recordings=&transcripts=` | What that choice would delete now, counted with the cleanup's own SQL; changes nothing. |
+| `GET /api/storage` | Database size, its share of the backup ceiling, counts, audio bytes and the oldest item; one D1 batch, no R2 call. |
+| `POST /api/people/<number>/delete` | Body `{"confirm": "<the same number>"}`. Removes everything about one caller, at most 500 calls a request; answers what was removed and `done`. |
 | `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |
 | `GET /api/calling/outgoing?to=&since=` | `{call: {id, outcome, status} \| null}`: the newest outgoing call to `to` (E.164) stored at or after `since` (ISO time, at most 6 hours back). `outcome` is null while the call is still going. 400 `bad_number` or `bad_since`. See "Outgoing calls". |
 | `GET /api/devices` | `{devices: [{id, name, prefix, createdAt, lastUsedAt, current}]}`. |
@@ -1404,6 +1479,7 @@ A job that throws is logged as `scheduled_job_failed` with its name and never st
 | `weekly_summary` | With `WEEKLY_SUMMARY` `on`, sends "This week's calls" once a week on `WEEKLY_SUMMARY_DAY` at or after `DIGEST_TIME` (see "Weekly summary"). Does nothing when it is off. |
 | `db_backup` | Once a day at or after `BACKUP_TIME`, writes a compressed SQL dump of every table to the `comms-hub-db-backups` bucket and removes copies beyond `BACKUP_KEEP_COPIES` (see "Nightly database backup"). |
 | `balance_check` | Once a day at or after `BALANCE_CHECK_TIME`, reads the Telnyx balance and emails once per low period when it is below `LOW_BALANCE_DOLLARS` (see "Low-balance alert"). |
+| `retention` | Removes recordings and transcripts older than the owner's chosen periods (nothing until he chooses), retries failed Telnyx deletes, and prunes internal logs older than 30 days, a bounded amount per run (see "Retention and storage"). |
 
 ## Authentication
 
@@ -1449,10 +1525,10 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0016_owner_settings.sql` | Adds `owner_settings` (at most one row: the "receptionist takes everything" switch and the weekly ring schedule as JSON, set from the Android app). |
 | `0017_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
 | `0021_texting.sql` | Adds `text_messages` (one row per text, both directions, Telnyx's message id unique) and `text_opt_outs` (numbers that texted STOP). Apply it only when texting is switched on; nothing reads these tables while `TEXTING` is off, and `/health/deep` checks them only while it is on. 0018 to 0020 belong to other branches. |
-
 | `0019_booking_cancelled.sql` | Widens `bookings.status` to take `cancelled` (the table is rebuilt, every row kept) and adds `bookings.rescheduled_at` (when the owner last moved a confirmed meeting from the app). Number 0018 belongs to another branch, so the numbers rise with a gap until it lands. |
 | `0020_booking_calendar.sql` | Adds `bookings.calendar_id` (the calendar the booking's event is on; null for bookings made before, which the Worker treats as `primary`). |
 | `0022_assistant_started.sql` | Adds `calls.assistant_started_at` (when the Worker gave the call to the assistant, see "Spending limit") and an index on it. Apply it before deploying the code that uses it: without the column every claim fails, so every caller gets voicemail (`limit_unavailable`) and `/health/deep` reports `migrations` false. |
+| `0023_retention.sql` | Adds `retention_settings` (empty until the owner chooses, which reads as Keep forever), `call_recordings.removed_at` and `removed_after`, `calls.transcript_removed_at` and `transcript_removed_after`, `recording_deletes` (Telnyx deletes still to retry), `retention_days` (the cleanup's daily report) and `storage_alerts` (when the database-size email last went out). It needs nothing from 0021. Apply it before deploying the Worker that carries it: the call list reads its columns and `/health/deep` checks it. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.

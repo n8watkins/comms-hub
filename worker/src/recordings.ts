@@ -36,13 +36,17 @@ export interface RecordingRow {
   stored_at: string | null;
   attempts: number;
   last_attempt_at: string | null;
+  /** Set once the retention cleanup removed the audio (retention.ts); such a recording is never copied again. */
+  removed_at?: string | null;
+  /** The period word that applied ("90d"). */
+  removed_after?: string | null;
 }
 
 export function recordingKey(sessionId: string, contentType: string): string {
   return `${RECORDING_PREFIX}${sessionId}.${contentType === "audio/wav" ? "wav" : "mp3"}`;
 }
 
-const COLUMNS = "call_session_id, recording_id, r2_key, size_bytes, content_type, stored_at, attempts, last_attempt_at";
+const COLUMNS = "call_session_id, recording_id, r2_key, size_bytes, content_type, stored_at, attempts, last_attempt_at, removed_at, removed_after";
 
 export async function getRecording(db: D1Database, sessionId: string): Promise<RecordingRow | null> {
   return db.prepare(`SELECT ${COLUMNS} FROM call_recordings WHERE call_session_id = ?1`).bind(sessionId).first<RecordingRow>();
@@ -75,6 +79,8 @@ export async function copyRecording(
   try {
     await noteRecording(deps.db, sessionId, recordingId);
     const row = await getRecording(deps.db, sessionId);
+    // Removed by the retention cleanup: the owner chose not to keep it, so it is never fetched again.
+    if (row?.removed_at) return "failed";
     if (row?.stored_at && row.r2_key && (await deps.bucket.head(row.r2_key))) return "already";
 
     await deps.db
@@ -147,7 +153,7 @@ async function markFailed(deps: RecordingDeps, sessionId: string, message: strin
  * recording id, nothing stored, the last try was a while ago and the tries are not used up.
  */
 export function needsRetry(row: RecordingRow | null, now: Date = new Date()): boolean {
-  if (!row || row.stored_at || !row.recording_id || row.attempts >= MAX_ATTEMPTS) return false;
+  if (!row || row.removed_at || row.stored_at || !row.recording_id || row.attempts >= MAX_ATTEMPTS) return false;
   if (!row.last_attempt_at) return true;
   return now.getTime() - Date.parse(row.last_attempt_at) >= RETRY_AFTER_MS;
 }

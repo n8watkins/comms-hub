@@ -143,6 +143,7 @@ const STATES: State[] = [
       await p.waitForTimeout(500);
     },
   },
+  { name: "27b-settings-data", hash: "hub-settings-data" },
   { name: "28-settings-display", hash: "hub-settings-display" },
   { name: "29-settings-account", hash: "hub-settings-account" },
   { name: "30-settings", hash: "hub-settings" },

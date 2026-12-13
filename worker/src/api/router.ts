@@ -30,11 +30,15 @@ import { businessNumber, handleNativeSignIn, NATIVE_SIGN_IN_PATH, type NativeEnv
 import { handleSettings } from "./settings";
 import { handleCounts, handlePushToken } from "./push";
 import { callingConfigured, readStatus, type StatusEnv } from "./status";
+import { handlePeople } from "./people";
+import { handleTexts, textingOff } from "./texts";
+import { textingOn, type TextingEnv } from "../texting/config";
+import { searchTexts } from "../texting/search";
 import type { JWTVerifyGetKey } from "jose";
 
 export const API_PREFIX = "/api/";
 
-export type ApiEnv = Env & AccessSettings & StatusEnv & NativeEnv;
+export type ApiEnv = Env & AccessSettings & StatusEnv & NativeEnv & TextingEnv;
 
 export interface ApiDeps {
   /** Builds the Telnyx client for recording recovery; tests inject a fake. */
@@ -354,7 +358,11 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
       case "calls":
         return await handleCalls(request, env, deps, rest);
       case "search":
-        return rest.length > 0 ? notFound() : await handleSearch(request, env.DB);
+        return rest.length > 0 ? notFound() : await handleSearch(request, env.DB, textingOn(env) ? searchTexts : undefined);
+      case "texts":
+        return textingOn(env) ? await handleTexts(request, env, { fetch: deps.fetch, log: deps.log }, rest) : textingOff();
+      case "people":
+        return await handlePeople(request, env.DB, rest, textingOn(env));
       case "blocked":
         return await handleBlocked(request, env, rest);
       case "voicemail-list":
@@ -372,7 +380,7 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
       case "push":
         return await handlePushToken(request, env.DB, caller, rest);
       case "counts":
-        return await handleCounts(request, env.DB, rest);
+        return await handleCounts(request, env.DB, rest, textingOn(env));
       case "calling":
         if (rest.length === 1 && rest[0] === "outgoing") {
           return request.method === "GET" ? await handleOutgoingResult(url, env.DB) : methodNotAllowed("GET");

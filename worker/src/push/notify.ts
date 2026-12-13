@@ -17,9 +17,14 @@ import { FILTER_SQL } from "../api/history";
 import { MIN_VOICEMAIL_SECONDS } from "../voicemail";
 import { accessToken, parseServiceAccount, sendFcm, type SendOutcome, type ServiceAccount } from "./fcm";
 
-export type PushType = "message" | "voicemail" | "meeting_hold";
+export type PushType = "message" | "voicemail" | "meeting_hold" | "text";
 
-export type PushEvent = { type: "message"; callId: string } | { type: "voicemail"; callId: string } | { type: "meeting_hold"; bookingId: string; callId: string | null };
+/** `text`: an incoming text message (texting/webhook.ts), sent only while TEXTING is on. */
+export type PushEvent =
+  | { type: "message"; callId: string }
+  | { type: "voicemail"; callId: string }
+  | { type: "meeting_hold"; bookingId: string; callId: string | null }
+  | { type: "text"; textId: string };
 
 /** A claim older than this is assumed abandoned (the Worker died mid-send) and may be retaken. */
 export const CLAIM_TTL_MS = 2 * 60 * 1000;
@@ -32,17 +37,28 @@ export const PUSH_TTL_SECS = 24 * 60 * 60;
 export const KEY_EVENT = "hub_event";
 export const KEY_CALL = "call_id";
 export const KEY_BOOKING = "booking_id";
+export const KEY_TEXT = "text_id";
 
 export function eventKey(event: PushEvent): string {
+  if (event.type === "text") return `text:${event.textId}`;
   return event.type === "meeting_hold" ? `hold:${event.bookingId}` : `${event.type}:${event.callId}`;
 }
 
 /** The FCM data map: the type and ids, nothing else. */
 export function pushData(event: PushEvent): Record<string, string> {
   const data: Record<string, string> = { [KEY_EVENT]: event.type };
+  if (event.type === "text") {
+    data[KEY_TEXT] = event.textId;
+    return data;
+  }
   if (event.callId) data[KEY_CALL] = event.callId;
   if (event.type === "meeting_hold") data[KEY_BOOKING] = event.bookingId;
   return data;
+}
+
+/** A new incoming text (texting/webhook.ts). */
+export async function notifyText(deps: PushDeps, textId: string): Promise<void> {
+  await notifyOwner(deps, { type: "text", textId });
 }
 
 export interface PushDeps {

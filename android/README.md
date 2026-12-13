@@ -6,7 +6,8 @@ The owner signs in with his Google account, as in the Hub; the Comms Hub Worker 
 It is built on the official Telnyx Android WebRTC SDK (MIT), version 3.8.3, and its call handling started from the SDK's `samples/connection_service_app` (see `NOTICE`).
 
 Version 1 does only this: Google sign-in, registration status, incoming calls, the in-call screen, a dial pad, and the permission and battery checks.
-Texting and chat are for later lanes.
+Texting is built on the server and switched off (`../docs/texting-api.md`); its screens in the app are a later lane, and stay hidden while `GET /api/status` says `texting: false`.
+Chat is for a later lane.
 
 ## Call history
 
@@ -25,7 +26,7 @@ Nothing from the history is written to the log.
 **Messages** is an inbox of every call the owner did not take himself where the caller said something: the receptionist's conversations and recorded voicemails, one list, newest first, under day headings (`GET /api/calls?filter=messages`, the first page kept encrypted like the call list).
 Each row has the avatar, who, the time, a labeled type ("Receptionist" or "Voicemail") with its own icon, two lines of preview (the receptionist's summary, or the start of the voicemail's words), an unread dot and a call button; the chips All, Receptionist and Voicemail narrow the loaded pages.
 Opening a row marks it read.
-There is no texting of any kind: Messages are call conversations and voicemails only.
+Messages are call conversations and voicemails only: texting is built on the server but switched off, and the app has no texting screens yet.
 
 **Search** starts from the "Search calls and messages" field at the top of the Messages tab and opens a search screen with the keyboard up.
 One search finds calls by the caller's name or organization, number (in any format), the receptionist's summary, the conversation and the voicemail's words (`GET /api/search?q=`, done by the server, 20 results a page with a Load more button).

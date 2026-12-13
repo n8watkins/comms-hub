@@ -20,8 +20,9 @@
 
 import { assistantNameCapitalized } from "./assistant";
 import { CALL_COLUMNS, type CallRow } from "./calls";
-import { claimDigest, commonLine, digestItem, type DigestCall, type DigestItem } from "./digest";
-import { billedMinutes, dollars, escapeHtml, flagPills, flagTone, formatLocalTime, historyLink, minorLines, noOrphan, panel, shell, strip, type Outcome, type PanelTone } from "./emailkit";
+import { byLine, claimDigest, commonLine, digestItem, type DigestCall, type DigestItem } from "./digest";
+import { billedMinutes, dollars, escapeHtml, flagPills, flagTone, formatLocalTime, historyLink, lineSection, minorLines, noOrphan, panel, shell, strip, type Outcome, type PanelTone } from "./emailkit";
+import { lineOfCall, loadLines } from "./lines";
 import { lookupContact } from "./google/contacts";
 import { workerOrigin } from "./google/bookings";
 import { localClock, localMidnightUtc } from "./limits";
@@ -217,10 +218,14 @@ export function composeWeeklyEmail(input: WeeklyEmailInput): Email {
     const title = [p.isNew ? "New caller" : "", callsAndTime(p)].filter((x) => x !== "").join(" · ");
     return panel(title, inner, personTone(p), null, "", input.assetOrigin) + historyLink(p.item.href);
   };
+  // One line: the people as one list, as before lines existed. Several: a section per line (by each person's
+  // latest call), its icon at the top.
+  const groups = line ? [{ line, items: people.map((p) => ({ ...p, line: p.item.line })) }] : byLine(people.map((p) => ({ ...p, line: p.item.line })));
+  const sectionCount = (n: number): string => plural(n, "caller", "callers");
   const body = [
     strip({ line, assetOrigin: input.assetOrigin, time: formatLocalTime(input.now.toISOString()), outcome, meta }),
     panel("Totals", totalsHtml, "neutral", null, "", input.assetOrigin),
-    ...people.map(personHtml),
+    ...groups.flatMap((g) => [line ? "" : lineSection(g.line, input.assetOrigin, sectionCount(g.items.length)), ...g.items.map(personHtml)]),
     moreText ? panel("More", noOrphan(escapeHtml(moreText)), "neutral") : "",
   ]
     .filter((r) => r !== "")
@@ -233,17 +238,20 @@ export function composeWeeklyEmail(input: WeeklyEmailInput): Email {
     ...rows.map((r) => `${r.label}: ${r.value}`),
     "",
     `People who called (${totalPeople}${newCallers > 0 ? `, ${newCallers} new` : ""}), most recent first:`,
-    ...people.flatMap((p) =>
-      [
-        "",
-        `${p.item.who}${p.isNew ? " (new caller)" : ""}`,
-        callsAndTime(p).replace(" · ", ", "),
-        p.item.flags.length > 0 ? `FLAGGED: ${p.item.flags.map((f) => f.label).join(", ")}` : "",
-        p.item.summary,
-        p.item.translation,
-        p.item.href ? `Open in call history: ${p.item.href}` : "",
-      ].filter((l, n) => n === 0 || l !== ""),
-    ),
+    ...groups.flatMap((g) => [
+      ...(line ? [] : ["", `== ${g.line.name}: ${sectionCount(g.items.length)} ==`]),
+      ...g.items.flatMap((p) =>
+        [
+          "",
+          `${p.item.who}${p.isNew ? " (new caller)" : ""}`,
+          callsAndTime(p).replace(" · ", ", "),
+          p.item.flags.length > 0 ? `FLAGGED: ${p.item.flags.map((f) => f.label).join(", ")}` : "",
+          p.item.summary,
+          p.item.translation,
+          p.item.href ? `Open in call history: ${p.item.href}` : "",
+        ].filter((l, n) => n === 0 || l !== ""),
+      ),
+    ]),
     moreText ? `\n${moreText}` : "",
     "",
   ].join("\n");
@@ -348,12 +356,13 @@ export async function runWeeklySummary(deps: WeeklyDeps, now: Date = new Date())
     ]);
 
     const origin = workerOrigin(deps.workerUrl);
+    const lines = await loadLines(db, deps.log);
     const people: WeeklyPerson[] = [];
     for (const row of latest.results) {
       const from = row.from_number;
       const contactName = from ? ((await lookupContact(db, from).catch(() => null))?.display_name ?? null) : null;
       const href = hubCallUrl(deps.hubUrl, row.call_session_id) ?? (origin ? await buildCallLink(origin, deps.linkSecret, "view", row.call_session_id, EMAIL_LINK_TTL_SECONDS) : null);
-      const call: DigestCall = { call: row, summary: parseSummary(row.summary_json), contactName, href };
+      const call: DigestCall = { call: row, summary: parseSummary(row.summary_json), contactName, href, line: lineOfCall(lines, row) };
       // The send day is the list's own day and no call is on it, so every call time carries its weekday.
       const item = digestItem(call, { listDayKey: dayKey, centsPerMinute: deps.centsPerMinute, assistantName: deps.assistantName });
       people.push({ item, count: row.n, isNew: from !== null && row.earlier === 0 });

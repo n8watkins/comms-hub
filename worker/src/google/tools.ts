@@ -45,7 +45,13 @@ import { dayBefore, dayOf, spokenSlot } from "./time";
 export interface ToolDeps {
   db: D1Database;
   google: GoogleClient | null;
+  /** The shared meeting rules; a call's own line may change some of them (rulesForLine). */
   rules: MeetingRules;
+  /**
+   * The rules for one line: its meeting settings over the shared ones, its own booking calendar, and every line's
+   * calendar as busy (linesettings.ts). Without it, every call uses `rules`, as before lines existed.
+   */
+  rulesForLine?: (lineId: string | null) => Promise<MeetingRules>;
   log: (event: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -79,6 +85,8 @@ interface LiveCall {
   controlId: string;
   /** The caller's number from the Worker's own call record (E.164), or null. */
   from: string | null;
+  /** The line the call came in on (migration 0024); null for the default line or a row without one. */
+  lineId: string | null;
 }
 
 /** The assistant call this request belongs to, or null when the Worker does not know it as in progress. */
@@ -88,12 +96,23 @@ async function liveCall(deps: ToolDeps, args: Record<string, unknown>, nowMs: nu
   const since = new Date(nowMs - LIVE_WINDOW_MS).toISOString();
   const row = await deps.db
     .prepare(
-      `SELECT from_number FROM calls
+      `SELECT * FROM calls
        WHERE call_control_id = ?1 AND route = 'assistant' AND status IN ('initiated', 'answered') AND received_at >= ?2`,
     )
     .bind(id, since)
-    .first<{ from_number: string | null }>();
-  return row ? { controlId: id, from: row.from_number } : null;
+    .first<{ from_number: string | null; line_id?: string | null }>();
+  return row ? { controlId: id, from: row.from_number, lineId: row.line_id ?? null } : null;
+}
+
+/** The rules for the call's line; the shared ones when lines are not wired in or the line's cannot be read. */
+async function rulesOf(deps: ToolDeps, call: LiveCall): Promise<MeetingRules> {
+  if (!deps.rulesForLine) return deps.rules;
+  try {
+    return await deps.rulesForLine(call.lineId);
+  } catch (error) {
+    deps.log("line_rules_failed", { message: String(error) });
+    return deps.rules;
+  }
 }
 
 const rejected = (rules: MeetingRules): ToolAnswer =>
@@ -132,10 +151,10 @@ const offerKey = (kind: MeetingKind, startMs: number): string => `${kind}|${new 
 // -- find_times ----------------------------------------------------------------------------------------
 
 export async function findTimes(deps: ToolDeps, args: Record<string, unknown>): Promise<ToolAnswer> {
-  const rules = deps.rules;
   const nowMs = deps.now?.() ?? Date.now();
   const call = await liveCall(deps, args, nowMs);
-  if (!call) return rejected(rules);
+  if (!call) return rejected(deps.rules);
+  const rules = await rulesOf(deps, call);
   const kind = parseKind(args.kind);
   if (kind === "interview") return interviewAnswer(rules);
   if (!kind) return reply({ status: "need_kind", say: "Would you like a phone call, or to meet in person?" });
@@ -191,8 +210,7 @@ function parseOffered(value: string | undefined): string[] {
 // -- hold_time ---------------------------------------------------------------------------------------------
 
 /** Is this exact start one the rules allow, and still open? Asks the calendar, so a made-up time is refused. */
-async function slotStillOpen(deps: ToolDeps, google: GoogleClient, kind: MeetingKind, startMs: number, nowMs: number): Promise<"open" | "taken" | "invalid"> {
-  const rules = deps.rules;
+async function slotStillOpen(deps: ToolDeps, rules: MeetingRules, google: GoogleClient, kind: MeetingKind, startMs: number, nowMs: number): Promise<"open" | "taken" | "invalid"> {
   const day = dayOf(startMs, rules.timeZone);
   if (startMs <= nowMs || dayBefore(day, firstDay(rules, nowMs)) || dayBefore(lastDay(rules, nowMs), day)) return "invalid";
   if (!candidateStarts(rules, kind, day).includes(startMs)) return "invalid";
@@ -207,10 +225,10 @@ async function releaseHold(db: D1Database, controlId: string): Promise<void> {
 }
 
 export async function holdTime(deps: ToolDeps, args: Record<string, unknown>): Promise<ToolAnswer> {
-  const rules = deps.rules;
   const nowMs = deps.now?.() ?? Date.now();
   const call = await liveCall(deps, args, nowMs);
-  if (!call) return rejected(rules);
+  if (!call) return rejected(deps.rules);
+  const rules = await rulesOf(deps, call);
   const number = call.from;
   const kindRaw = parseKind(args.kind);
   const reason = clean(args.reason, 300);
@@ -234,6 +252,7 @@ export async function holdTime(deps: ToolDeps, args: Record<string, unknown>): P
         reason: reason || "interview",
         created_at: new Date(nowMs).toISOString(),
         expires_at: null,
+        line_id: call.lineId,
       });
     }
     return interviewAnswer(rules);
@@ -272,7 +291,7 @@ export async function holdTime(deps: ToolDeps, args: Record<string, unknown>): P
   if (claim.meta.changes !== 1) return callLimit(rules);
 
   try {
-    const open = await slotStillOpen(deps, deps.google, kind, startMs, nowMs);
+    const open = await slotStillOpen(deps, rules, deps.google, kind, startMs, nowMs);
     if (open !== "open") {
       await releaseHold(deps.db, call.controlId);
       return reply({ status: "taken", say: "That time is no longer available. Let me find another one for you." });
@@ -295,6 +314,7 @@ export async function holdTime(deps: ToolDeps, args: Record<string, unknown>): P
         reason,
         created_at: new Date(nowMs).toISOString(),
         expires_at: new Date(nowMs + rules.holdExpiryHours * 3_600_000).toISOString(),
+        line_id: call.lineId,
       },
       { perNumber: rules.holdsPerNumber, total: rules.holdsPending },
     );

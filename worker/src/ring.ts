@@ -188,6 +188,8 @@ export interface LegState {
   t: string | null;
   /** The Call Control application id that places the legs. */
   x: string;
+  /** The line the call came in on (lines.ts); missing on legs placed before lines existed (the default line). */
+  n?: string | null;
 }
 
 /** client_state on the caller's leg while one of the owner's legs rings. */
@@ -220,7 +222,8 @@ export function decodeLegState(value: unknown): LegState | null {
   const k = strOrNull(o.k);
   const x = strOrNull(o.x);
   if (!c || !k || !x || !isDevice(o.w) || !Array.isArray(o.p) || !o.p.every(isDevice)) return null;
-  return { s: o.s, w: o.w, c, k, p: o.p, f: strOrNull(o.f), t: strOrNull(o.t), x };
+  const n = strOrNull(o.n);
+  return { s: o.s, w: o.w, c, k, p: o.p, f: strOrNull(o.f), t: strOrNull(o.t), x, ...(n ? { n } : {}) };
 }
 
 export function decodeWaitState(value: unknown): WaitState | null {
@@ -240,9 +243,16 @@ export interface RingDeps {
   /** The voice for the cell prompt when RING_PROMPT_VOICE is empty. */
   defaultVoice: string;
   log: Log;
-  /** Answers the caller with the assistant attached, exactly as a call without human-first routing. */
-  toAssistant: (callerControlId: string, sessionId: string) => Promise<void>;
+  /**
+   * Answers the caller with the assistant attached, exactly as a call without human-first routing. `lineId` is the
+   * line the call came in on (null: the default line), whose assistant answers.
+   */
+  toAssistant: (callerControlId: string, sessionId: string, lineId: string | null) => Promise<void>;
 }
+
+/** The SIP headers that tell the phone app which line is ringing (see worker/README.md, "Which line is ringing"). */
+export const LINE_HEADER = "X-Hub-Line";
+export const CALL_HEADER = "X-Hub-Call";
 
 /** What the Worker knows about the caller when the first phone is rung. */
 export interface RingStart {
@@ -255,6 +265,13 @@ export interface RingStart {
   carrierName?: string | null;
   attestation?: Attestation | null;
   attestationValidated?: boolean | null;
+  /** The line the call came in on; null or missing for the default line (kept out of client_state then). */
+  lineId?: string | null;
+  /**
+   * The line id to tell the app (LINE_HEADER and CALL_HEADER on its SIP INVITE), or null. Set only while the
+   * account has more than one line, so a single line rings exactly as before lines existed.
+   */
+  announceLine?: string | null;
 }
 
 async function bestEffort(deps: RingDeps, op: string, fn: () => Promise<unknown>): Promise<void> {
@@ -288,7 +305,13 @@ async function hangUpLeg(deps: RingDeps, callControlId: string, commandId: strin
  * Rings the first phone of `steps` that can be dialed. Returns false when none could be (each failure is
  * logged), so the caller goes on to the assistant. Never throws.
  */
-async function ringNext(deps: RingDeps, base: Omit<LegState, "s" | "w" | "p">, steps: HumanDevice[], appName: string | null = null): Promise<boolean> {
+async function ringNext(
+  deps: RingDeps,
+  base: Omit<LegState, "s" | "w" | "p">,
+  steps: HumanDevice[],
+  appName: string | null = null,
+  appHeaders: Array<{ name: string; value: string }> | null = null,
+): Promise<boolean> {
   const { config } = deps;
   for (let i = 0; i < steps.length; i += 1) {
     const w = steps[i];
@@ -315,7 +338,9 @@ async function ringNext(deps: RingDeps, base: Omit<LegState, "s" | "w" | "p">, s
       };
       // Only the app gets the caller's name (ringname.ts), and only with the caller's own number as caller id.
       const name = w === "app" && showCaller ? appName : null;
-      const leg = await dialWithName(deps, body, name, `ring-${w}-${base.k}`);
+      // Only the app is told which line rings; the cell cannot read SIP headers.
+      const headers = w === "app" ? appHeaders : null;
+      const leg = await dialWithName(deps, body, name, `ring-${w}-${base.k}`, headers);
       deps.log("ring_dialed", { step: w, sessionId: base.k });
       // Remember the ringing leg on the caller's leg and in D1, so a caller who hangs up can have it cancelled.
       try {
@@ -333,14 +358,20 @@ async function ringNext(deps: RingDeps, base: Omit<LegState, "s" | "w" | "p">, s
 }
 
 /**
- * Dials, with `from_display_name` when there is a name. Should Telnyx refuse the request itself (400 or 422,
- * for example a name it will not take), the phone is dialed again without the name: a name is never worth
- * a ring that does not happen.
+ * Dials, with `from_display_name` when there is a name and `custom_headers` when there are headers. Should Telnyx
+ * refuse the request itself (400 or 422, for example a name it will not take), the phone is dialed again without
+ * either: a name or a line header is never worth a ring that does not happen.
  */
-async function dialWithName(deps: RingDeps, body: Record<string, unknown>, name: string | null, commandId: string) {
-  if (!name) return deps.client.dial(body, commandId);
+async function dialWithName(
+  deps: RingDeps,
+  body: Record<string, unknown>,
+  name: string | null,
+  commandId: string,
+  headers: Array<{ name: string; value: string }> | null = null,
+) {
+  if (!name && !headers?.length) return deps.client.dial(body, commandId);
   try {
-    return await deps.client.dial({ ...body, from_display_name: name }, commandId);
+    return await deps.client.dial({ ...body, ...(name ? { from_display_name: name } : {}), ...(headers?.length ? { custom_headers: headers } : {}) }, commandId);
   } catch (error) {
     if (!(error instanceof TelnyxCommandError) || (error.status !== 400 && error.status !== 422)) throw error;
     deps.log("ring_name_refused", { status: error.status });
@@ -357,7 +388,9 @@ export async function startRinging(deps: RingDeps, start: RingStart, steps: Huma
     f: start.from !== null && E164.test(start.from) ? start.from : null,
     t: start.to !== null && E164.test(start.to) ? start.to : null,
     x: start.connectionId,
+    ...(start.lineId ? { n: start.lineId } : {}),
   };
+  const headers = start.announceLine ? [{ name: LINE_HEADER, value: start.announceLine }, { name: CALL_HEADER, value: start.sessionId }] : null;
   // The name is looked up only when the app is rung, within its small time budget; it never fails the ring.
   const appName =
     steps.includes("app") && deps.config.appSipUri
@@ -366,7 +399,7 @@ export async function startRinging(deps: RingDeps, start: RingStart, steps: Huma
           { from: base.f, carrierName: start.carrierName ?? null, attestation: start.attestation ?? null, attestationValidated: start.attestationValidated ?? null },
         )
       : null;
-  if (!(await ringNext(deps, base, steps, appName))) await deps.toAssistant(start.callerControlId, start.sessionId);
+  if (!(await ringNext(deps, base, steps, appName, headers))) await deps.toAssistant(start.callerControlId, start.sessionId, start.lineId ?? null);
 }
 
 /**
@@ -499,9 +532,9 @@ async function onLegHangup(deps: RingDeps, legControlId: string, state: LegState
     deps.log("ring_stopped", { reason: "caller_gone_or_handled" });
     return;
   }
-  const { c, k, f, t, x } = state;
-  if (await ringNext(deps, { c, k, f, t, x }, state.p)) return;
-  await deps.toAssistant(c, k);
+  const { c, k, f, t, x, n } = state;
+  if (await ringNext(deps, { c, k, f, t, x, ...(n ? { n } : {}) }, state.p)) return;
+  await deps.toAssistant(c, k, n ?? null);
 }
 
 /** Handles any event on one of the owner's legs. Only toAssistant may throw (for a retryable failure). */

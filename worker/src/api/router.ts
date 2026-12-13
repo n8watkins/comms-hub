@@ -13,6 +13,9 @@ import type { TelnyxClient } from "../telnyx";
 import { authenticate, type Caller } from "./auth";
 import { decideBooking } from "../google/bookings";
 import { readContactSettings, readMeetingRules } from "../google/config";
+import { contactLabelFor, lineById, lineOfCall, loadLines } from "../lines";
+import { parseLineParam, readLineView, type LineView } from "./lineview";
+import { handleLines, ringingCalls } from "./lines";
 import { runSuggestion, suggestionForCall } from "../google/contactactions";
 import { lookupContact } from "../google/contacts";
 import type { GoogleFactory } from "../google/routes";
@@ -59,6 +62,11 @@ export interface ApiDeps {
 
 const notFound = (): Response => apiError(404, "not_found", "There is nothing here.");
 
+/** The lines, read once for this request, to put `line` on every item (lineview.ts). */
+export function lineViewFor(request: Request, env: ApiEnv, deps: Pick<ApiDeps, "log">): Promise<LineView> {
+  return readLineView(env.DB, new URL(request.url).origin, businessNumber(env), deps.log);
+}
+
 function sessionBody(env: ApiEnv, caller: Caller): unknown {
   return {
     signedInAs: caller.kind === "access" ? { kind: "access", email: caller.email } : { kind: "device", id: caller.device.id, name: caller.device.name },
@@ -82,14 +90,23 @@ async function handleCalls(request: Request, env: ApiEnv, deps: ApiDeps, parts: 
     const limitText = url.searchParams.get("limit");
     const limit = limitText === null ? DEFAULT_PAGE : Number(limitText);
     if (!Number.isInteger(limit) || limit < 1) return apiError(400, "bad_limit", "The limit must be a whole number from 1 to 100.");
-    return json(200, await listCalls(env.DB, { filter, cursor, limit }));
+    const view = await lineViewFor(request, env, deps);
+    // ?line=<id> keeps only that line's calls; absent or "all" lists every line.
+    const lineId = parseLineParam(view, url.searchParams.get("line"));
+    if (lineId === "bad") return apiError(400, "bad_line", "The line must be the id of one of your lines, or all.");
+    return json(200, await listCalls(env.DB, { filter, cursor, limit, lineId }, view));
+  }
+  // /api/calls/ringing: incoming calls ringing right now, with their line (api/lines.ts)
+  if (parts.length === 1 && parts[0] === "ringing") {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    return json(200, { calls: await ringingCalls(env.DB, await lineViewFor(request, env, deps)) });
   }
   const id = decodeURIComponent(parts[0] ?? "");
   if (!isSessionId(id)) return notFound();
   // /api/calls/:id
   if (parts.length === 1) {
     if (request.method !== "GET") return methodNotAllowed("GET");
-    const call = await getCallDetail(env.DB, id);
+    const call = await getCallDetail(env.DB, id, await lineViewFor(request, env, deps));
     if (!call) return notFound();
     // A recording copy that failed earlier is tried again in the background, as the call page does.
     const recording = call.audio === "saving" ? await getRecording(env.DB, id).catch(() => null) : null;
@@ -119,11 +136,16 @@ const noContent = (): Response => new Response(null, { status: 204, headers: API
 
 /** Saves the caller of a call to Google Contacts from that call's suggestion, as "Save contact" in the email does. */
 async function saveContact(env: ApiEnv, deps: ApiDeps, id: string): Promise<Response> {
-  const call = await env.DB.prepare("SELECT from_number, received_at FROM calls WHERE call_session_id = ?1").bind(id).first<{ from_number: string | null; received_at: string }>();
+  const call = await env.DB.prepare("SELECT * FROM calls WHERE call_session_id = ?1")
+    .bind(id)
+    .first<{ from_number: string | null; received_at: string; to_number: string | null; line_id?: string | null }>();
   if (!call) return notFound();
   const suggestion = await suggestionForCall(env.DB, call.from_number, call.received_at);
   if (!suggestion) return apiError(409, "no_suggestion", "There is nothing to save for this call. Nothing was changed.");
-  const labelName = readContactSettings(env).labelN8Builds;
+  // The contact gets the label of the line the call came in on (the suggestion's own line, else the call's).
+  const labels = readContactSettings(env);
+  const lines = await loadLines(env.DB, deps.log);
+  const labelName = contactLabelFor(suggestion.line_id ? lineById(lines, suggestion.line_id) : lineOfCall(lines, call), labels);
   const outcome = await runSuggestion({ db: env.DB, google: deps.makeGoogle(env), labelName, log: deps.log }, suggestion);
   switch (outcome) {
     case "no_google":
@@ -148,14 +170,15 @@ async function handleBookings(request: Request, env: ApiEnv, deps: ApiDeps, part
   if (parts.length === 0) {
     if (request.method !== "GET") return methodNotAllowed("GET");
     if (new URL(request.url).searchParams.get("upcoming") !== "1") return apiError(400, "bad_query", "Ask for upcoming meetings with upcoming=1.");
-    return json(200, { bookings: await upcomingBookings(env.DB) });
+    return json(200, { bookings: await upcomingBookings(env.DB, await lineViewFor(request, env, deps)) });
   }
   const id = decodeURIComponent(parts[0] ?? "");
   const action = parts[1];
   if (parts.length !== 2 || (action !== "confirm" && action !== "decline" && action !== "cancel" && action !== "reschedule") || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return notFound();
   if (request.method !== "POST") return methodNotAllowed("POST");
   const bookingDeps = { db: env.DB, google: deps.makeGoogle(env), rules: readMeetingRules(env), linkSecret: env.LINK_SECRET, log: deps.log };
-  if (action === "cancel" || action === "reschedule") return handleBookingChange(request, bookingDeps, env.DB, action, id);
+  const view = await lineViewFor(request, env, deps);
+  if (action === "cancel" || action === "reschedule") return handleBookingChange(request, bookingDeps, env.DB, view, action, id);
   const decision = await decideBooking(bookingDeps, action, id);
   switch (decision.outcome) {
     case "not_found":
@@ -172,7 +195,7 @@ async function handleBookings(request: Request, env: ApiEnv, deps: ApiDeps, part
       // Asking again for what already happened is not an error; anything else is a conflict.
       const status = decision.booking.status;
       if ((action === "confirm" && status === "confirmed") || (action === "decline" && status === "declined")) {
-        return json(200, { booking: toApiBooking(decision.booking, await callIdFor(env.DB, decision.booking.call_control_id)) });
+        return json(200, { booking: toApiBooking(decision.booking, await callIdFor(env.DB, decision.booking.call_control_id), view) });
       }
       const words: Partial<Record<string, string>> = {
         confirmed: "It was already confirmed and the invitation was sent. Nothing was changed.",
@@ -184,7 +207,7 @@ async function handleBookings(request: Request, env: ApiEnv, deps: ApiDeps, part
       return apiError(409, "already_decided", words[status] ?? "Nothing was changed.");
     }
     case "done":
-      return json(200, { booking: toApiBooking(decision.booking, await callIdFor(env.DB, decision.booking.call_control_id)) });
+      return json(200, { booking: toApiBooking(decision.booking, await callIdFor(env.DB, decision.booking.call_control_id), view) });
   }
 }
 
@@ -271,7 +294,12 @@ async function createOwnerContact(request: Request, env: ApiEnv, deps: ApiDeps):
   if (!body) return apiError(400, "bad_body", "Send a JSON object with the name and number.");
   const parsed = parseNewContact(body);
   if (!parsed.ok) return apiError(400, parsed.code, parsed.message);
-  const result = await saveNewContact({ db: env.DB, google: deps.makeGoogle(env), labelName: readContactSettings(env).labelN8Builds, log: deps.log }, parsed.value);
+  // An optional `line` (a line id) labels the contact with that line; without it, the default line's label.
+  if (body.line !== undefined && (typeof body.line !== "string" || !/^[a-z0-9-]{1,32}$/.test(body.line))) return apiError(400, "bad_line", "line must be a line id.");
+  const lines = await loadLines(env.DB, deps.log);
+  if (typeof body.line === "string" && !lines.some((l) => l.id === body.line)) return apiError(400, "unknown_line", "There is no line with that id. Nothing was saved.");
+  const labelName = contactLabelFor(lineById(lines, typeof body.line === "string" ? body.line : null), readContactSettings(env));
+  const result = await saveNewContact({ db: env.DB, google: deps.makeGoogle(env), labelName, log: deps.log }, parsed.value);
   if (result.ok) return json(result.created ? 201 : 200, { contact: result.contact, created: result.created });
   switch (result.reason) {
     case "no_google":
@@ -359,15 +387,17 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return request.method === "GET" ? json(200, { status: await readStatus(env) }) : methodNotAllowed("GET");
       case "calls":
         return await handleCalls(request, env, deps, rest);
+      case "lines":
+        return await handleLines(request, env, await lineViewFor(request, env, deps), deps.log, rest);
       case "search":
-        return rest.length > 0 ? notFound() : await handleSearch(request, env.DB, textingOn(env) ? searchTexts : undefined);
+        return rest.length > 0 ? notFound() : await handleSearch(request, env.DB, () => lineViewFor(request, env, deps), textingOn(env) ? searchTexts : undefined);
       case "texts":
         return textingOn(env) ? await handleTexts(request, env, { fetch: deps.fetch, log: deps.log }, rest) : textingOff();
       case "people":
         if (rest.length === 2 && rest[1] === "delete") {
           return await handlePersonDelete(request, { db: env.DB, bucket: env.RECORDINGS, log: deps.log }, rest[0] ?? "", textingOn(env));
         }
-        return await handlePeople(request, env.DB, rest, textingOn(env));
+        return await handlePeople(request, env.DB, rest, textingOn(env), () => lineViewFor(request, env, deps));
       case "storage":
         if (rest.length > 0) return notFound();
         if (request.method !== "GET") return methodNotAllowed("GET");

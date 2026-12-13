@@ -7,7 +7,7 @@
 // It carries no Block or Send to voicemail: these are people the owner chose to meet.
 
 import { contactTable, escapeHtml, footnote, formatLocalTime, historyLink, identity, minorLines, noOrphan, panel, paragraph, shell, strip, type Button } from "../emailkit";
-import { lineFor, type Line } from "../lines";
+import { BUILTIN_DEFAULT_LINE, lineForNumber, type Line } from "../lines";
 import { formatPhone } from "../phone";
 
 export interface ExpiredHold {
@@ -20,6 +20,8 @@ export interface ExpiredHold {
   callerNumber: string | null;
   /** The number the caller dialed, for the brand; null when unknown. */
   toNumber: string | null;
+  /** The hold's line (migration 0024); when missing, found from toNumber. */
+  line?: Line;
   /** The call in the Hub, or its signed call page; null when neither can be linked. */
   historyUrl?: string | null;
 }
@@ -32,10 +34,13 @@ export interface HoldEmail {
 
 export const kindLabel = (kind: string): string => (kind === "in_person" ? "In person" : kind === "interview" ? "Interview" : "Call");
 
+/** The line of a hold: the one given, else the number the caller dialed against the built-in default line. */
+const holdLine = (h: ExpiredHold): Line => h.line ?? lineForNumber([BUILTIN_DEFAULT_LINE], h.toNumber);
+
 /** One line for every hold, or null ("All lines") when they came in on different lines. */
 function commonLine(holds: ExpiredHold[]): Line | null {
-  const lines = new Set(holds.map((h) => lineFor(h.toNumber).id));
-  return lines.size === 1 ? lineFor(holds[0]?.toNumber) : null;
+  const lines = new Set(holds.map((h) => holdLine(h).id));
+  return lines.size === 1 && holds[0] ? holdLine(holds[0]) : null;
 }
 
 const E164 = /^\+[1-9]\d{6,14}$/;

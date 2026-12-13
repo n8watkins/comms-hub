@@ -15,6 +15,8 @@
 
 import { decodeCursor, encodeCursor } from "./history";
 import { apiError, json, methodNotAllowed } from "./http";
+import type { ApiLine } from "../lines";
+import { callLine, defaultApiLine, type LineView } from "./lineview";
 import { normalizeSummary, type SummaryFields } from "../summaryfields";
 import { formatPhone } from "../phone";
 import { clean } from "../summary";
@@ -42,6 +44,8 @@ export interface SearchHit {
   matched: SearchWhere;
   /** The text around the first match; `start` and `end` are character offsets into `text` (end exclusive). */
   snippet: { text: string; start: number; end: number };
+  /** The line of the call (lines.ts); a text is on the default line. Set on every hit the API answers with. */
+  line?: ApiLine;
 }
 
 export interface SearchPage {
@@ -134,6 +138,9 @@ interface Row {
   rec_row: string | null;
   contact_name: string | null;
   contact_organization: string | null;
+  from_number: string | null;
+  to_number: string | null;
+  line_id: string | null;
 }
 
 /** The latest summary of the call as text, one line per field the search reads; "" when there is none. */
@@ -151,7 +158,7 @@ const BASE = `
 SELECT c.call_session_id, CASE WHEN c.direction = 'outgoing' THEN c.to_number ELSE c.from_number END AS other_number,
        c.direction, c.caller_name, c.received_at, c.started_at, c.route,
        c.voicemail_transcript, c.voicemail_transcript_status, s.summary_json, r.call_session_id AS rec_row,
-       cc.display_name AS contact_name, cc.organization AS contact_organization
+       cc.display_name AS contact_name, cc.organization AS contact_organization, c.from_number, c.to_number, c.line_id
 FROM calls c
 LEFT JOIN call_recordings r ON r.call_session_id = c.call_session_id
 LEFT JOIN contacts_cache cc ON cc.phone = CASE WHEN c.direction = 'outgoing' THEN c.to_number ELSE c.from_number END
@@ -196,20 +203,21 @@ export type SearchOptions = { query: string; cursor: { receivedAt: string; id: s
 export type ExtraSearch = (db: D1Database, opts: SearchOptions) => Promise<SearchEntry[]>;
 
 /** Looks up `text` and answers one page. The cursor is the one /api/calls uses (decodeCursor). */
-export async function searchCalls(db: D1Database, opts: SearchOptions, extra?: ExtraSearch): Promise<SearchPage> {
+export async function searchCalls(db: D1Database, opts: SearchOptions, view: LineView, extra?: ExtraSearch): Promise<SearchPage> {
   const limit = Math.max(1, Math.min(MAX_SEARCH_LIMIT, Math.floor(opts.limit)));
-  const entries = await callEntries(db, { ...opts, limit });
+  const entries = await callEntries(db, { ...opts, limit }, view);
   if (extra) entries.push(...(await extra(db, { ...opts, limit })));
   entries.sort((a, b) => (a.key === b.key ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : a.key < b.key ? 1 : -1));
   const page = entries.slice(0, limit);
   const last = page[page.length - 1];
+  const fallback = defaultApiLine(view);
   return {
-    results: page.map((e) => e.hit).filter((h): h is SearchHit => h !== null),
+    results: page.flatMap((e): SearchHit[] => (e.hit ? [{ ...e.hit, line: e.hit.line ?? fallback }] : [])),
     nextCursor: entries.length > limit && last ? encodeCursor(last.key, last.id) : null,
   };
 }
 
-async function callEntries(db: D1Database, opts: SearchOptions): Promise<SearchEntry[]> {
+async function callEntries(db: D1Database, opts: SearchOptions, view: LineView): Promise<SearchEntry[]> {
   const limit = opts.limit;
   const query = opts.query;
   const pattern = likePattern(query);
@@ -255,7 +263,10 @@ async function callEntries(db: D1Database, opts: SearchOptions): Promise<SearchE
     for (const line of found.results) if (!lines.has(line.call_session_id)) lines.set(line.call_session_id, line.content);
   }
 
-  return page.map((row) => ({ key: row.received_at, id: row.call_session_id, hit: toHit(row, query, digits, lines.get(row.call_session_id) ?? null) }));
+  return page.map((row) => {
+    const hit = toHit(row, query, digits, lines.get(row.call_session_id) ?? null);
+    return { key: row.received_at, id: row.call_session_id, hit: hit ? { ...hit, line: callLine(view, row) } : null };
+  });
 }
 
 function toHit(row: Row, query: string, digits: string, line: string | null): SearchHit | null {
@@ -289,7 +300,7 @@ function toHit(row: Row, query: string, digits: string, line: string | null): Se
 }
 
 /** GET /api/search?q=&limit=&cursor=. The router has already authenticated the request. */
-export async function handleSearch(request: Request, db: D1Database, extra?: ExtraSearch): Promise<Response> {
+export async function handleSearch(request: Request, db: D1Database, view: () => Promise<LineView>, extra?: ExtraSearch): Promise<Response> {
   if (request.method !== "GET") return methodNotAllowed("GET");
   const url = new URL(request.url);
   const parsed = parseQuery(url.searchParams.get("q"));
@@ -309,5 +320,5 @@ export async function handleSearch(request: Request, db: D1Database, extra?: Ext
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
     return apiError(400, "bad_limit", `The limit must be a whole number from 1 to ${MAX_SEARCH_LIMIT}.`);
   }
-  return json(200, await searchCalls(db, { query: parsed.text, cursor, limit }, extra));
+  return json(200, await searchCalls(db, { query: parsed.text, cursor, limit }, await view(), extra));
 }

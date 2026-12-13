@@ -1,6 +1,8 @@
 // Routing for the Google integration: the owner's signed links, the assistant's webhooks and the cron job.
 // index.ts hands requests here; the signature check of Telnyx webhooks happens there, before these run.
 
+import { contactLabelFor, labelResolver, lineOfCall, loadLines } from "../lines";
+import { meetingRulesForLine } from "../linesettings";
 import { GOOGLE_PATH, isGoogleAction, verifyGoogleLink } from "../links";
 import type { ScheduledJob } from "../scheduled";
 import type { SummaryExtras } from "../summaryemail";
@@ -72,7 +74,9 @@ export async function handleGoogleRoute(
   const google = makeGoogle(env);
   try {
     if (action === "confirm" || action === "decline") return await handleBookingLink(request, bookingDeps(env, google, log), action, id);
-    return await handleContactLink(request, { db: env.DB, google, labelName: readContactSettings(env).labelN8Builds, log }, action, id);
+    const labels = readContactSettings(env);
+    const labelFor = labelResolver(await loadLines(env.DB, log), labels);
+    return await handleContactLink(request, { db: env.DB, google, labelName: labels.labelN8Builds, labelFor, log }, action, id);
   } catch (error) {
     log("google_link_error", { action, message: String(error) });
     return simplePage(500, "Something went wrong", "Nothing was confirmed. Try the link again in a minute.");
@@ -106,7 +110,8 @@ export async function handleGoogleWebhook(
     return json(200, { dynamic_variables: vars });
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "invalid body" });
-  const deps = { db: env.DB, google, rules: readMeetingRules(env), log };
+  const shared = readMeetingRules(env);
+  const deps = { db: env.DB, google, rules: shared, rulesForLine: (lineId: string | null) => meetingRulesForLine(env.DB, shared, lineId, log), log };
   const answer = pathname === FIND_TIMES_PATH ? await findTimes(deps, body as Record<string, unknown>) : await holdTime(deps, body as Record<string, unknown>);
   return json(answer.status, answer.body);
 }
@@ -180,9 +185,10 @@ export async function summaryExtras(
     // The summary email matters more than the extras.
   }
   try {
-    out.quiet.push(
-      ...(await contactActions(env.DB, origin, env.LINK_SECRET, call?.from_number ?? null, normalizeSummary(summary), readContactSettings(env).labelN8Builds)),
-    );
+    // The contact is labeled with the line the call came in on.
+    const line = lineOfCall(await loadLines(env.DB), call);
+    const label = contactLabelFor(line, readContactSettings(env));
+    out.quiet.push(...(await contactActions(env.DB, origin, env.LINK_SECRET, call?.from_number ?? null, normalizeSummary(summary), label, line.id)));
   } catch {
     // As above.
   }

@@ -762,7 +762,16 @@ describe("the person history", () => {
       type: "call",
       at: "2026-12-13T08:00:00.000Z",
       call: { id: "call-1", kind: "assistant", direction: "incoming", durationSecs: 95, summary: "Asked for a quote on a bathroom remodel" },
+      // Every item names its line; with only the default line, that is n8builds.dev on the business number.
+      line: {
+        id: "n8builds",
+        name: "n8builds.dev",
+        numberLast4: "0199",
+        icon: { x1: "https://hub.example.test/brand/n8-tile-24.png", x2: "https://hub.example.test/brand/n8-tile-48.png", x3: "https://hub.example.test/brand/n8-tile-72.png" },
+      },
     });
+    // A text names its line too (texts are on the default line).
+    expect((all.items[2]?.line as { id: string }).id).toBe("n8builds");
     expect((all.items[0]?.call as { kind: string; direction: string }).kind).toBe("outgoing");
     expect((all.items[1]?.call as { kind: string }).kind).toBe("voicemail");
     expect(all.nextCursor).toBeNull();

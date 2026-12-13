@@ -20,10 +20,14 @@ import { accessToken, parseServiceAccount, sendFcm, type SendOutcome, type Servi
 export type PushType = "message" | "voicemail" | "meeting_hold" | "text";
 
 /** `text`: an incoming text message (texting/webhook.ts), sent only while TEXTING is on. */
+/**
+ * `lineId`: the call's line (lines.ts), sent as `line_id` only while the account has more than one line, so the
+ * app can show which line before it fetches the call. With one line the payload is as it was before lines.
+ */
 export type PushEvent =
-  | { type: "message"; callId: string }
-  | { type: "voicemail"; callId: string }
-  | { type: "meeting_hold"; bookingId: string; callId: string | null }
+  | { type: "message"; callId: string; lineId?: string | null }
+  | { type: "voicemail"; callId: string; lineId?: string | null }
+  | { type: "meeting_hold"; bookingId: string; callId: string | null; lineId?: string | null }
   | { type: "text"; textId: string };
 
 /** A claim older than this is assumed abandoned (the Worker died mid-send) and may be retaken. */
@@ -38,6 +42,7 @@ export const KEY_EVENT = "hub_event";
 export const KEY_CALL = "call_id";
 export const KEY_BOOKING = "booking_id";
 export const KEY_TEXT = "text_id";
+export const KEY_LINE = "line_id";
 
 export function eventKey(event: PushEvent): string {
   if (event.type === "text") return `text:${event.textId}`;
@@ -53,7 +58,25 @@ export function pushData(event: PushEvent): Record<string, string> {
   }
   if (event.callId) data[KEY_CALL] = event.callId;
   if (event.type === "meeting_hold") data[KEY_BOOKING] = event.bookingId;
+  if (event.lineId) data[KEY_LINE] = event.lineId;
   return data;
+}
+
+/**
+ * The line to name in a call's push: its line id while the account has more than one line, else null (the payload
+ * stays as it was before lines). Never throws: a failed read leaves the line out.
+ */
+async function pushLine(db: D1Database, callId: string): Promise<string | null> {
+  try {
+    const row = await db
+      .prepare("SELECT c.line_id AS line_id, (SELECT COUNT(*) FROM lines) AS lines FROM calls c WHERE c.call_session_id = ?1")
+      .bind(callId)
+      .first<{ line_id: string | null; lines: number }>();
+    if (!row || row.lines < 2) return null;
+    return row.line_id ?? (await db.prepare("SELECT id FROM lines WHERE is_default = 1").first<string>("id"));
+  } catch {
+    return null;
+  }
 }
 
 /** A new incoming text (texting/webhook.ts). */
@@ -154,13 +177,14 @@ export async function notifyAfterInsight(deps: PushDeps, conversationId: string)
       .bind(conversationId)
       .first<{ id: string; control_id: string | null; is_message: number }>();
     if (!row) return;
-    if (row.is_message === 1) await notifyOwner(deps, { type: "message", callId: row.id });
+    const lineId = await pushLine(deps.db, row.id);
+    if (row.is_message === 1) await notifyOwner(deps, { type: "message", callId: row.id, lineId });
     if (!row.control_id) return;
     const { results } = await deps.db
       .prepare("SELECT id FROM bookings WHERE call_control_id = ?1 AND status IN ('pending', 'confirming') ORDER BY created_at")
       .bind(row.control_id)
       .all<{ id: string }>();
-    for (const booking of results) await notifyOwner(deps, { type: "meeting_hold", bookingId: booking.id, callId: row.id });
+    for (const booking of results) await notifyOwner(deps, { type: "meeting_hold", bookingId: booking.id, callId: row.id, lineId });
   } catch (error) {
     deps.log("push_failed", { type: "insight", message: error instanceof Error ? error.message : "unknown" });
   }
@@ -169,5 +193,6 @@ export async function notifyAfterInsight(deps: PushDeps, conversationId: string)
 /** A saved voicemail: the same length rule as the voicemail email (two seconds or more, or unknown). */
 export async function notifyVoicemail(deps: PushDeps, callId: string, recordingSecs: number | null): Promise<void> {
   if (recordingSecs !== null && recordingSecs < MIN_VOICEMAIL_SECONDS) return;
-  await notifyOwner(deps, { type: "voicemail", callId });
+  if (!parseServiceAccount(deps.serviceAccount)) return;
+  await notifyOwner(deps, { type: "voicemail", callId, lineId: await pushLine(deps.db, callId) });
 }

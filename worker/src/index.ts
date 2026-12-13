@@ -196,7 +196,7 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
         limits: readLimitConfig(env),
         sendMail: async (email) => {
           await env.EMAIL.send({
-            to: env.EMAIL_TO,
+            to: email.to ?? env.EMAIL_TO,
             from: { email: env.EMAIL_FROM, name: "Comms Hub" },
             subject: email.subject,
             text: email.text,

@@ -38,6 +38,7 @@ const NAMES = [
   "0021_texting.sql",
   "0022_assistant_started.sql",
   "0023_retention.sql",
+  "0024_lines.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -123,6 +124,8 @@ describe("migrations", () => {
         "insight_flags",
         "insights",
         "limit_alerts",
+        "line_settings",
+        "lines",
         "oauth_states",
         "owner_settings",
         "push_sends",
@@ -143,8 +146,9 @@ describe("migrations", () => {
     expect(await columns("calls")).toEqual(expect.arrayContaining(["caller_attestation", "caller_attestation_validated"]));
     expect(await columns("contact_suggestions")).toEqual(expect.arrayContaining(["job_title", "callback_phone"]));
     expect(await columns("calls")).toEqual(expect.arrayContaining(["voicemail_transcript", "voicemail_transcript_status", "voicemail_transcript_at"]));
-    expect(await indexes("calls")).toEqual(["calls_assistant_started_at", "calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+    expect(await indexes("calls")).toEqual(["calls_assistant_started_at", "calls_control_id", "calls_conversation_id", "calls_from_number", "calls_line_received", "calls_received_at"]);
     expect(await columns("calls")).toContain("assistant_started_at");
+    expect(await columns("calls")).toContain("line_id");
     expect(await columns("call_digests")).toEqual(["day_key", "claimed_at", "sent_at", "window_start", "window_end", "call_count"]);
     expect(await columns("device_tokens")).toEqual(expect.arrayContaining(["push_token", "push_token_at"]));
     expect(await columns("push_sends")).toEqual(["event_key", "claimed_at", "sent_at"]);
@@ -219,6 +223,90 @@ describe("migrations", () => {
     await expect(db.prepare("UPDATE retention_settings SET recordings = '7d'").run()).rejects.toThrow(/CHECK/);
     await expect(db.prepare("INSERT INTO retention_settings (id, recordings, transcripts, updated_at) VALUES (2, '90d', '1y', 'u')").run()).rejects.toThrow(/CHECK/);
     expect(await indexes("events")).toEqual(expect.arrayContaining(["events_received_at"]));
+  });
+
+  it("0024 applies on the live database's set (0001 to 0020, 0022, 0023, no 0021) and keeps every row", async () => {
+    // The live database has every migration but texting's (0021) when 0024 goes on.
+    for (const name of NAMES.filter((n) => n !== "0021_texting.sql" && n !== "0024_lines.sql")) await apply(name);
+    // Calls on a number that will be a line, on another number, on none, and one outgoing call.
+    const incoming = await fullRow("s-in", "assistant");
+    await db.batch([
+      db.prepare("UPDATE calls SET to_number = '+15555550100', direction = 'incoming', received_at = '2026-12-01T10:00:00.000Z', call_control_id = 'cc-in', from_number = '+15555550142' WHERE call_session_id = 's-in'"),
+    ]);
+    await fullRow("s-other", "voicemail");
+    await db.prepare("UPDATE calls SET to_number = '+15555550199', direction = NULL WHERE call_session_id = 's-other'").run();
+    await fullRow("s-empty", "assistant");
+    await db.prepare("UPDATE calls SET to_number = NULL WHERE call_session_id = 's-empty'").run();
+    await fullRow("s-out", "human");
+    await db.prepare("UPDATE calls SET direction = 'outgoing', from_number = '+15555550100', to_number = '+15555550142' WHERE call_session_id = 's-out'").run();
+    await db.batch([
+      db.prepare(
+        "INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at) VALUES ('b-call', 'pending', 'call', 's', 'e', '+15555550142', 'cc-in', 'Alex Example', NULL, 0, 'why', NULL, 'c')",
+      ),
+      db.prepare(
+        "INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at) VALUES ('b-none', 'interview', 'call', NULL, NULL, NULL, NULL, 'Avery Sample', NULL, 0, 'why', NULL, 'c')",
+      ),
+      db.prepare("INSERT INTO contact_suggestions (id, kind, phone, name, status, created_at) VALUES ('cs-1', 'new', '+15555550142', 'Alex Example', 'open', '2026-12-01T11:00:00.000Z')"),
+    ]);
+    const before = await db.prepare("SELECT * FROM calls ORDER BY call_session_id").all<Record<string, unknown>>();
+
+    await apply("0024_lines.sql");
+
+    // Every row and value is kept; only line_id is new, and every row has the default line (no line has a number yet).
+    const after = await db.prepare("SELECT * FROM calls ORDER BY call_session_id").all<Record<string, unknown>>();
+    expect(after.results.map(({ line_id: _l, ...rest }) => rest)).toEqual(before.results);
+    expect(after.results.map((r) => r.line_id)).toEqual(["n8builds", "n8builds", "n8builds", "n8builds"]);
+    expect(await db.prepare("SELECT id, line_id FROM bookings ORDER BY id").all()).toMatchObject({ results: [{ id: "b-call", line_id: "n8builds" }, { id: "b-none", line_id: "n8builds" }] });
+    expect(await db.prepare("SELECT line_id FROM contact_suggestions").first<string>("line_id")).toBe("n8builds");
+    // The default line, seeded without a number.
+    expect(await db.prepare("SELECT id, name, number, is_default, icon, assistant_id, booking_calendar_id, summary_email, texting FROM lines").all()).toMatchObject({
+      results: [{ id: "n8builds", name: "n8builds.dev", number: null, is_default: 1, icon: "n8", assistant_id: null, booking_calendar_id: null, summary_email: null, texting: 0 }],
+    });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM line_settings").first<number>("n")).toBe(0);
+    // The texting tables are still absent: 0024 does not need them.
+    expect(await tables()).not.toContain("text_messages");
+
+    // Only one default line, ids and numbers are checked.
+    const addLine = (id: string, number: string | null, isDefault = 0) =>
+      db
+        .prepare("INSERT INTO lines (id, name, number, is_default, position, chip_bg, chip_fg, created_at, updated_at) VALUES (?1, 'Second', ?2, ?3, 1, '#0b5e5a', '#ffffff', 'c', 'u')")
+        .bind(id, number, isDefault)
+        .run();
+    await expect(addLine("second", null, 1)).rejects.toThrow(/UNIQUE/);
+    await expect(addLine("Bad Id", null)).rejects.toThrow(/CHECK/);
+    await expect(addLine("second", "5555550100")).rejects.toThrow(/CHECK/);
+    await addLine("second", "+15555550123");
+    await expect(addLine("third", "+15555550123")).rejects.toThrow(/UNIQUE/);
+    await expect(db.prepare("INSERT INTO line_settings (line_id, take_all, updated_at) VALUES ('second', 2, 'u')").run()).rejects.toThrow(/CHECK/);
+  });
+
+  it("0024 fills a past call's line from the number it was made to, or from", async () => {
+    for (const name of NAMES.filter((n) => n !== "0021_texting.sql" && n !== "0024_lines.sql")) await apply(name);
+    await fullRow("s-n8", "assistant");
+    await fullRow("s-tfp", "assistant");
+    await fullRow("s-out", "human");
+    await db.batch([
+      db.prepare("UPDATE calls SET to_number = '+15555550100', direction = 'incoming' WHERE call_session_id = 's-n8'"),
+      db.prepare("UPDATE calls SET to_number = '+15555550123', direction = NULL WHERE call_session_id = 's-tfp'"),
+      db.prepare("UPDATE calls SET from_number = '+15555550123', to_number = '+15555550142', direction = 'outgoing' WHERE call_session_id = 's-out'"),
+    ]);
+    // The migration's own statements, run against lines that already have numbers (as on a database where
+    // scripts/line-set.mjs ran first): the same statements fill every row by number.
+    const migration = migrations.find((m) => m.name === "0024_lines.sql");
+    const queries = migration?.queries ?? [];
+    const firstUpdate = queries.findIndex((q) => /UPDATE calls SET line_id/.test(q));
+    await db.batch(queries.slice(0, firstUpdate).map((q) => db.prepare(q)));
+    await db.batch([
+      db.prepare("UPDATE lines SET number = '+15555550100' WHERE id = 'n8builds'"),
+      db.prepare("INSERT INTO lines (id, name, number, position, chip_bg, chip_fg, created_at, updated_at) VALUES ('techforpros', 'techforpros.com', '+15555550123', 1, '#0b5e5a', '#ffffff', 'c', 'u')"),
+    ]);
+    await db.batch(queries.slice(firstUpdate).map((q) => db.prepare(q)));
+    const rows = await db.prepare("SELECT call_session_id AS id, line_id FROM calls ORDER BY call_session_id").all();
+    expect(rows.results).toEqual([
+      { id: "s-n8", line_id: "n8builds" },
+      { id: "s-out", line_id: "techforpros" },
+      { id: "s-tfp", line_id: "techforpros" },
+    ]);
   });
 
   it("are each detected by the deep health check, which fails until the last one is applied", async () => {

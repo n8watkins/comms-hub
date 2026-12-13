@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { CallRow } from "../src/calls";
 import { normalizeSummary } from "../src/summaryfields";
-import { LINES, lineFor } from "../src/lines";
+import { BUILTIN_DEFAULT_LINE, NEW_LINE_CHIP, lineForNumber, lineOfCall, type Line } from "../src/lines";
+
+const TFP: Line = {
+  ...BUILTIN_DEFAULT_LINE,
+  id: "techforpros",
+  name: "techforpros.com",
+  number: "+15555550123",
+  isDefault: false,
+  position: 1,
+  iconSet: null,
+  icon: null,
+  chipBg: NEW_LINE_CHIP.bg,
+  chipFg: NEW_LINE_CHIP.fg,
+};
 import { composeSummaryEmail, costLine, fitWords, subjectFor, SUBJECT_MAX } from "../src/summaryemail";
 import { BLOCK_EXPLAIN, dollars, type NumberAction } from "../src/emailkit";
 import { NAME_DIFFERS, carrierWords, contactDetails, namesAgree, phonesIn, sentenceCase } from "../src/summaryfields";
@@ -260,13 +273,18 @@ describe("body", () => {
     const mail = composeSummaryEmail(recruiter, ctx());
     expect(mail.html).toContain(">n8builds.dev</td>");
     expect(mail.html).not.toContain("<img");
-    const tfp = composeSummaryEmail(recruiter, ctx({ line: LINES.techforpros, assetOrigin: "https://hub.example.test" }));
+    const tfp = composeSummaryEmail(recruiter, ctx({ line: TFP, assetOrigin: "https://hub.example.test" }));
     expect(tfp.html).toContain(">techforpros.com</td>");
     expect(tfp.html).not.toContain("brand/n8-");
     expect(tfp.text.startsWith("techforpros.com, ")).toBe(true);
-    expect(lineFor("+15555550123", { "+15555550123": "techforpros" }).name).toBe("techforpros.com");
-    expect(lineFor("+15555550999", { "+15555550123": "techforpros" }).name).toBe("n8builds.dev");
-    expect(lineFor(null).name).toBe("n8builds.dev");
+    const lines = [BUILTIN_DEFAULT_LINE, TFP];
+    expect(lineForNumber(lines, "+15555550123").name).toBe("techforpros.com");
+    expect(lineForNumber(lines, "+15555550999").name).toBe("n8builds.dev");
+    expect(lineForNumber(lines, null).name).toBe("n8builds.dev");
+    // The stored line wins over the called number.
+    expect(lineOfCall(lines, { line_id: "techforpros", to_number: "+15555550999" }).name).toBe("techforpros.com");
+    // A call on a line since removed reads as the default line.
+    expect(lineOfCall(lines, { line_id: "gone", to_number: null }).name).toBe("n8builds.dev");
   });
 
   it("says plainly when the assistant ended the call early, and makes it stand out", () => {

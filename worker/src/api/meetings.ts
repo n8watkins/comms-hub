@@ -11,7 +11,9 @@ import {
   type BookingDeps,
   type BookingStatus as StoredStatus,
 } from "../google/bookings";
+import type { ApiLine } from "../lines";
 import { apiError, json, readJsonObject } from "./http";
+import { lineOf, type LineView } from "./lineview";
 
 export type BookingStatus = "pending" | "confirmed" | "declined" | "expired" | "interview" | "cancelled";
 
@@ -31,6 +33,8 @@ export interface Booking {
   /** The call it came from (its session id), when known. */
   callId: string | null;
   callerNumber: string | null;
+  /** The line of the call it came from (lines.ts). */
+  line: ApiLine;
 }
 
 /** "confirming" is a confirmation in flight: to the owner it is still a hold until it is done. */
@@ -38,7 +42,7 @@ function statusOf(status: StoredStatus): BookingStatus {
   return status === "confirming" ? "pending" : status;
 }
 
-export function toApiBooking(b: StoredBooking, callId: string | null): Booking {
+export function toApiBooking(b: StoredBooking, callId: string | null, view: LineView): Booking {
   return {
     id: b.id,
     status: statusOf(b.status),
@@ -52,11 +56,12 @@ export function toApiBooking(b: StoredBooking, callId: string | null): Booking {
     expiresAt: b.status === "pending" || b.status === "confirming" ? b.expires_at : null,
     callId,
     callerNumber: b.caller_number,
+    line: lineOf(view, b.line_id),
   };
 }
 
 const COLUMNS =
-  "b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.event_id, b.created_at, b.expires_at, b.decided_at";
+  "b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.event_id, b.created_at, b.expires_at, b.decided_at, b.line_id";
 
 type Row = StoredBooking & { call_session_id: string | null };
 
@@ -64,7 +69,7 @@ type Row = StoredBooking & { call_session_id: string | null };
  * Holds still waiting for the owner's decision and confirmed meetings still to come, soonest first.
  * Interview requests are left out: nothing is on the calendar for them.
  */
-export async function upcomingBookings(db: D1Database, now: Date = new Date()): Promise<Booking[]> {
+export async function upcomingBookings(db: D1Database, view: LineView, now: Date = new Date()): Promise<Booking[]> {
   const { results } = await db
     .prepare(
       `SELECT ${COLUMNS}, c.call_session_id FROM bookings b
@@ -74,13 +79,13 @@ export async function upcomingBookings(db: D1Database, now: Date = new Date()): 
     )
     .bind(now.toISOString())
     .all<Row>();
-  return results.map((r) => toApiBooking(r, r.call_session_id));
+  return results.map((r) => toApiBooking(r, r.call_session_id, view));
 }
 
 /** One booking in the API's shape, with the call it came from. */
-export async function apiBooking(db: D1Database, id: string): Promise<Booking | null> {
+export async function apiBooking(db: D1Database, id: string, view: LineView): Promise<Booking | null> {
   const b = await getBooking(db, id);
-  return b ? toApiBooking(b, await callIdFor(db, b.call_control_id)) : null;
+  return b ? toApiBooking(b, await callIdFor(db, b.call_control_id), view) : null;
 }
 
 export async function callIdFor(db: D1Database, controlId: string | null): Promise<string | null> {
@@ -93,7 +98,7 @@ export async function callIdFor(db: D1Database, controlId: string | null): Promi
  * The meeting each call proposed or held, by call control id (the assistant's tools always record it):
  * the newest booking for each. Calls without one are not in the map.
  */
-export async function bookingsByCall(db: D1Database, calls: Array<{ id: string; controlId: string | null }>): Promise<Map<string, Booking>> {
+export async function bookingsByCall(db: D1Database, calls: Array<{ id: string; controlId: string | null }>, view: LineView): Promise<Map<string, Booking>> {
   const byControl = new Map(calls.filter((c) => c.controlId !== null).map((c) => [c.controlId as string, c.id] as const));
   const out = new Map<string, Booking>();
   if (byControl.size === 0) return out;
@@ -104,7 +109,7 @@ export async function bookingsByCall(db: D1Database, calls: Array<{ id: string; 
     .all<StoredBooking>();
   for (const b of results) {
     const callId = b.call_control_id ? byControl.get(b.call_control_id) : undefined;
-    if (callId && !out.has(callId)) out.set(callId, toApiBooking(b, callId));
+    if (callId && !out.has(callId)) out.set(callId, toApiBooking(b, callId, view));
   }
   return out;
 }
@@ -115,7 +120,7 @@ export async function bookingsByCall(db: D1Database, calls: Array<{ id: string; 
 export const CALLER_NOTICE = "The caller is not told automatically. Call them back to let them know.";
 
 /** POST /api/bookings/:id/cancel and /reschedule (body `{startsAt}`): the HTTP answer for each outcome. */
-export async function handleBookingChange(request: Request, deps: BookingDeps, db: D1Database, action: "cancel" | "reschedule", id: string): Promise<Response> {
+export async function handleBookingChange(request: Request, deps: BookingDeps, db: D1Database, view: LineView, action: "cancel" | "reschedule", id: string): Promise<Response> {
   let change: BookingChange;
   if (action === "cancel") {
     change = await cancelBooking(deps, id);
@@ -148,6 +153,6 @@ export async function handleBookingChange(request: Request, deps: BookingDeps, d
       return apiError(502, "google_refused", `Google did not accept the change, so the meeting is not ${verb}. Try again in a minute.`);
     case "done":
     case "already":
-      return json(200, { booking: toApiBooking(change.booking, await callIdFor(db, change.booking.call_control_id)), callerNotice: CALLER_NOTICE });
+      return json(200, { booking: toApiBooking(change.booking, await callIdFor(db, change.booking.call_control_id), view), callerNotice: CALLER_NOTICE });
   }
 }

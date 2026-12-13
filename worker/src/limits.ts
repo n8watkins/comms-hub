@@ -229,6 +229,38 @@ export async function checkLimits(db: D1Database, config: LimitConfig, now: Date
   return { reason, daily, monthly, openCalls: row?.open_calls ?? 0 };
 }
 
+/** One line's share of the spending: the limits stay one total for the account (checkLimits). */
+export interface LineSpend {
+  lineId: string;
+  day: { calls: number; minutes: number; cents: number };
+  month: { calls: number; minutes: number; cents: number };
+}
+
+/**
+ * The estimated assistant spending of the day and the month per line, counted exactly as checkLimits counts the
+ * total. A call without a line (written before migration 0024 filled it) counts for `defaultLineId`. Throws if D1 fails.
+ */
+export async function spendByLine(db: D1Database, config: LimitConfig, defaultLineId: string, now: Date = new Date()): Promise<LineSpend[]> {
+  const periods = periodsAt(now);
+  const rows = await db
+    .prepare(
+      `SELECT COALESCE(line_id, ?5) AS line_id,
+         COALESCE(SUM(CASE WHEN received_at >= ?2 THEN 1 END), 0) AS day_calls,
+         COALESCE(SUM(CASE WHEN received_at >= ?2 THEN minutes END), 0) AS day_minutes,
+         COUNT(*) AS month_calls,
+         COALESCE(SUM(minutes), 0) AS month_minutes
+       FROM (${SPEND_ROWS.replace("SELECT received_at,", "SELECT received_at, line_id,")})
+       GROUP BY COALESCE(line_id, ?5) ORDER BY 1`,
+    )
+    .bind(periods.monthStartIso, periods.dayStartIso, staleBefore(now), null, defaultLineId)
+    .all<{ line_id: string; day_calls: number; day_minutes: number; month_calls: number; month_minutes: number }>();
+  return rows.results.map((r) => ({
+    lineId: r.line_id,
+    day: { calls: r.day_calls, minutes: r.day_minutes, cents: r.day_minutes * config.centsPerMinute },
+    month: { calls: r.month_calls, minutes: r.month_minutes, cents: r.month_minutes * config.centsPerMinute },
+  }));
+}
+
 /** True when the status lets one more call reach the assistant. */
 export function assistantAllowed(status: LimitStatus, config: LimitConfig): boolean {
   return status.reason === null && status.openCalls < config.maxOpenCalls;
@@ -278,6 +310,8 @@ export interface AlertEmail {
   text: string;
   /** The same message as HTML, built with the email kit. */
   html?: string;
+  /** Where it goes when not EMAIL_TO: a line's own summary address (lines.ts). */
+  to?: string;
 }
 
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`;

@@ -1,13 +1,15 @@
-// Which phone line a call came in on, and how that line is shown: its name and its brand icon.
+// The account's phone lines: which line a call came in on (or went out from), and how a line is shown, its name
+// and its brand icon.
 //
-// The owner may run more than one business line through the same receptionist (n8builds.dev now,
-// TechForPros later). The line is found from the number that was called (`calls.to_number`); any
-// number not listed in LINE_BY_NUMBER is the default line. To add a line: add an entry to LINES,
-// add its number to LINE_BY_NUMBER, and (optionally) its icon files to ICONS.
+// Lines live in D1 (`lines`, migration 0024), so a line is added or changed without a deploy
+// (scripts/line-set.mjs). Exactly one line is the default: it takes every call to a number that is not listed,
+// as every call did before lines existed, and with only that line every call, email and page is what it was.
+// When the table cannot be read (D1 trouble, or the migration not applied yet), BUILTIN_DEFAULT_LINE stands in
+// for it, so a call is never refused for want of a line.
 //
-// Icons are small PNGs served by this Worker at /brand/<file>. Email clients fetch them over HTTPS
-// (Gmail through its image proxy); when images are off, the line's name still identifies it, so the
-// icon is never the only signal.
+// Icons are small PNGs served by this Worker at /brand/<file>. A line names an icon set (ICON_SETS) or none; a
+// line without an icon shows its name only. Email clients fetch the icons over HTTPS (Gmail through its image
+// proxy); when images are off, the line's name still identifies it, so the icon is never the only signal.
 //
 // Which icon where:
 // - Emails show the square tile (navy tile, white n, blue 8). Gmail's dark mode recolors the email's
@@ -20,7 +22,8 @@
 
 import { ICON_FILES } from "./iconfiles";
 
-export type LineId = "n8builds" | "techforpros";
+/** A line's key, as stored in `lines.id`: lowercase letters, digits and dashes. */
+export type LineId = string;
 
 export interface LineIcon {
   /** For the emails: the tile at 3x, drawn at ICON_SIZE. */
@@ -31,10 +34,25 @@ export interface LineIcon {
   dark: readonly [string, string, string];
 }
 
+/** The icon sets this Worker serves, by the name a line stores in `lines.icon`. */
+export const ICON_SETS: Readonly<Record<string, LineIcon>> = {
+  n8: {
+    email: "n8-tile-72.png",
+    light: ["n8-mark-24.png", "n8-mark-48.png", "n8-mark-72.png"],
+    dark: ["n8-tile-24.png", "n8-tile-48.png", "n8-tile-72.png"],
+  },
+};
+
 export interface Line {
   id: LineId;
   /** The name shown beside the icon, as the business writes it (its web address). */
   name: string;
+  /** The line's own number (E.164), or null while it is not set. */
+  number: string | null;
+  isDefault: boolean;
+  position: number;
+  /** The icon set's name, or null for name only. */
+  iconSet: string | null;
   /**
    * A color pair for places that show the line as a chip (the Hub app): must keep 4.5:1 contrast. The
    * emails and pages show the name in the normal ink beside the icon instead.
@@ -42,46 +60,185 @@ export interface Line {
   chipBg: string;
   chipFg: string;
   icon: LineIcon | null;
+  /** The line's own Telnyx assistant, or null (see assistantIdFor). */
+  assistantId: string | null;
+  /** Where this line's holds go, or null for GOOGLE_CALENDAR_ID. */
+  bookingCalendarId: string | null;
+  /** Where this line's call emails go, or null for EMAIL_TO. */
+  summaryEmail: string | null;
+  /** The Google contact label of contacts saved from this line, or null (see contactLabelFor). */
+  contactLabel: string | null;
+  /** Reserved: the account that owns the line. Always null for now. */
+  accountId: string | null;
 }
 
 /** The brand icon is drawn at this size (px) in emails and pages. */
 export const ICON_SIZE = 24;
 
-export const LINES: Record<LineId, Line> = {
-  n8builds: {
-    id: "n8builds",
-    name: "n8builds.dev",
-    // The navy of the N8 Builds monogram.
-    chipBg: "#000924",
-    chipFg: "#ffffff",
-    icon: {
-      email: "n8-tile-72.png",
-      light: ["n8-mark-24.png", "n8-mark-48.png", "n8-mark-72.png"],
-      dark: ["n8-tile-24.png", "n8-tile-48.png", "n8-tile-72.png"],
-    },
-  },
-  techforpros: {
-    id: "techforpros",
-    name: "techforpros.com",
-    // A placeholder until the TechForPros mark exists: a distinct teal, text only.
-    chipBg: "#0b5e5a",
-    chipFg: "#ffffff",
-    icon: null,
-  },
-};
-
-export const DEFAULT_LINE: LineId = "n8builds";
+export const DEFAULT_LINE_ID = "n8builds";
 
 /**
- * Called number (E.164) to line. Empty while n8builds.dev is the only line: every call is n8builds.dev.
- * When the TechForPros number is set up, add it here, for example `"+15555550123": "techforpros"`.
+ * The default line as migration 0024 creates it. Used whenever the lines table cannot be read, so the call flow
+ * and every email behave as they did before lines existed.
  */
-export const LINE_BY_NUMBER: Readonly<Record<string, LineId>> = {};
+export const BUILTIN_DEFAULT_LINE: Line = Object.freeze({
+  id: DEFAULT_LINE_ID,
+  name: "n8builds.dev",
+  number: null,
+  isDefault: true,
+  position: 0,
+  iconSet: "n8",
+  // The navy of the N8 Builds monogram.
+  chipBg: "#000924",
+  chipFg: "#ffffff",
+  icon: ICON_SETS.n8 ?? null,
+  assistantId: null,
+  bookingCalendarId: null,
+  summaryEmail: null,
+  contactLabel: null,
+  accountId: null,
+});
+
+/** The chip colors a new line gets when none are given: a teal that keeps 4.5:1 with white. */
+export const NEW_LINE_CHIP = { bg: "#0b5e5a", fg: "#ffffff" } as const;
+
+interface LineRow {
+  id: string;
+  account_id: string | null;
+  name: string;
+  number: string | null;
+  is_default: number;
+  position: number;
+  icon: string | null;
+  chip_bg: string;
+  chip_fg: string;
+  assistant_id: string | null;
+  booking_calendar_id: string | null;
+  summary_email: string | null;
+  contact_label: string | null;
+}
+
+const blank = (v: string | null | undefined): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+
+export function lineFromRow(row: LineRow): Line {
+  const iconSet = blank(row.icon);
+  return {
+    id: row.id,
+    name: row.name,
+    number: blank(row.number),
+    isDefault: row.is_default === 1,
+    position: row.position,
+    iconSet,
+    chipBg: row.chip_bg,
+    chipFg: row.chip_fg,
+    icon: iconSet ? (ICON_SETS[iconSet] ?? null) : null,
+    assistantId: blank(row.assistant_id),
+    bookingCalendarId: blank(row.booking_calendar_id),
+    summaryEmail: blank(row.summary_email),
+    contactLabel: blank(row.contact_label),
+    accountId: blank(row.account_id),
+  };
+}
+
+const LINE_COLUMNS =
+  "id, account_id, name, number, is_default, position, icon, chip_bg, chip_fg, assistant_id, booking_calendar_id, summary_email, contact_label";
+
+/** Every line, default first, then by position. Throws when D1 cannot be read. */
+export async function readLines(db: D1Database): Promise<Line[]> {
+  const { results } = await db.prepare(`SELECT ${LINE_COLUMNS} FROM lines ORDER BY is_default DESC, position, id`).all<LineRow>();
+  const lines = results.map(lineFromRow);
+  return lines.some((l) => l.isDefault) ? lines : [BUILTIN_DEFAULT_LINE, ...lines];
+}
+
+/**
+ * Every line, or only the built-in default line when the table cannot be read; never throws. For the call flow and
+ * the emails, which must work whatever D1 does. A failed read is logged when a log is given.
+ */
+export async function loadLines(db: D1Database, log?: (event: string, data?: Record<string, unknown>) => void): Promise<Line[]> {
+  try {
+    return await readLines(db);
+  } catch (error) {
+    log?.("lines_read_failed", { message: String(error) });
+    return [BUILTIN_DEFAULT_LINE];
+  }
+}
+
+/** The default line of a list (the built-in one when the list has none). */
+export function defaultLine(lines: readonly Line[]): Line {
+  return lines.find((l) => l.isDefault) ?? BUILTIN_DEFAULT_LINE;
+}
+
+/** The line with this id, or the default line for null or an id that is not listed. */
+export function lineById(lines: readonly Line[], id: string | null | undefined): Line {
+  return (id ? lines.find((l) => l.id === id) : undefined) ?? defaultLine(lines);
+}
+
+/** The line whose number this is, or null when no line has it. */
+export function lineWithNumber(lines: readonly Line[], number: string | null | undefined): Line | null {
+  const n = typeof number === "string" ? number.trim() : "";
+  return n === "" ? null : (lines.find((l) => l.number === n) ?? null);
+}
 
 /** The line a call came in on, from the number that was called; the default line for anything unknown. */
-export function lineFor(toNumber: string | null | undefined, byNumber: Readonly<Record<string, LineId>> = LINE_BY_NUMBER): Line {
-  const id = typeof toNumber === "string" ? byNumber[toNumber.trim()] : undefined;
-  return LINES[id ?? DEFAULT_LINE];
+export function lineForNumber(lines: readonly Line[], toNumber: string | null | undefined): Line {
+  return lineWithNumber(lines, toNumber) ?? defaultLine(lines);
+}
+
+/**
+ * The line of a stored call: its `line_id` (migration 0024), else the business number of the call (the number
+ * called for an incoming call, the number called from for an outgoing one; rows read before the column was
+ * filled), else the default line.
+ */
+export function lineOfCall(
+  lines: readonly Line[],
+  call: { line_id?: string | null; to_number?: string | null; from_number?: string | null; direction?: string | null } | null | undefined,
+): Line {
+  if (call?.line_id) return lineById(lines, call.line_id);
+  return lineForNumber(lines, call?.direction === "outgoing" ? call.from_number : call?.to_number);
+}
+
+/** The assistant that answers a line: its own, else ASSISTANT_ID on the default line; null means voicemail. */
+export function assistantIdFor(line: Line, envAssistantId: string | null | undefined): string | null {
+  return line.assistantId ?? (line.isDefault ? blank(envAssistantId) : null);
+}
+
+/** The Google contact label of a line (see `lines.contact_label`). */
+export function contactLabelFor(line: Line, labels: { labelN8Builds: string; labelTechForPros: string }): string {
+  if (line.contactLabel) return line.contactLabel;
+  if (line.id === DEFAULT_LINE_ID || line.isDefault) return labels.labelN8Builds;
+  if (line.id === "techforpros") return labels.labelTechForPros;
+  return line.name;
+}
+
+/** The contact label for a line id, over a list read once (for code that labels several rows). */
+export function labelResolver(lines: readonly Line[], labels: { labelN8Builds: string; labelTechForPros: string }): (lineId: string | null) => string {
+  return (lineId) => contactLabelFor(lineById(lines, lineId), labels);
+}
+
+/** The last four digits of a number, or null. Only these are ever shown to a client. */
+export function last4(number: string | null | undefined): string | null {
+  const digits = (number ?? "").replace(/\D/g, "");
+  return digits.length >= 4 ? digits.slice(-4) : null;
+}
+
+/** The line as every API item carries it. `icon` holds absolute URLs of the tile at 1x, 2x and 3x, or null. */
+export interface ApiLine {
+  id: string;
+  name: string;
+  numberLast4: string | null;
+  icon: { x1: string; x2: string; x3: string } | null;
+}
+
+/** The line for an API item. `origin` is this Worker's origin; without one the icon is null. */
+export function apiLine(line: Line, origin: string | null | undefined, fallbackNumber: string | null = null): ApiLine {
+  const files = line.icon?.dark ?? null;
+  const urls = files ? files.map((f) => iconUrl(origin, f)) : null;
+  return {
+    id: line.id,
+    name: line.name,
+    numberLast4: last4(line.number ?? (line.isDefault ? fallbackNumber : null)),
+    icon: urls && urls[0] && urls[1] && urls[2] ? { x1: urls[0], x2: urls[1], x3: urls[2] } : null,
+  };
 }
 
 // -- The icon files -------------------------------------------------------------------------------

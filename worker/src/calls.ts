@@ -41,6 +41,8 @@ export interface CallPatch {
   attestation?: Attestation | null;
   /** Whether Telnyx validated that attestation. */
   attestationValidated?: boolean | null;
+  /** The line the call came in on or went out from (lines.ts, migration 0024). Set once. */
+  lineId?: string | null;
 }
 
 export type Attestation = "A" | "B" | "C";
@@ -83,6 +85,7 @@ const FIRST_COLUMNS = [
   "caller_name",
   "caller_attestation",
   "caller_attestation_validated",
+  "line_id",
 ];
 const LATEST_COLUMNS = [
   "answered_at",
@@ -107,8 +110,8 @@ INSERT INTO calls (
   call_session_id, call_control_id, call_leg_id, from_number, to_number, direction, started_at, received_at,
   screening, screening_signal, route, status, answered_at, ended_at, duration_secs, hangup_cause, hangup_source,
   conversation_id, end_reason, recording_url, recording_started_at, recording_ended_at, recording_secs, updated_at, caller_name,
-  answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?8, ?24, ?25, ?26, ?27, ?28, ?29, ?30)
+  answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated, line_id
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?8, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)
 ON CONFLICT(call_session_id) DO UPDATE SET
   ${FIRST_COLUMNS.map(keepFirst).join(",\n  ")},
   status = CASE WHEN ${rank("excluded.status")} > ${rank("calls.status")} THEN excluded.status ELSE calls.status END,
@@ -150,6 +153,7 @@ export async function upsertCall(db: D1Database, callSessionId: string, patch: C
       patch.humanLegControlId ?? null,
       patch.attestation ?? null,
       patch.attestationValidated === undefined || patch.attestationValidated === null ? null : patch.attestationValidated ? 1 : 0,
+      patch.lineId ?? null,
     )
     .run();
 }
@@ -216,11 +220,13 @@ export interface CallRow {
   voicemail_transcript?: string | null;
   voicemail_transcript_status?: string | null;
   voicemail_transcript_at?: string | null;
+  /** The line of the call (migration 0024); null or missing reads as the default line. */
+  line_id?: string | null;
 }
 
 /** The columns of a CallRow, for a query of the calls table. */
 export const CALL_COLUMNS =
-  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated, voicemail_transcript, voicemail_transcript_status, voicemail_transcript_at";
+  "call_session_id, call_control_id, from_number, to_number, caller_name, received_at, started_at, answered_at, duration_secs, recording_secs, screening, route, fallback_reason, status, answered_by, app_ring_secs, cell_ring_secs, human_leg_control_id, caller_attestation, caller_attestation_validated, voicemail_transcript, voicemail_transcript_status, voicemail_transcript_at, line_id";
 
 export async function getCall(db: D1Database, callSessionId: string): Promise<CallRow | null> {
   return db.prepare(`SELECT ${CALL_COLUMNS} FROM calls WHERE call_session_id = ?1`).bind(callSessionId).first<CallRow>();

@@ -278,6 +278,14 @@ ${flagged}
 <tr><td style="padding:${flagged ? 10 : 14}px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${tone.bg}" style="background:${tone.bg};border-radius:${RADIUS.control}px;padding:10px 14px;font-family:${FONT}"><div style="font-size:${TYPE.small + 1}px;line-height:22px;font-weight:${weight};color:${tone.fg}">${noOrphan(escapeHtml(s.outcome.text))}</div>${metaHtml}</td></tr></table></td></tr>`;
 }
 
+/**
+ * The heading of one line's part of an email about several lines: the line's icon and name, with a short count
+ * beside it ("3 calls"), above a rule, so the owner sees at a glance which business the calls below belong to.
+ */
+export function lineSection(line: Line, assetOrigin: string | null | undefined, count: string): string {
+  return `<tr><td style="padding:26px ${PAD}px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-bottom:1px solid ${C.line}"><tr><td valign="middle" style="padding:0 0 8px">${brandMark(line, assetOrigin)}</td><td valign="middle" align="right" style="padding:0 0 8px 8px;font-family:${FONT};font-size:${TYPE.meta}px;line-height:18px;color:${C.ink2};white-space:nowrap">${escapeHtml(count)}</td></tr></table></td></tr>`;
+}
+
 /** Who called: the name, then a line per detail (each line wraps only between its parts). */
 export function identity(name: string, lines: string[][]): string {
   const sub = lines

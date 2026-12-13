@@ -84,7 +84,8 @@
     // assistant call and per voicemail, as before. `daily`: one "Today's calls" email a day at DIGEST_TIME;
     // only flagged calls (block-worthy, crisis or official) still email at once. `both`: each email and
     // the daily list. Anything else is `each`.
-    "CALL_EMAILS": "each",
+    // Switched from `each` to `daily` by the owner on 2026-12-13: the app's notifications carry each call now.
+    "CALL_EMAILS": "daily",
     // When the daily list goes out, America/Los_Angeles, 24-hour HH:MM (`daily` and `both` only).
     "DIGEST_TIME": "18:00",
     // The weekly summary email, "This week's calls" (see README, "Weekly summary"): the seven days before

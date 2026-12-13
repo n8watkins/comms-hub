@@ -31,6 +31,9 @@ export default defineConfig(async () => {
             TELNYX_PUBLIC_KEY: "",
             LINK_SECRET: "test-link-secret-0123456789",
             HEALTH_TOKEN: "test-health-token",
+            // Pinned so the suite does not change with the owner's live choice in wrangler.jsonc: the tests
+            // that check an email per call assume `each`, and the daily list tests set their own value.
+            CALL_EMAILS: "each",
           },
           // An empty database of its own for test/migrations.test.ts, which applies the migrations one
           // by one (DB itself has them all applied by test/apply-migrations.ts).

@@ -47,6 +47,8 @@
         android:theme="@style/Theme.CommsHub"
         tools:targetApi="36">
 
+        <!-- Exported only because it is the launcher: it never acts on an intent's extras or data
+             (see android/README.md, "Which parts other apps can reach"). -->
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
@@ -57,6 +59,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The one way in with a request (call, fill the keypad, open a notification's screen): reached only
+             by the app's own immutable PendingIntents. Its own task, out of Recents, draws nothing. -->
+        <activity
+            android:name=".ui.launch.RequestTrampolineActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <activity
             android:name=".ui.call.CallActivity"

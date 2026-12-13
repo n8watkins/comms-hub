@@ -356,7 +356,13 @@ describe("nobody answers", () => {
   it("goes on when a phone cannot be dialed at all", async () => {
     telnyx.fail = (c) => (c.action === "dial" && c.body.to === APP_SIP_URI ? 422 : null);
     await ringApp();
-    expect(telnyx.commands.filter((c) => c.action === "dial").map((c) => c.body.to)).toEqual([APP_SIP_URI, OWNER_CELL]);
+    // The app is tried twice, the second time without the caller's name (in case Telnyx refused the name),
+    // then the cell is rung.
+    expect(telnyx.commands.filter((c) => c.action === "dial").map((c) => [c.body.to, c.body.from_display_name ?? null])).toEqual([
+      [APP_SIP_URI, "Alex Example"],
+      [APP_SIP_URI, null],
+      [OWNER_CELL, null],
+    ]);
     telnyx.fail = (c) => (c.action === "dial" ? "network" : null);
     await resetDb();
     await send(callEvent("call.initiated", CALL, "again"));

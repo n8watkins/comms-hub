@@ -29,7 +29,7 @@ import dev.n8builds.commshub.call.DialPolicy
 import dev.n8builds.commshub.call.DialProblem
 import dev.n8builds.commshub.call.DialProblems
 import dev.n8builds.commshub.phone.PhoneNumbers
-import dev.n8builds.commshub.ui.MainActivity
+import dev.n8builds.commshub.ui.launch.RequestTrampolineActivity
 import dev.n8builds.commshub.ui.call.CallActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -48,12 +48,11 @@ import kotlinx.coroutines.launch
 val LocalStartCall = staticCompositionLocalOf<(String) -> Unit> { { } }
 
 object StartCall {
-    /** Opens the app and calls [number] at once, with the same checks as the dial pad. */
-    fun intent(context: Context, number: String): Intent =
-        Intent(context, MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_DIAL_NUMBER, number)
-            .putExtra(MainActivity.EXTRA_PLACE_CALL, true)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    /**
+     * Opens the app and calls [number] at once, with the same checks as the dial pad. It goes through
+     * [RequestTrampolineActivity], which is not exported, so only the app can send it: wrap it in an immutable PendingIntent.
+     */
+    fun intent(context: Context, number: String): Intent = RequestTrampolineActivity.dialIntent(context, number, place = true)
 
     /**
      * The phone's own dialer with the number filled in: the way an emergency number is called. The app

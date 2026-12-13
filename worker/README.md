@@ -259,6 +259,7 @@ It is switched off by default (`RING_MODE` `off`), and then every call goes to t
    The caller keeps hearing ringback, is not billed as an assistant call, and cannot reach anyone's voicemail.
    The call row has no route yet, so the assistant's tools refuse it.
 3. App step: the Worker dials `APP_SIP_URI` (Dial, `POST /calls`) for `RING_APP_SECS` seconds.
+   The caller's own number stays the caller id, and the ring screen shows the caller's name when one is known (see "The caller's name on the app" below).
    When the app answers, the Worker bridges the app's leg to the caller.
 4. Cell step: the Worker dials `OWNER_CELL` for `RING_CELL_SECS` seconds.
    When the cell answers, it hears "Call for Nathan Watkins. Press 1 to accept." (`gather_using_speak`, one digit, a five second wait, played at most twice).
@@ -270,6 +271,28 @@ A step is skipped when its secret is missing or malformed (logged as `config_mis
 `app_then_cell` with only `OWNER_CELL` set rings only the cell.
 A phone that cannot be dialed at all is skipped at once.
 The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles, or the owner's own hours when he saved them, see below), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`, because without D1 a ringing leg could not be found again to cancel it.
+
+### The caller's name on the app
+
+The app's Dial carries `from_display_name`, which the app shows as the caller's name on the ring screen, in the notification and to Android's call handling (`src/ringname.ts`).
+Telnyx's Dial reference (developers.telnyx.com/api-reference/call-commands/dial, read 2026-12-13): "The `from_display_name` string to be used as the caller id name (SIP From Display Name). The string should have a maximum of 128 characters, containing only letters, numbers, spaces, and -_~!.+ special characters. If ommited, the display name will be the same as the number in the `from` field."
+
+The name is, in order:
+
+1. The owner's Google contact for the caller's number, from the contacts cache in D1 (its name, or its organization when it has no name); Google itself is never asked while the phone rings.
+2. The name the carrier sent with the call (`caller_id_name`), unless it is only the number or a placeholder such as "WIRELESS CALLER" or "UNAVAILABLE".
+3. Nothing: the app shows the number, as before.
+
+The lookup may take at most 300 milliseconds (`RING_NAME_BUDGET_MS`); a slower or failed lookup goes on without the contact's name, and the ring is never delayed past that or skipped.
+The name is made safe for Telnyx: accents are dropped (José becomes Jose), apostrophes removed, every other character outside letters, numbers, spaces and `-_~!.+` (quotes, commas, brackets, control characters, other scripts) becomes a space, and it is cut to 40 characters.
+A name with no letter left is not sent, so a name written only in another script shows the number.
+If Telnyx refuses the Dial with 400 or 422 while a name is on it, the app is dialed again at once without the name, so a name can never cost the ring.
+The cell step never gets a name, and calls that are not rung (`RING_MODE` `off`, quiet hours, the receptionist) are unchanged.
+
+Caller ID can be faked, so a name found by number is only as good as the number.
+When the carrier says the number is not verified (STIR/SHAKEN attestation `C`, or `shaken_stir_validated` false, see "Carrier verification"), the name ends with " - not verified", for example "Jordan Sample - not verified"; the name is shortened first so the marker always fits.
+Attestation `A` or `B`, or no attestation at all, carries no marker.
+Calls that arrive without attestation (from carriers or networks that do not sign calls) are common and say nothing either way, and `B` is usual for calls from business phone systems, so marking those would put a warning on ordinary calls from real clients and teach the owner to ignore it.
 
 ### Ringing hours set from the app
 
@@ -659,6 +682,7 @@ The inbox preview line is the line, "Flagged: ..." when there are flags, the out
   It has no Block or Send to voicemail: these are people the owner chose to meet.
   The cron job has no request origin, so the brand icon and the call page link need `WORKER_URL`; without it the brand is text only and only the Hub can be linked.
 - "Today's calls", once a day with `CALL_EMAILS` `daily` or `both` (see below).
+- "This week's calls", once a week with `WEEKLY_SUMMARY` `on`, whatever `CALL_EMAILS` is (see "Weekly summary").
 
 ### Calls in another language
 
@@ -705,6 +729,51 @@ What it looks like, with the same kit, brand and tokens as the call emails:
   Inside: the flags as pills (the panel red, violet or amber as the call's Flagged block would be), the name in bold, a one-line summary (the gist, a voicemail's first words in quotes, or what happened on a silent call), then a quiet line with the length and, for an answered assistant call, its estimated cost ("2 min 30 s call · about $0.17"), and "Spoken in Spanish, translated" when it applies.
 - "Open in call history" under each panel: the Hub when `HUB_URL` is set, otherwise the signed call page, which needs `WORKER_URL` (the cron job has no request origin); without either there is no link, and without `WORKER_URL` the brand is text only.
 - The plain text has the same blocks, one per call.
+
+### Weekly summary
+
+The owner asked for "daily / weekly summaries", with the details of every call in the app.
+`WEEKLY_SUMMARY` (in `wrangler.jsonc`) adds the weekly one: a "This week's calls" email once a week.
+It works with every `CALL_EMAILS` value (`each`, `daily` or `both`) and never changes which per-call emails go out.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `WEEKLY_SUMMARY` | `off` | `on` sends the weekly summary; anything else is off (an unreadable value is logged as `config_error`). |
+| `WEEKLY_SUMMARY_DAY` | `monday` | The weekday it is sent, as a name (`monday`) or its first three letters (`mon`); anything else is Monday, logged. |
+| `DIGEST_TIME` | `18:00` | The same time as the daily list, America/Los_Angeles, 24-hour. |
+| `WEEKLY_SUMMARY` | `off` | `on` sends the weekly "This week's calls" email; anything else is off. Independent of `CALL_EMAILS`. See "Weekly summary". |
+| `WEEKLY_SUMMARY_DAY` | `monday` | The weekday the weekly summary is sent (it covers the seven days before), sent at `DIGEST_TIME`. |
+
+The Worker is set to `on` in `wrangler.jsonc` as requested by the owner on 2026-12-13; the default in code stays `off`, so a deployment without the setting changes nothing.
+
+**Which week it covers.**
+The seven Los Angeles calendar days before the send day, midnight to midnight.
+On the default Monday that is the previous Monday to Sunday, and the send day's own calls are on the next summary.
+The boundaries are local midnights, so a week with a daylight saving change is 167 or 169 hours long and no call is missed or counted twice.
+Only incoming calls with a route count (assistant, voicemail, blocked, answered by the owner), as in the daily list.
+The week before it is the comparison.
+
+**When it is sent.**
+On the first cron run at or after `DIGEST_TIME` on `WEEKLY_SUMMARY_DAY`, exactly once:
+
+1. The run claims the week in D1 before it sends.
+   The marker is a row in `call_digests` (migration 0011) with the key `week-<send day>`, such as `week-2026-12-14`, so no new migration is needed.
+   The daily list ignores `week-` rows when it looks for where its window starts, and the weekly summary never looks at the daily rows.
+2. A second run at the same moment, or later that day, gets nothing; a run that is late (any time before midnight) still sends it.
+3. A failed email releases the claim and the next run, 15 minutes later, tries again; a claim left by a run that died is taken over after two minutes.
+4. A week without calls is marked done (`call_count` 0) and sends nothing, as a day without calls does for the daily list.
+
+**What it shows**, short enough for a phone and with no transcripts:
+
+- Subject "This week's calls: 7 calls"; the brand row and time, then the count with the dates ("Dec 7 to Dec 13") and "about $0.46 in all" (the estimated cost of the answered assistant calls, as the daily list shows it).
+- A "Totals" panel, each row with last week beside it: Calls, Answered by you, Taken by the assistant, Voicemails, Blocked, Flagged as likely spam, Meetings proposed and Meetings confirmed (a meeting counts when it was proposed, or confirmed, in the week; interview flags are not meetings).
+  A row with nothing this week and nothing last week is left out; Calls is always there.
+- One panel per person who called, most recent first, at most 30 (the rest are counted in a "More" line).
+  The title says how many times they called and when the latest call was ("2 calls · latest Thu 11:00 AM"), with "New caller" first when the number had no incoming call before the week.
+  The body is the name, the flags as pills, the summary line of their latest call and "Spoken in Spanish, translated" when it applies, then "Open in call history" (the Hub when `HUB_URL` is set, otherwise the signed call page, which needs `WORKER_URL`).
+- Every caller-provided word goes through the same escaping and link stripping as the daily list.
+
+The code is `src/weekly.ts`; the email kit, the call links and the claim are the daily list's.
 
 The icons are small PNGs served by this Worker under `/brand/` (public, cached for a year); Gmail fetches them through its image proxy.
 
@@ -1332,6 +1401,7 @@ A job that throws is logged as `scheduled_job_failed` with its name and never st
 | `contacts_refresh` | When Google is connected and the contacts cache is older than `CONTACTS_REFRESH_HOURS`, refreshes it. |
 | `hold_expiry` | Deletes calendar holds nobody decided on within `HOLD_EXPIRY_HOURS`, and sends one "Hold expired" email. |
 | `daily_digest` | With `CALL_EMAILS` `daily` or `both`, sends "Today's calls" once a day at or after `DIGEST_TIME` (see "Daily list of calls"). Does nothing with `each`. |
+| `weekly_summary` | With `WEEKLY_SUMMARY` `on`, sends "This week's calls" once a week on `WEEKLY_SUMMARY_DAY` at or after `DIGEST_TIME` (see "Weekly summary"). Does nothing when it is off. |
 | `db_backup` | Once a day at or after `BACKUP_TIME`, writes a compressed SQL dump of every table to the `comms-hub-db-backups` bucket and removes copies beyond `BACKUP_KEEP_COPIES` (see "Nightly database backup"). |
 | `balance_check` | Once a day at or after `BALANCE_CHECK_TIME`, reads the Telnyx balance and emails once per low period when it is below `LOW_BALANCE_DOLLARS` (see "Low-balance alert"). |
 
@@ -1599,6 +1669,9 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
   An ordinary call and a voicemail must send no email; a sales pitch must still email at once.
   On the first cron run after `DIGEST_TIME`, one "Today's calls" email must list both calls (and the pitch), and no second one may come that day; `SELECT * FROM call_digests` shows the day with `sent_at` and `call_count`.
   Put `DIGEST_TIME` back to the time you want.
+- Weekly summary: set `WEEKLY_SUMMARY` to `on`, `WEEKLY_SUMMARY_DAY` to today's weekday and `DIGEST_TIME` a little ahead, and deploy.
+  On the first cron run after `DIGEST_TIME`, one "This week's calls" email must come with the totals and the people of the last seven days, and no second one that day; `SELECT * FROM call_digests WHERE day_key LIKE 'week-%'` shows the week with `sent_at` and `call_count`.
+  Put the settings back to the values you want.
 - Call page: press Read transcript, then go back and press Listen: the page opens on each section, outlined, and the audio plays and seeks.
   Open the link with one character changed: a plain 403.
 - Recording copy: `SELECT call_session_id, size_bytes, stored_at, attempts, last_error FROM call_recordings ORDER BY created_at DESC LIMIT 5` shows the copies and any failure.

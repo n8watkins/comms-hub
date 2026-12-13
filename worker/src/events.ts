@@ -504,7 +504,11 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
   }
   if (steps.length > 0 && sessionId && connectionId) {
     if (stored) {
-      await startRinging(ringDeps(deps), { callerControlId: callControlId, sessionId, from: str(p.from), to: str(p.to), connectionId }, steps);
+      await startRinging(
+        ringDeps(deps),
+        { callerControlId: callControlId, sessionId, from: str(p.from), to: str(p.to), connectionId, carrierName: patch.callerName, attestation: patch.attestation, attestationValidated: patch.attestationValidated },
+        steps,
+      );
       return;
     }
     deps.log("ring_skipped", { reason: "db_unavailable" });

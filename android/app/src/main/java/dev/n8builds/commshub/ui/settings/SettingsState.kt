@@ -20,6 +20,8 @@ data class SettingsState(
     val hours: HoursState = HoursState(),
     /** How many numbers are blocked, or null before the server answered. */
     val blockedCount: Int? = null,
+    /** Data and storage, or null on a server without it (then the category and its rows are not shown at all). */
+    val dataStorage: DataStorageState? = null,
 ) {
     /** Things Android must still allow; the Phone setup line turns to the warning color when it is above 0. */
     val attention: Int get() = SettingsSummary.needsAttention(requirements, pushConfigured)
@@ -31,8 +33,13 @@ data class SettingsState(
             requirements.any { keyFor(it.requirement) == key }
         SettingKey.GOOGLE_ACCOUNT -> !account?.email.isNullOrBlank()
         SettingKey.CALLER_ID -> account != null
+        SettingKey.STORAGE_USE, SettingKey.RETENTION_RECORDINGS, SettingKey.RETENTION_TRANSCRIPTS -> dataStorage != null
+        SettingKey.RETENTION_SUGGESTION -> dataStorage?.retention?.chosen == false
         else -> true
     }
+
+    /** Whether the Settings list shows [category]. */
+    fun shows(category: SettingsCategory): Boolean = category != SettingsCategory.DATA_STORAGE || dataStorage != null
 }
 
 /** What the Settings rows do. Every one of them is the same call the old single Settings page made. */
@@ -58,4 +65,6 @@ class SettingsSlots(
     val updateCard: @Composable () -> Unit,
     /** The whole Blocked numbers screen, with its own top bar. */
     val blocked: @Composable (onBack: () -> Unit) -> Unit,
+    /** The Data and storage screen's content ([DataStoragePage]), with the row search opened it at. */
+    val dataStorage: @Composable (highlight: SettingKey?) -> Unit = {},
 )

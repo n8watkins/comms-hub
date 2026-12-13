@@ -83,6 +83,33 @@ class ServerFeaturesTest {
     }
 
     @Test
+    fun `data controls show only when the server says so`() {
+        assertEquals(
+            ServerFeatures(texting = false, history = true, dataControls = true),
+            StatusParser.features("""{"status":{"texting":false,"dataControls":true}}"""),
+        )
+        // A Worker before retention: no field, so no Data and storage and no person delete.
+        assertEquals(false, StatusParser.features("""{"status":{"texting":true}}""")!!.dataControls)
+        assertEquals(false, StatusParser.features("""{"status":{"texting":true,"dataControls":"yes"}}""")!!.dataControls)
+    }
+
+    @Test
+    fun `data controls are kept across starts, and a 404 hides them`() = runTest {
+        answer = HubResult.Ok(ServerFeatures(texting = true, history = true, dataControls = true))
+        val features = store(this)
+        features.refreshNow()
+        assertEquals(true, store(this).features.value.dataControls)
+        features.dataControlsMissing()
+        assertEquals(ServerFeatures(texting = true, history = true), store(this).features.value)
+    }
+
+    @Test
+    fun `the two flags an older app kept still read, with data controls off`() = runTest {
+        prefs.putString("server_features", "11")
+        assertEquals(ServerFeatures(texting = true, history = true), store(this).features.value)
+    }
+
+    @Test
     fun `signed out, nothing is offered and nothing is asked`() = runTest {
         val features = store(this)
         features.refreshNow()

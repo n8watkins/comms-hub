@@ -35,6 +35,11 @@ export interface LineStatus {
   google: GoogleStatus;
   /** TEXTING is "on". While false, clients hide every texting screen and button. */
   texting: boolean;
+  /**
+   * Always true on a Worker with retention, the storage view and "delete this person's data" (retention.ts). A
+   * client that finds it missing is talking to an older Worker and hides those screens.
+   */
+  dataControls: true;
 }
 
 export interface GoogleStatus {
@@ -117,6 +122,7 @@ export async function readStatus(env: StatusEnv, now: Date = new Date()): Promis
     calling: { configured: callingConfigured(env) },
     google: await readGoogleStatus(env),
     texting: textingOn(env),
+    dataControls: true,
   };
 }
 

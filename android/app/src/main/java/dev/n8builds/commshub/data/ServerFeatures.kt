@@ -16,8 +16,11 @@ import kotlinx.coroutines.launch
  * [texting] is `status.texting`; a missing field is false. [history] is whether the server has the person history
  * (`GET /api/people/:number/history`): it ships with the same Worker version that added `status.texting`, so a status
  * without that field means a Worker too old for it, and the app shows no way in to it.
+ *
+ * [dataControls] is `status.dataControls`: the server has retention, the storage view and "delete this person's data".
+ * Without it Settings shows no "Data and storage" and the person screen no delete.
  */
-data class ServerFeatures(val texting: Boolean = false, val history: Boolean = false) {
+data class ServerFeatures(val texting: Boolean = false, val history: Boolean = false, val dataControls: Boolean = false) {
     companion object {
         /** Before the server has answered once: nothing beyond calls is shown. */
         val NONE = ServerFeatures()
@@ -30,7 +33,8 @@ object StatusParser {
         val status = HubResponses.parse(body)?.get("status")?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
         val texting = status.get("texting")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
             ?: return ServerFeatures.NONE
-        return ServerFeatures(texting = texting, history = true)
+        val dataControls = status.get("dataControls")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false
+        return ServerFeatures(texting = texting, history = true, dataControls = dataControls)
     }
 }
 
@@ -89,6 +93,9 @@ class ServerFeaturesStore(
     /** The person history answered 404: this server does not have it. */
     fun historyMissing() = set(_features.value.copy(history = false))
 
+    /** A retention or storage route answered 404: this server does not have them. */
+    fun dataControlsMissing() = set(_features.value.copy(dataControls = false))
+
     fun clear() {
         job?.cancel()
         set(ServerFeatures.NONE)
@@ -96,13 +103,14 @@ class ServerFeaturesStore(
 
     private fun set(value: ServerFeatures) {
         _features.value = value
-        store.putString(KEY, "${if (value.texting) 1 else 0}${if (value.history) 1 else 0}")
+        store.putString(KEY, "${if (value.texting) 1 else 0}${if (value.history) 1 else 0}${if (value.dataControls) 1 else 0}")
     }
 
     private fun load(): ServerFeatures {
         val saved = store.getString(KEY) ?: return ServerFeatures.NONE
-        if (saved.length != 2) return ServerFeatures.NONE
-        return ServerFeatures(texting = saved[0] == '1', history = saved[1] == '1')
+        // Two flags were kept before dataControls existed; such a value reads with it off until the next refresh.
+        if (saved.length != 2 && saved.length != 3) return ServerFeatures.NONE
+        return ServerFeatures(texting = saved[0] == '1', history = saved[1] == '1', dataControls = saved.getOrNull(2) == '1')
     }
 
     private companion object {

@@ -52,6 +52,9 @@ fun SettingsRoute(
     val blocked = rememberBlockedNumbersController(graph)
     val blockedState by blocked.state.collectAsStateWithLifecycle()
     var ringtone by remember { mutableStateOf<String?>(null) }
+    val features by graph.features.features.collectAsStateWithLifecycle()
+    val dataStorage = rememberDataStorageController(graph)
+    val dataStorageState by dataStorage.state.collectAsStateWithLifecycle()
 
     // Each time Settings opens, the list lines ask for what they show; the category screens refresh on their own too.
     LaunchedEffect(Unit) {
@@ -60,8 +63,13 @@ fun SettingsRoute(
         hoursController.refresh()
         blocked.load()
     }
+    // Only a server that has Data and storage is asked (an older Worker would answer 404 to every request).
+    LaunchedEffect(features.dataControls) {
+        if (features.dataControls) dataStorage.load()
+    }
     // Read again on the way back to the list, so a ringtone picked on the Ringing screen shows at once.
     LaunchedEffect(page) {
+        if (page == SettingsCategory.DATA_STORAGE && features.dataControls) dataStorage.load()
         if (page == null) ringtone = withContext(Dispatchers.IO) { graph.ringtones.title() }
     }
 
@@ -76,7 +84,19 @@ fun SettingsRoute(
         ringtone = ringtone,
         hours = hours,
         blockedCount = blockedState.items.size.takeIf { blockedState.phase == BlockedPhase.LOADED },
+        dataStorage = dataStorageState.takeIf { features.dataControls },
     )
+    val dataStorageActions = remember(dataStorage) {
+        DataStorageActions(
+            onChoose = dataStorage::choose,
+            onPick = dataStorage::pick,
+            onDismissChoice = dataStorage::dismissChoice,
+            onApplyRecommended = dataStorage::applyRecommended,
+            onConfirm = dataStorage::confirm,
+            onCancelConfirm = dataStorage::cancelConfirm,
+            onRetry = dataStorage::load,
+        )
+    }
     val slots = SettingsSlots(
         hours = { HoursSettingsRows(hoursController) },
         scheduleEditor = { ScheduleEditorRoute(hoursController) },
@@ -85,6 +105,7 @@ fun SettingsRoute(
         hideConnection = { HideConnectionSettingRow() },
         updateCard = { UpdateRow(graph.updates) },
         blocked = { onBack -> BlockedNumbersRoute(controller = blocked, onBack = onBack) },
+        dataStorage = { highlight -> DataStoragePage(dataStorageState, dataStorageActions, highlight) },
     )
 
     fun backToList() {
@@ -106,6 +127,11 @@ fun SettingsRoute(
             scroll = listScroll,
         )
     } else {
+        // The server lost Data and storage while it was open (an older Worker deployed): back to the list, no error.
+        if (page == SettingsCategory.DATA_STORAGE && !features.dataControls) {
+            LaunchedEffect(Unit) { backToList() }
+            return
+        }
         BackHandler { backToList() }
         key(page) {
             SettingsCategoryScreen(
@@ -118,5 +144,21 @@ fun SettingsRoute(
                 scroll = rememberScrollState(),
             )
         }
+    }
+}
+
+/** Data and storage's controller, kept by Settings so its list line can show the space used. */
+@Composable
+private fun rememberDataStorageController(graph: AppGraph): DataStorageController {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return remember {
+        DataStorageController(
+            scope = scope,
+            api = graph.dataStorageApi,
+            session = { graph.sessionStore.load() },
+            onSessionRevoked = graph::sessionRevokedByServer,
+            // A server without these routes: hide the category, say nothing.
+            onUnavailable = graph.features::dataControlsMissing,
+        )
     }
 }

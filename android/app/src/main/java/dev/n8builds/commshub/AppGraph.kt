@@ -159,6 +159,9 @@ class AppGraph(private val context: Context) {
     val blockedNumbersApi: dev.n8builds.commshub.data.BlockedNumbersApi = dev.n8builds.commshub.data.HttpBlockedNumbersApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val saveContactApi: dev.n8builds.commshub.data.SaveContactApi = dev.n8builds.commshub.data.HttpSaveContactApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
 
+    /** Retention, storage use and "delete this person's data" (Settings, Data and storage; the person screen). */
+    val dataStorageApi: dev.n8builds.commshub.data.DataStorageApi = dev.n8builds.commshub.data.HttpDataStorageApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+
     /**
      * What the server offers beyond calls (`GET /api/status`): texting, and the person history. Every texting screen,
      * button, badge and request waits for [ServerFeatures.texting]; the person history's ways in wait for

@@ -79,6 +79,7 @@ fun SettingsCategoryScreen(
                 SettingsCategory.HOURS -> HoursPage(slots, highlight)
                 SettingsCategory.RINGING -> RingingPage(state, slots, actions, highlight)
                 SettingsCategory.PHONE_SETUP -> PhoneSetupPage(state, actions, highlight)
+                SettingsCategory.DATA_STORAGE -> slots.dataStorage(highlight)
                 SettingsCategory.ACCOUNT -> AccountPage(state, actions, highlight)
                 SettingsCategory.ABOUT -> AboutPage(state, slots, highlight)
                 SettingsCategory.BLOCKED -> Unit

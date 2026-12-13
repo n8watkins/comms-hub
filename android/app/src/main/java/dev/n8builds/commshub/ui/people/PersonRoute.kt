@@ -132,6 +132,18 @@ fun PersonRoute(graph: AppGraph, number: String, onClose: () -> Unit, onCallBack
         )
     }
 
+    val deleter = remember(number) {
+        PersonDeleteController(
+            scope = scope,
+            api = graph.dataStorageApi,
+            number = number,
+            session = { graph.sessionStore.load() },
+            onSessionRevoked = graph::sessionRevokedByServer,
+            onDeleted = controller::refresh,
+        )
+    }
+    val deleteState by deleter.state.collectAsStateWithLifecycle()
+
     var draft by remember(number) { mutableStateOf(graph.drafts.get(number)) }
 
     PersonScreen(
@@ -165,6 +177,11 @@ fun PersonRoute(graph: AppGraph, number: String, onClose: () -> Unit, onCallBack
                         },
                     )
                 }
+            }
+            // Only on a server with "delete this person's data" (an older Worker would answer 404).
+            if (features.dataControls && person != null && PhoneNumbers.isE164(number)) {
+                PersonDeleteButton(busy = deleteState.step == DeleteStep.WORKING, onClick = deleter::start)
+                PersonDeleteDialogs(deleteState, who = title, texts = texting, onNext = deleter::next, onDelete = deleter::delete, onCancel = deleter::cancel)
             }
             BlockError(blockState.error)
         },

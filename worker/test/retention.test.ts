@@ -532,6 +532,11 @@ describe("the owner API", () => {
     expect((await readRetention(env.DB)).chosen).toBe(false);
   });
 
+  it("GET /api/status tells clients these routes exist", async () => {
+    const h = await makeHarness();
+    expect((await (await h.owner("/api/status")).json<{ status: { dataControls: unknown } }>()).status.dataControls).toBe(true);
+  });
+
   it("GET /api/storage", async () => {
     const h = await makeHarness();
     await seedFull("s-a", daysAgo(3));

@@ -593,6 +593,7 @@ describe("the owner API", () => {
     if (!link) throw new Error("no link");
     const page = await (await h.raw(new URL(link).pathname)).text();
     expect(page).toContain("Recording removed after 90 days.");
+    expect(page).toContain("Transcript and summary removed after 1 year.");
     expect(page).not.toContain("<audio");
   });
 });

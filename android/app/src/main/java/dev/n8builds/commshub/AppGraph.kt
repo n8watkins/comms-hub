@@ -31,6 +31,8 @@ import dev.n8builds.commshub.data.CallListCache
 import dev.n8builds.commshub.data.ContactsApi
 import dev.n8builds.commshub.data.HttpBlockListApi
 import dev.n8builds.commshub.data.HttpContactsApi
+import dev.n8builds.commshub.ui.search.HttpSearchApi
+import dev.n8builds.commshub.ui.search.SearchApi
 import dev.n8builds.commshub.data.KeystoreSecretCipher
 import dev.n8builds.commshub.data.SessionStore
 import dev.n8builds.commshub.data.HttpCallHistoryApi
@@ -99,6 +101,7 @@ class AppGraph(private val context: Context) {
 
     /** The copy the old Voicemail tab kept; only ever deleted now. */
     private val legacyVoicemailCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE), CallListCache.VOICEMAIL_KEY)
+    val searchApi: SearchApi = HttpSearchApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val contactsApi: ContactsApi = HttpContactsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val blockListApi: BlockListApi = HttpBlockListApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
 

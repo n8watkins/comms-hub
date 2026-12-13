@@ -27,6 +27,13 @@ Each row has the avatar, who, the time, a labeled type ("Receptionist" or "Voice
 Opening a row marks it read.
 There is no texting of any kind: Messages are call conversations and voicemails only.
 
+**Search** starts from the "Search calls and messages" field at the top of the Messages tab and opens a search screen with the keyboard up.
+One search finds calls by the caller's name or organization, number (in any format), the receptionist's summary, the conversation and the voicemail's words (`GET /api/search?q=`, done by the server, 20 results a page with a Load more button).
+Results are cards with the type icon, who, the type and when, and a snippet with the match in bold; a tap opens the call screen, and Back returns to the results.
+Typing waits 300 ms after the last key before asking, and a new letter cancels the request before it, so a slow answer to an old query never replaces the new results.
+It asks only from 2 characters; the screen says so, says "Nothing found", and shows the failure with a Try again button.
+Nothing from search is kept: no recent searches, no saved results, nothing written to the log, and the typed text is held in memory only and dropped when the screen closes.
+
 **The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, when and how long, "Booked: <when>" when the call produced a meeting, Call back and Block, then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
 A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
 

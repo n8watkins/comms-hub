@@ -38,6 +38,7 @@ import dev.n8builds.commshub.ui.contacts.ContactsRoute
 import dev.n8builds.commshub.ui.contacts.SaveContactButton
 import dev.n8builds.commshub.ui.contacts.SaveContactController
 import dev.n8builds.commshub.ui.contacts.SaveContactSheet
+import dev.n8builds.commshub.ui.people.LocalOpenPerson
 import dev.n8builds.commshub.phone.PhoneNumbers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -192,6 +193,7 @@ internal fun CallDetailRoute(
             initialCompany = loaded?.givenOrganization.orEmpty(),
         )
     }
+    val openPerson = LocalOpenPerson.current
     val savedText = stringResource(R.string.savecontact_saved, "%s")
     val alreadyText = stringResource(R.string.savecontact_already, "%s")
 
@@ -231,6 +233,12 @@ internal fun CallDetailRoute(
             }
         },
         note = { BlockError(blockState.error) },
+        onOpenPerson = openPerson?.let { open ->
+            { number: String ->
+                player?.pause()
+                open(number)
+            }
+        },
     )
 }
 

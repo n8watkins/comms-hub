@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Pause
@@ -56,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -109,6 +111,8 @@ fun CallDetailScreen(
     snackbarHostState: SnackbarHostState? = null,
     /** The summary card's starting state; the screenshot tests draw it open. */
     summaryExpanded: Boolean = false,
+    /** Opens everything with the caller (the person history) from the name; null hides the way in. */
+    onOpenPerson: ((String) -> Unit)? = null,
 ) {
     val loaded = (state as? DetailState.Loaded)?.call
     // A voicemail's player sits at the top of the screen; the other recordings are pinned at the bottom.
@@ -162,7 +166,7 @@ fun CallDetailScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = 24.dp),
             ) {
-                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, note, previewPlayer, pinnedAudio, summaryExpanded)
+                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, note, previewPlayer, pinnedAudio, summaryExpanded, onOpenPerson)
             }
         }
     }
@@ -180,6 +184,7 @@ private fun DetailBody(
     previewPlayer: PlayerState?,
     pinnedAudio: Boolean,
     summaryExpanded: Boolean,
+    onOpenPerson: ((String) -> Unit)?,
 ) {
     val item = call.item
     val locale = LocalConfiguration.current.locales[0]
@@ -189,9 +194,39 @@ private fun DetailBody(
     val outcome = outcomeLabel(HistoryText.outcome(item.kind))
 
     Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-        HistoryText.numberLine(item)?.let {
-            Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val from = item.from
+        if (onOpenPerson != null && from != null) {
+            // The name leads to everything with this person: earlier calls and, while texting is on, the texts.
+            val label = stringResource(R.string.person_open_history, title)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClickLabel = label) { onOpenPerson(from) }
+                    .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+                    HistoryText.numberLine(item)?.let {
+                        Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+                    Text(stringResource(R.string.person_history_short), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Icon(
+                        Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        } else {
+            Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+            HistoryText.numberLine(item)?.let {
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         // Two short lines, so neither breaks mid-phrase: how it ended, then when and how long.
         Text(

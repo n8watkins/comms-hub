@@ -4,6 +4,8 @@ import dev.n8builds.commshub.data.CallDetail
 import dev.n8builds.commshub.data.CallKind
 import dev.n8builds.commshub.data.Meeting
 import dev.n8builds.commshub.data.MeetingStatus
+import dev.n8builds.commshub.data.TextDirection
+import dev.n8builds.commshub.data.TextMessage
 import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.hub.HubResult
 import dev.n8builds.commshub.phone.PhoneNumbers
@@ -23,7 +25,16 @@ enum class SkipReason {
 
     /** The hold was already confirmed, declined or expired. */
     ALREADY_DECIDED,
+
+    /** Texting is switched off on the server: no texting notification of any kind. */
+    TEXTING_OFF,
 }
+
+/**
+ * What a text notification says. [number] opens the conversation; null (the fetch failed) opens the Messages tab.
+ * [who] is the contact's name or the formatted number; [words] the text on one line.
+ */
+data class TextContent(val textId: String, val number: String?, val who: String?, val words: String?)
 
 /** What a message notification says. Null fields mean the fetch failed: the notification uses a generic line. */
 data class MessageContent(val callId: String, val voicemail: Boolean, val who: String?, val summary: String?)
@@ -95,6 +106,21 @@ object NotificationDecisions {
                 reason = oneLine(meeting.reason),
             ),
         )
+    }
+
+    /**
+     * An incoming text: shown while texting is on, unless the owner already read it. [text] is the fetched text and [name]
+     * the contact's name for its number, each null when its fetch failed (then the notification says less, never nothing).
+     */
+    fun text(push: HubPush.Text, notificationsAllowed: Boolean, signedIn: Boolean, textingOn: Boolean, text: TextMessage?, name: String?): NotifyDecision<TextContent> {
+        if (!notificationsAllowed) return NotifyDecision.Skip(SkipReason.NOT_ALLOWED)
+        if (!signedIn) return NotifyDecision.Skip(SkipReason.SIGNED_OUT)
+        if (!textingOn) return NotifyDecision.Skip(SkipReason.TEXTING_OFF)
+        if (text == null) return NotifyDecision.Show(TextContent(push.textId, number = null, who = null, words = null))
+        // Only incoming texts are pushed; anything else, or one opened already, is not news.
+        if (text.direction != TextDirection.INCOMING || text.read) return NotifyDecision.Skip(SkipReason.ALREADY_READ)
+        val who = name?.takeIf { it.isNotBlank() } ?: PhoneNumbers.formatForDisplay(text.number)
+        return NotifyDecision.Show(TextContent(text.id, text.number, who, oneLine(text.text)))
     }
 
     /** What the server's answer to a Confirm from the notification means. */

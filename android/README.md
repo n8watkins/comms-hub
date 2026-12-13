@@ -6,7 +6,7 @@ The owner signs in with his Google account, as in the Hub; the Comms Hub Worker 
 It is built on the official Telnyx Android WebRTC SDK (MIT), version 3.8.3, and its call handling started from the SDK's `samples/connection_service_app` (see `NOTICE`).
 
 Version 1 does only this: Google sign-in, registration status, incoming calls, the in-call screen, a dial pad, and the permission and battery checks.
-Texting is built on the server and switched off (`../docs/texting-api.md`); its screens in the app are a later lane, and stay hidden while `GET /api/status` says `texting: false`.
+Texting is built on the server and in the app, and switched off (`../docs/texting-api.md`); its screens stay hidden while `GET /api/status` says `texting: false` (see "Person history and texting").
 Chat is for a later lane.
 
 ## Call history
@@ -26,7 +26,7 @@ Nothing from the history is written to the log.
 **Messages** is an inbox of every call the owner did not take himself where the caller said something: the receptionist's conversations and recorded voicemails, one list, newest first, under day headings (`GET /api/calls?filter=messages`, the first page kept encrypted like the call list).
 Each row has the avatar, who, the time, a labeled type ("Receptionist" or "Voicemail") with its own icon, two lines of preview (the receptionist's summary, or the start of the voicemail's words), an unread dot and a call button; the chips All, Receptionist and Voicemail narrow the loaded pages.
 Opening a row marks it read.
-Messages are call conversations and voicemails only: texting is built on the server but switched off, and the app has no texting screens yet.
+While texting is off on the server, Messages are call conversations and voicemails only; with texting on, a Texts chip and the people the owner texts with join the list (see "Person history and texting").
 
 **Search** starts from the "Search calls and messages" field at the top of the Messages tab and opens a search screen with the keyboard up.
 One search finds calls by the caller's name or organization, number (in any format), the receptionist's summary, the conversation and the voicemail's words (`GET /api/search?q=`, done by the server, 20 results a page with a Load more button).
@@ -68,6 +68,38 @@ Contacts are never kept on the phone.
 
 **Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
 Blocking asks first; the number changes on screen only after the server accepted it.
+
+## Person history and texting
+
+The contract is `docs/texting-api.md` (it comes with the Worker's texting pull request).
+The code is in `ui/people` (the person screen), `ui/texts` (conversations, the message box, the outbox, the part counter), `data/Texting.kt` and `data/ServerFeatures.kt`.
+
+**The person history** is one screen per number: everything with that person as one thread, oldest at the top and the newest at the bottom like a chat, under day headings (`GET /api/people/<number>/history`, 30 items a page, older pages load as the owner scrolls up and keep his place).
+The header has the avatar, the name (or the number), the number and company under it, and the Block and Save pills of the call screen.
+Each call is an outlined card, never a bubble: the kind's icon in its color (missed, answered, "You called", receptionist, voicemail), the time and length, and the receptionist's one-line summary; a tap opens the usual call screen, and Back returns to the thread.
+While texting is on, each text is a bubble in the call thread's style (the person's on the left, the owner's on the right), with its time, and under the owner's newest text its state.
+At the bottom: Call, and while texting is on the message box beside it.
+It opens from the name on the call screen ("History" with an arrow), from a number on a contact (the history icon), from a row's avatar on the Messages tab, from a text in search, and from a text notification.
+
+**Hiding.** The app reads `GET /api/status` when it comes to the front and after sign-in, and keeps the answer as two flags in the plain settings file (so nothing flickers at start; signing out forgets them).
+`status.texting` true shows texting; false or missing hides every texting screen, chip, badge, notification and channel, and no `/api/texts` request is made.
+A status without the `texting` field at all means a Worker older than the person history, so its ways in are hidden too.
+Any texting route that answers 404 `texting_off` hides texting at once, and a person history that answers 404 closes the screen quietly and hides the ways in; neither shows an error.
+
+**Texting (hidden until the server switches it on).**
+The Messages tab gains a fourth chip, Texts, with one row per person (`GET /api/texts/conversations`): the avatar, who, an unread dot, the time, a "Text" line with its icon ("Texted STOP" after a STOP), two lines of the newest text ("You: …" for the owner's) and a call button; All mixes these rows with the messages by time.
+The Messages badge adds the unread texts (`counts.texts`).
+A row opens that person's history, where the texts are; opening it marks them read (`POST /api/texts/conversations/<number>/read`) and takes their notification away.
+The message box is rounded, grows to five lines, and sends with the button beside it (`POST /api/texts`).
+It counts SMS parts by the server's rule (GSM-7: 160 in one part and 153 per part, the extension characters counting twice; anything else: 70 and 67) and stops typing at 4 parts (612 plain characters, 268 with an emoji); a paste is cut to what fits, and in the last sixth a small counter says how many are left.
+In place of the box, a plain sentence when the number texted STOP, is on the block list, or is not a US or Canadian number.
+A sent text shows at once with "Sending…", then the server's "Sent" or "Delivered" (the thread is asked again 3, 8, 20 and 45 seconds after a send, since there is no push for a status change).
+A text that got no answer, or that the server refused, shows "Not sent. Tap to retry." with the reason ("No internet connection." or the server's own sentence); a retry sends the same `Idempotency-Key`, so it goes out at most once.
+A text Telnyx refused shows "Not delivered. Tap to send again."; that is a new text with a new key.
+Nothing typed is kept on the phone: the unsent words of each conversation live in memory only, and texts on their way are held in memory until the thread shows the server's copy.
+A text notification (`hub_event: text`) fetches the text (`GET /api/texts/<id>`) and the contact's name, then shows "New text from <name or number>" with the words, on its own "Texts" channel (default importance); who and what stay off the lock screen until it is unlocked, and a tap opens that person.
+The channel exists only while texting is on, and is removed when it goes off.
+Search shows texts as results of their own (chat icon, "Text"), which open the person.
 
 ## Phone notifications and tab badges
 
@@ -647,6 +679,16 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Confirm from the notification in airplane mode: it says no connection and the buttons come back.
 - [ ] Turn the app's notifications off in Android settings, then leave a voicemail: no notification, but the badge still counts it when the app opens.
 - [ ] Sign out: every message and meeting notification and both badges are gone.
+- [ ] Person history, with the live Worker before the texting release: no "History" on the call screen, no history icon on a contact, and a Messages avatar opens nothing of its own (the row opens the message).
+- [ ] Person history, after the texting Worker is deployed (texting still off): tap the name on a call screen: the thread shows that number's calls in order with day headings; a call opens the call screen and Back returns to the thread; scroll up on a number with many calls: older ones load and the place is kept.
+- [ ] Texting off: no Texts chip, no texts in search, no "Texts" channel in Android's notification settings for the app, and the Worker log shows no `/api/texts` request.
+- [ ] Texting on (switch it on in the Worker, then bring the app to the front): the Texts chip appears; text the business number from another phone: a "New text from …" notification on the Texts channel, the Messages badge goes up, a tap opens the person and the badge goes down.
+- [ ] Send a text: "Sending…", then "Delivered" within a minute without touching anything; the other phone shows the business number.
+- [ ] Airplane mode, send a text: "Not sent. Tap to retry." with "No internet connection."; airplane mode off, tap it: it goes out once (the other phone gets it once).
+- [ ] Type or paste a very long text: typing stops at the limit and the counter shows "0 left"; with an emoji the limit is 268.
+- [ ] From the other phone text STOP: the compose box says "This number texted STOP…"; text START: the box comes back.
+- [ ] Block the number from the person screen: the box says it is on the block list.
+- [ ] Switch texting off in the Worker while the app is open on a person: the box and the texts go away at the next refresh, with no error; the Texts channel is removed.
 
 ## Not settled yet
 
@@ -663,6 +705,8 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
   Losing that key file means the next build cannot update the app at all.
   A real release key, kept outside the repository, settles this, and is needed for Google Play anyway (where Play App Signing holds the key).
 - Whether the server answers a `Range` request for `GET /api/app/download/<versionCode>`: the app resumes when it does and starts over when it does not; the first real download shows which.
+- Person history and texting are built against `docs/texting-api.md` and unit tested, but no screen has met the real server yet: the routes are not deployed.
+- A text push carries only the text's id, and a text carries no contact name, so the notification's name is read from that person's conversation (`GET /api/texts/conversations/<number>?limit=1`), a second request.
 - Whether Android 12+ ever skips its install confirm screen for this app: `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` only works when Comms Hub itself installed the current version, so the first in-app update always asks, and later ones may not.
 
 ## Save as contact and Blocked numbers
@@ -706,3 +750,4 @@ It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing
 `TabBadgesScreenshotTest` draws the tab bar with the unread badges the same way (`tabbar-*.png`): dark, light, font scale 1.3, a badge on the selected tab, "99+", none, and the whole Messages screen with its badges.
 `SettingsScreenshotTest` draws Settings (`settings-*.png`): the list all good, with attention items, in light and at font scale 1.3, search with matches and with none, and each category screen, all on a 360 x 780 dp phone.
 `SaveBlockedScreenshotTest` draws the Save as contact sheet and the Blocked numbers list (`savecontact-*.png`, `blocked-*.png`): dark, light, font scale 1.3, an empty list, a failed load and a failed save.
+`PersonTextsScreenshotTest` draws the person history and the texting screens (`person-*.png`, `texts-*.png`): calls only (texting off), calls and texts mixed in dark, light and at font scale 1.3, loading, every send state, the message box near its limit, STOP and blocked, the conversations list (also at font scale 1.3), the mixed Messages list, and the call screen's "History" link.

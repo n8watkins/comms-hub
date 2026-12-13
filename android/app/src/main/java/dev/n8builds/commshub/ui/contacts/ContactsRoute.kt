@@ -16,6 +16,7 @@ import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.hub.HubResult
 import dev.n8builds.commshub.ui.block.BlockController
 import dev.n8builds.commshub.ui.history.CallDetailRoute
+import dev.n8builds.commshub.ui.people.LocalOpenPerson
 import dev.n8builds.commshub.ui.shell.TabChrome
 import kotlinx.coroutines.delay
 
@@ -126,6 +127,7 @@ private fun ContactDetailRoute(
         onToggleBlock = blocker::toggle,
         onOpenCall = { onOpenCall(it.id) },
         onCallBack = onCallBack,
+        onOpenPerson = LocalOpenPerson.current,
     )
 }
 

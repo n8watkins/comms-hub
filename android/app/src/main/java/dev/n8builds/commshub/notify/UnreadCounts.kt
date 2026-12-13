@@ -13,18 +13,28 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** The tab badges: Messages not opened yet, and meeting holds waiting for the owner's OK. */
-data class UnreadCounts(val messages: Int = 0, val meetings: Int = 0) {
+/**
+ * The tab badges: Messages not opened yet, meeting holds waiting for the owner's OK, and incoming texts not opened yet
+ * ([texts], always 0 while texting is off; the Messages badge adds it only while texting is on).
+ */
+data class UnreadCounts(val messages: Int = 0, val meetings: Int = 0, val texts: Int = 0) {
+    /** The Messages tab's badge: messages, plus texts when [texting] is on. */
+    fun messagesBadge(texting: Boolean): Int = messages + if (texting) texts else 0
+
     companion object {
         val NONE = UnreadCounts()
     }
 }
 
 object CountsParser {
-    /** `GET /api/counts`: `{counts: {messages, meetings}}`; null when the answer has another shape. */
+    /**
+     * `GET /api/counts`: `{counts: {messages, meetings, texts}}`; null when the answer has another shape. `texts` is
+     * newer than the other two: a server without it counts as no texts.
+     */
     fun parse(body: String?): UnreadCounts? {
         val counts = HubResponses.parse(body)?.get("counts")?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
-        return UnreadCounts(counts.count("messages") ?: return null, counts.count("meetings") ?: return null)
+        val texts = if (counts.has("texts")) counts.count("texts") ?: return null else 0
+        return UnreadCounts(counts.count("messages") ?: return null, counts.count("meetings") ?: return null, texts)
     }
 
     private fun JsonObject.count(name: String): Int? {

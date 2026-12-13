@@ -58,6 +58,14 @@ import dev.n8builds.commshub.ui.signin.SignInScreen
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
 import dev.n8builds.commshub.ui.messages.MessagesRoute
 import dev.n8builds.commshub.ui.meetings.MeetingsRoute
+import dev.n8builds.commshub.ui.people.LocalOpenPerson
+import dev.n8builds.commshub.ui.people.PersonRoute
+import dev.n8builds.commshub.ui.texts.ConversationsLoader
+import dev.n8builds.commshub.notify.OpenTarget
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import dev.n8builds.commshub.update.UpdateRow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -129,6 +137,23 @@ class MainActivity : ComponentActivity() {
         val meetingsLoader = remember {
             MeetingsLoader(tabScope, graph.meetingsApi, graph.meetingChangesApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
         }
+        // Texting is asked for only while the server has it on: the loader exists, but MessagesRoute gets it only then.
+        val conversationsLoader = remember {
+            ConversationsLoader(tabScope, graph.textingApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer, graph.features::textingSwitchedOff)
+        }
+        val features by graph.features.features.collectAsStateWithLifecycle()
+        // The person screen opens over the tabs, so what was open under it (a call, a search) is still there on Back.
+        var personNumber by rememberSaveable { mutableStateOf<String?>(null) }
+        val openPerson: ((String) -> Unit)? = if (features.history) ({ number -> personNumber = number }) else null
+        LaunchedEffect(features.history) { if (!features.history) personNumber = null }
+        val opening by graph.notificationOpens.pending.collectAsStateWithLifecycle()
+        LaunchedEffect(opening, features.history) {
+            val target = opening as? OpenTarget.Texts ?: return@LaunchedEffect
+            val number = target.number ?: return@LaunchedEffect
+            showSetup = false
+            if (features.history) personNumber = number
+            graph.notificationOpens.consume(target)
+        }
         val hoursController = rememberHoursController(graph)
         val callsListState = rememberLazyListState()
         val messagesListState = rememberLazyListState()
@@ -189,7 +214,7 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = !showSetup && tab != MainTab.CALLS) { tab = MainTab.CALLS }
 
         // Screens reach the same starter through LocalStartCall (for example the contacts list).
-        CompositionLocalProvider(LocalStartCall provides startCall) {
+        CompositionLocalProvider(LocalStartCall provides startCall, LocalOpenPerson provides openPerson) {
             val missing = SettingsSummary.needsAttention(requirements, BuildConfig.PUSH_CONFIGURED)
             if (showSetup) {
                 SettingsRoute(
@@ -208,60 +233,84 @@ class MainActivity : ComponentActivity() {
                     ),
                     onClose = { showSetup = false },
                 )
-            } else {
-                val chrome = TabChrome.standard(
-                    selected = tab,
-                    onSelect = { tab = it },
-                    setupItemsMissing = missing,
-                    onOpenSetup = { openSettings(null) },
-                    activeCall = call,
-                    onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
-                    snackbarHostState = snackbar,
-                    badges = badges,
-                )
-                when (tab) {
-                    MainTab.CALLS -> {
-                        val homeStatus = HomeStatusResolver.resolve(
-                            registration = status,
-                            pushConfigured = BuildConfig.PUSH_CONFIGURED,
-                            hasPushToken = !graph.sessionStore.fcmToken.isNullOrEmpty(),
-                            notificationsAllowed = requirements.firstOrNull { it.requirement == Requirement.NOTIFICATIONS }?.satisfied ?: true,
-                            backgroundConnection = backgroundConnection,
-                        )
-                        CallHistoryRoute(
+            } else Box(modifier = Modifier.fillMaxSize()) {
+                val person = personNumber
+                // While a person is open the tabs stay composed under it, hidden from TalkBack and touch.
+                Box(modifier = Modifier.fillMaxSize().then(if (person != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    val chrome = TabChrome.standard(
+                        selected = tab,
+                        onSelect = { tab = it },
+                        setupItemsMissing = missing,
+                        onOpenSetup = { openSettings(null) },
+                        activeCall = call,
+                        onReturnToCall = { startActivity(Intent(this@MainActivity, CallActivity::class.java)) },
+                        snackbarHostState = snackbar,
+                        badges = badges,
+                        texting = features.texting,
+                    )
+                    when (tab) {
+                        MainTab.CALLS -> {
+                            val homeStatus = HomeStatusResolver.resolve(
+                                registration = status,
+                                pushConfigured = BuildConfig.PUSH_CONFIGURED,
+                                hasPushToken = !graph.sessionStore.fcmToken.isNullOrEmpty(),
+                                notificationsAllowed = requirements.firstOrNull { it.requirement == Requirement.NOTIFICATIONS }?.satisfied ?: true,
+                                backgroundConnection = backgroundConnection,
+                            )
+                            CallHistoryRoute(
+                                graph = graph,
+                                chrome = chrome,
+                                loader = callsLoader,
+                                listState = callsListState,
+                                header = {
+                                    CallsHeader(
+                                        status = homeStatus,
+                                        callerIdNumber = graph.sessionStore.load()?.businessNumber,
+                                        setupItemsMissing = missing,
+                                        onRetry = graph::reconnect,
+                                        // The "Fix" card opens the permission checks; the hours line opens the Hours editor.
+                                        onOpenSetup = { openSettings(SettingsCategory.PHONE_SETUP) },
+                                        updateRow = { UpdateRow(graph.updates) },
+                                        hoursRow = { HoursStatusLine(hoursController, onOpen = { openSettings(SettingsCategory.HOURS) }) },
+                                    )
+                                },
+                                // "Call back" calls the number at once, from the business number.
+                                onCallBack = startCall,
+                            )
+                        }
+                        MainTab.MESSAGES -> MessagesRoute(
                             graph = graph,
                             chrome = chrome,
-                            loader = callsLoader,
-                            listState = callsListState,
-                            header = {
-                                CallsHeader(
-                                    status = homeStatus,
-                                    callerIdNumber = graph.sessionStore.load()?.businessNumber,
-                                    setupItemsMissing = missing,
-                                    onRetry = graph::reconnect,
-                                    // The "Fix" card opens the permission checks; the hours line opens the Hours editor.
-                                    onOpenSetup = { openSettings(SettingsCategory.PHONE_SETUP) },
-                                    updateRow = { UpdateRow(graph.updates) },
-                                    hoursRow = { HoursStatusLine(hoursController, onOpen = { openSettings(SettingsCategory.HOURS) }) },
-                                )
-                            },
-                            // "Call back" calls the number at once, from the business number.
+                            loader = messagesLoader,
+                            listState = messagesListState,
                             onCallBack = startCall,
+                            conversations = conversationsLoader.takeIf { features.texting },
                         )
+                        MainTab.MEETINGS -> MeetingsRoute(graph = graph, chrome = chrome, loader = meetingsLoader, listState = meetingsListState, onCallBack = startCall)
+                        MainTab.KEYPAD -> {
+                            val recent = rememberRecentCalls(graph)
+                            KeypadScreen(
+                                chrome = chrome,
+                                callerIdNumber = graph.sessionStore.load()?.businessNumber,
+                                dialed = dialed,
+                                onDialedChange = { dialed = it },
+                                onCall = { startCall(dialed) },
+                                suggestions = remember(recent, dialed) { KeypadSuggestions.from(recent, dialed) },
+                            )
+                        }
                     }
-                    MainTab.MESSAGES -> MessagesRoute(graph = graph, chrome = chrome, loader = messagesLoader, listState = messagesListState, onCallBack = startCall)
-                    MainTab.MEETINGS -> MeetingsRoute(graph = graph, chrome = chrome, loader = meetingsLoader, listState = meetingsListState, onCallBack = startCall)
-                    MainTab.KEYPAD -> {
-                        val recent = rememberRecentCalls(graph)
-                        KeypadScreen(
-                            chrome = chrome,
-                            callerIdNumber = graph.sessionStore.load()?.businessNumber,
-                            dialed = dialed,
-                            onDialedChange = { dialed = it },
-                            onCall = { startCall(dialed) },
-                            suggestions = remember(recent, dialed) { KeypadSuggestions.from(recent, dialed) },
-                        )
-                    }
+                }
+                if (person != null) {
+                    PersonRoute(
+                        graph = graph,
+                        number = person,
+                        onClose = {
+                            personNumber = null
+                            // The person's texts may have been read: the Messages list and its dots follow.
+                            if (features.texting) conversationsLoader.markRead(person)
+                        },
+                        onCallBack = startCall,
+                    )
                 }
             }
         }

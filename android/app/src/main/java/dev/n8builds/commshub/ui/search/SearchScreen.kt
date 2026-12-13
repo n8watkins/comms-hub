@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.CallMade
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.CallMissed
 import androidx.compose.material.icons.automirrored.outlined.CallReceived
 import androidx.compose.material.icons.outlined.Block
@@ -204,7 +205,9 @@ fun ResultCard(hit: SearchHit, now: Instant, zone: ZoneId, locale: Locale, onCli
     val line = listOfNotNull(kind, whenText).joinToString(" · ")
     val description = "$who. $line. ${hit.snippet.text}"
     CardRow(
-        leading = { AvatarIcon(kindIcon(hit.kind), tinted = hit.kind == SearchKind.RECEPTIONIST || hit.kind == SearchKind.VOICEMAIL) },
+        leading = {
+            AvatarIcon(kindIcon(hit.kind), tinted = hit.kind == SearchKind.RECEPTIONIST || hit.kind == SearchKind.VOICEMAIL || hit.kind == SearchKind.TEXT)
+        },
         onClick = onClick,
     ) {
         Column(modifier = Modifier.clearAndSetSemantics { contentDescription = description }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -253,6 +256,7 @@ private fun kindLabel(kind: SearchKind): Int = when (kind) {
     SearchKind.OUTGOING -> R.string.search_kind_outgoing
     SearchKind.BLOCKED -> R.string.search_kind_blocked
     SearchKind.OTHER -> R.string.search_kind_other
+    SearchKind.TEXT -> R.string.search_kind_text
 }
 
 private fun kindIcon(kind: SearchKind) = when (kind) {
@@ -262,4 +266,5 @@ private fun kindIcon(kind: SearchKind) = when (kind) {
     SearchKind.MISSED -> Icons.AutoMirrored.Outlined.CallMissed
     SearchKind.OUTGOING -> Icons.AutoMirrored.Outlined.CallMade
     SearchKind.BLOCKED -> Icons.Outlined.Block
+    SearchKind.TEXT -> Icons.AutoMirrored.Outlined.Chat
 }

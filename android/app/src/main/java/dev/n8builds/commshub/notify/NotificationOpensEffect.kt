@@ -10,6 +10,7 @@ import dev.n8builds.commshub.ui.shell.MainTab
 fun OpenTarget.tab(): MainTab = when (this) {
     is OpenTarget.Message -> MainTab.MESSAGES
     is OpenTarget.Meeting -> MainTab.MEETINGS
+    is OpenTarget.Texts -> MainTab.MESSAGES
 }
 
 /**

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The person history (ui/people) and texting (ui/texts), and the text notifications. Texting shows only while the server has it on. -->
+<resources>
+    <!-- Person history -->
+    <string name="person_open_history">History with %1$s</string>
+    <string name="person_history_short">History</string>
+    <string name="person_loading">Loading the history…</string>
+    <string name="person_empty_title">Nothing here yet</string>
+    <string name="person_empty_calls">Calls with this number will show here.</string>
+    <string name="person_empty_texting">Calls and texts with this number will show here.</string>
+    <string name="person_older_failed">Older history did not load.</string>
+    <string name="person_start">The start of your history with %1$s</string>
+    <string name="person_call">Call</string>
+    <string name="person_call_label">Call %1$s</string>
+    <string name="person_open_call">Open call</string>
+
+    <string name="person_kind_missed">Missed call</string>
+    <string name="person_kind_answered">Call you answered</string>
+    <string name="person_kind_outgoing">You called</string>
+    <string name="person_kind_receptionist">Receptionist took the call</string>
+    <string name="person_kind_voicemail">Voicemail</string>
+    <string name="person_kind_blocked">Blocked call</string>
+    <string name="person_kind_other">Call</string>
+
+    <!-- Texts -->
+    <string name="filter_texts">Texts</string>
+    <string name="message_type_text">Text</string>
+    <string name="search_kind_text">Text</string>
+    <string name="texts_filter_empty">No texts</string>
+    <string name="conversation_you">You: %1$s</string>
+    <string name="conversation_opted_out">Texted STOP</string>
+    <string name="conversation_unread">%1$d unread</string>
+
+    <string name="text_status_sending">Sending…</string>
+    <string name="text_status_sent">Sent</string>
+    <string name="text_status_delivered">Delivered</string>
+    <string name="text_status_unconfirmed">Sent, delivery not confirmed</string>
+    <string name="text_not_sent">Not sent. Tap to retry.</string>
+    <string name="text_not_delivered">Not delivered. Tap to send again.</string>
+    <string name="text_not_sent_offline">No internet connection.</string>
+    <string name="text_retry_action">Retry</string>
+    <string name="text_send_again_action">Send again</string>
+    <string name="text_from_them">%1$s wrote: %2$s</string>
+    <string name="text_from_you">You wrote: %1$s</string>
+    <plurals name="text_pictures">
+        <item quantity="one">%d picture, not shown in the app</item>
+        <item quantity="other">%d pictures, not shown in the app</item>
+    </plurals>
+
+    <string name="compose_hint">Text message</string>
+    <string name="compose_send">Send</string>
+    <string name="compose_left">%1$d left</string>
+    <string name="compose_opted_out">This number texted STOP. They can text START to hear from you again.</string>
+    <string name="compose_blocked">This number is on your block list. Take it off the list to text it.</string>
+    <string name="compose_not_us">Texts go to US and Canadian numbers only.</string>
+
+    <!-- Notifications -->
+    <string name="channel_texts_name">Texts</string>
+    <string name="channel_texts_description">Texts people send to your business number.</string>
+    <string name="notify_text_title">New text from %1$s</string>
+    <string name="notify_text_title_generic">New text</string>
+    <string name="notify_text_text_generic">Open it to read.</string>
+</resources>

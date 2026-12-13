@@ -3,9 +3,11 @@
      and design review, without a Google account. Release builds do not contain it. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- Exported for `adb shell am start` only: DUMP is held by adb's shell and never by an app. -->
         <activity
             android:name=".ui.signin.SignInPreviewActivity"
             android:exported="true"
+            android:permission="android.permission.DUMP"
             android:label="Sign-in preview" />
 
         <!-- Debug builds only: a made-up incoming call for the emulator (see the receiver's comment).

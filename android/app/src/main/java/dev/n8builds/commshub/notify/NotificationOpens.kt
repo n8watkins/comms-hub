@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import dev.n8builds.commshub.data.TextingParser
 import dev.n8builds.commshub.ui.MainActivity
+import dev.n8builds.commshub.ui.launch.RequestTrampolineActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,17 +22,16 @@ sealed interface OpenTarget {
 }
 
 /**
- * Hands a notification tap to the screens. [MainActivity] passes every intent to [read]; it switches to the target's
- * tab, and the tab's screen takes the target with [consume] once it has acted on it.
+ * Hands a notification tap to the screens. A notification's intent goes to [RequestTrampolineActivity] (not exported),
+ * which passes the target to [MainActivity] in the process; MainActivity calls [open], it switches to the target's tab,
+ * and the tab's screen takes the target with [consume] once it has acted on it.
  */
 class NotificationOpens {
     private val _pending = MutableStateFlow<OpenTarget?>(null)
     val pending: StateFlow<OpenTarget?> = _pending.asStateFlow()
 
-    /** Takes the target out of a notification's intent, once: a rotation must not open it again. */
-    fun read(intent: Intent?) {
-        val target = targetOf(intent) ?: return
-        intent?.removeExtra(EXTRA_OPEN)
+    /** A notification's target, handed over once by [MainActivity]: a rotation does not hand it again. */
+    fun open(target: OpenTarget) {
         _pending.value = target
     }
 
@@ -60,9 +60,7 @@ class NotificationOpens {
             base(context, if (askDecline) OPEN_DECLINE else OPEN_MEETING).putExtra(EXTRA_BOOKING, bookingId)
 
         private fun base(context: Context, kind: String): Intent =
-            Intent(context, MainActivity::class.java)
-                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra(EXTRA_OPEN, kind)
+            RequestTrampolineActivity.intent(context).putExtra(EXTRA_OPEN, kind)
 
         fun targetOf(intent: Intent?): OpenTarget? = targetOf(
             intent?.getStringExtra(EXTRA_OPEN),

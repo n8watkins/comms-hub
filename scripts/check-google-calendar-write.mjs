@@ -1,14 +1,16 @@
 // Proves the owner's Google connection can write to the calendar, the way a booking does: creates one
 // clearly labeled test event (no guests, no notifications), moves it by 30 minutes, then deletes it.
-// Prints yes/no only: no token, no event details. If the delete fails it says so, so the event can be removed by hand.
-// Run with: pass-env run -- node scripts/check-google-calendar-write.mjs [calendar id, default "primary"]
+// Prints yes/no only: no token, no calendar id, no event details. If the delete fails it says so, so the
+// event can be removed by hand.
+// The calendar is GOOGLE_CALENDAR_ID when it is set in .env.pass, else "primary", exactly as the Worker picks it.
+// Run with: pass-env run -- node scripts/check-google-calendar-write.mjs
 
 const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN } = process.env;
 if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !GOOGLE_REFRESH_TOKEN) {
   console.error("Run with: pass-env run -- node scripts/check-google-calendar-write.mjs (all three GOOGLE_ entries must be in .env.pass)");
   process.exit(1);
 }
-const calendarId = process.argv[2] ?? "primary";
+const calendarId = process.env.GOOGLE_CALENDAR_ID?.trim() || "primary";
 const TIME_ZONE = "America/Los_Angeles";
 
 let failed = false;

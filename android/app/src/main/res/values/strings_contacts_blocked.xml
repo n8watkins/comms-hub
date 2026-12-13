@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Save as contact: the button on a call and the sheet it opens -->
+    <string name="savecontact_action">Save</string>
+    <string name="savecontact_title">Save as contact</string>
+    <string name="savecontact_number">Number</string>
+    <string name="savecontact_name">Name</string>
+    <string name="savecontact_company">Company (optional)</string>
+    <string name="savecontact_save">Save</string>
+    <string name="savecontact_cancel">Cancel</string>
+    <string name="savecontact_name_required">Enter a name.</string>
+    <string name="savecontact_too_long">Use at most 100 characters.</string>
+    <string name="savecontact_saved">Saved to your contacts as %1$s.</string>
+    <string name="savecontact_already">This number was already saved as %1$s. Nothing was changed.</string>
+    <string name="savecontact_failed">Nothing was saved. %1$s</string>
+    <string name="savecontact_needs_write">Google has not given this app permission to change your contacts, so it needs contacts write permission first.</string>
+    <string name="savecontact_not_connected">Google is not connected on the server.</string>
+    <string name="savecontact_google_refused">Google did not accept the contact. Try again in a minute.</string>
+    <string name="savecontact_other">Something went wrong.</string>
+
+    <!-- Blocked numbers: the Settings row and the list -->
+    <string name="blocked_row_title">Blocked numbers</string>
+    <string name="blocked_row_body">See every blocked number and unblock one.</string>
+    <string name="blocked_title">Blocked numbers</string>
+    <string name="blocked_back">Back</string>
+    <string name="blocked_empty_title">No blocked numbers</string>
+    <string name="blocked_empty_body">Numbers you block from a call appear here.</string>
+    <string name="blocked_load_failed">The blocked numbers could not be loaded. %1$s</string>
+    <string name="blocked_retry">Try again</string>
+    <string name="blocked_unblock">Unblock</string>
+    <string name="blocked_confirm_title">Unblock %1$s?</string>
+    <string name="blocked_confirm_body">Calls from this number will ring again.</string>
+    <string name="blocked_since">Blocked %1$s</string>
+    <plurals name="blocked_calls">
+        <item quantity="one">%1$d call</item>
+        <item quantity="other">%1$d calls</item>
+    </plurals>
+    <string name="blocked_last_call">last %1$s</string>
+</resources>

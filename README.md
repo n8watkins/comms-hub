@@ -150,7 +150,7 @@ Check the Telnyx portal for real spending.
 - A calling engine written from scratch.
 - An iPhone app, for now, because it needs a paid developer account and a Mac.
 - Texting at scale.
-  SMS needs carrier registration first, and calls do not depend on it.
+  Texting with one person at a time is built on the server and switched off (`TEXTING` in `worker/wrangler.jsonc`); turning it on needs carrier registration first, and calls do not depend on it (see `worker/README.md`, "Texting (built, switched off)").
 
 ## Security and privacy rules for contributors
 

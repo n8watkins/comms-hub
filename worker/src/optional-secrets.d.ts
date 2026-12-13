@@ -18,6 +18,10 @@ interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   /** Google contacts and calendar: the refresh token shown once by /google/connect. */
   GOOGLE_REFRESH_TOKEN?: string;
+  // GOOGLE_CALENDAR_ID (where bookings are written) is also optional as a secret, but it is already typed
+  // as a var in the generated Env, so it is not declared again here; the deploy script lists it separately.
+  /** Google calendar: comma-separated calendar ids whose busy times all count when offering and holding times. */
+  GOOGLE_BUSY_CALENDAR_IDS?: string;
   /** The Hub and its API (access.ts): the Cloudflare Access team, https://<team>.cloudflareaccess.com. */
   ACCESS_TEAM_DOMAIN?: string;
   /** The Hub and its API: the Access application's audience tag. */
@@ -34,4 +38,6 @@ interface Env {
   BUSINESS_NUMBER?: string;
   /** Phone notifications (push/): the Firebase service account JSON key that may send FCM messages. */
   FCM_SERVICE_ACCOUNT?: string;
+  /** Texting (texting/): the Telnyx messaging profile texts are sent with. Sending answers 503 without it. */
+  TELNYX_MESSAGING_PROFILE_ID?: string;
 }

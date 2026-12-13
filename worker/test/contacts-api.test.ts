@@ -96,8 +96,9 @@ describe("GET /api/contacts", () => {
     expect((await h.owner("/api/contacts?limit=5000")).status).toBe(400);
   });
 
-  it("is read-only", async () => {
-    expect((await h.owner("/api/contacts", { method: "POST" })).status).toBe(405);
+  it("only reads on the other routes", async () => {
+    expect((await h.owner("/api/contacts", { method: "DELETE" })).status).toBe(405);
+    expect((await h.owner("/api/contacts/c1", { method: "POST" })).status).toBe(405);
     expect((await h.owner("/api/contacts/c1", { method: "DELETE" })).status).toBe(405);
   });
 });

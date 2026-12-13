@@ -12,7 +12,7 @@ const BASE = "https://api.telnyx.com/v2";
 const APP_NAME = "N8 Builds Calls";
 // Long enough for the app step, the cell step and the receptionist picking up.
 const RING_SECS = 75;
-const WORDS = "Hi, this is a test caller. I would like a quote for a kitchen remodel next week. Please call me back when you can. Thank you.";
+const WORDS = "Hi, this is a test caller. I need help building a booking website for my small business. Please have him call me back when he can. Thank you.";
 // A plain stock voice, deliberately not the receptionist's, so the two sides are easy to tell apart.
 const CALLER_VOICE = { voice: "female", language: "en-US" };
 const SECOND_LINE_AFTER_SECS = 14;

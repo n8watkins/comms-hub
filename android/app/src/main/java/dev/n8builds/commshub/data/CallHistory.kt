@@ -79,6 +79,14 @@ data class CallDetail(
     val blocked: Boolean = false,
     /** The meeting this call produced (or is holding for the owner's OK), when the server knows one. */
     val booking: Meeting? = null,
+    /**
+     * False only when the server said the caller's number is in none of the owner's contacts. A server that does not
+     * say counts as "in contacts", so the app never offers to save a contact it cannot tell is missing.
+     */
+    val inContacts: Boolean = true,
+    /** The name the caller gave the receptionist (or the caller id name), to prefill "Save as contact". */
+    val givenName: String? = null,
+    val givenOrganization: String? = null,
 )
 
 /** Reads the server's call history JSON (worker/src/api/history.ts). Pure, so it is unit tested. */
@@ -120,6 +128,9 @@ object CallHistoryParser {
             }.orEmpty(),
             blocked = call.get("blocked")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false,
             booking = call.objectOrNull("booking")?.let(MeetingsParser::meeting),
+            inContacts = !(call.has("contact") && call.get("contact").isJsonNull),
+            givenName = call.objectOrNull("contactSuggestion")?.text("name") ?: item.name,
+            givenOrganization = call.objectOrNull("contactSuggestion")?.text("organization"),
         )
     }
 

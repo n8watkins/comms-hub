@@ -11,12 +11,21 @@ enum class MessageType { RECEPTIONIST, VOICEMAIL }
 enum class MessageFilter {
     ALL,
     RECEPTIONIST,
-    VOICEMAIL;
+    VOICEMAIL,
+
+    /** The people the owner texts with; offered only while texting is on. */
+    TEXTS;
 
     fun matches(item: CallItem): Boolean = when (this) {
         ALL -> true
         RECEPTIONIST -> MessageText.typeOf(item) == MessageType.RECEPTIONIST
         VOICEMAIL -> MessageText.typeOf(item) == MessageType.VOICEMAIL
+        TEXTS -> false
+    }
+
+    companion object {
+        /** The chips, in order: Texts only while texting is on. */
+        fun chips(texting: Boolean): List<MessageFilter> = if (texting) listOf(ALL, RECEPTIONIST, VOICEMAIL, TEXTS) else listOf(ALL, RECEPTIONIST, VOICEMAIL)
     }
 }
 

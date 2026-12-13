@@ -24,9 +24,11 @@ import dev.n8builds.commshub.connection.ReconnectBackoff
 import dev.n8builds.commshub.connection.StayConnectedService
 import dev.n8builds.commshub.data.AppSettings
 import dev.n8builds.commshub.data.CallHistoryApi
+import dev.n8builds.commshub.data.HttpMeetingChangesApi
 import dev.n8builds.commshub.data.HttpMeetingsApi
 import dev.n8builds.commshub.data.HttpRingHoursApi
 import dev.n8builds.commshub.data.RingHoursApi
+import dev.n8builds.commshub.data.MeetingChangesApi
 import dev.n8builds.commshub.data.MeetingsApi
 import dev.n8builds.commshub.data.BlockListApi
 import dev.n8builds.commshub.data.CallListCache
@@ -39,6 +41,15 @@ import dev.n8builds.commshub.data.KeystoreSecretCipher
 import dev.n8builds.commshub.data.SessionStore
 import dev.n8builds.commshub.data.HttpCallHistoryApi
 import dev.n8builds.commshub.data.SharedPreferencesStore
+import dev.n8builds.commshub.data.HttpStatusApi
+import dev.n8builds.commshub.data.HttpTextingApi
+import dev.n8builds.commshub.data.ServerFeatures
+import dev.n8builds.commshub.data.ServerFeaturesStore
+import dev.n8builds.commshub.data.TextingApi
+import dev.n8builds.commshub.data.TextingErrors
+import dev.n8builds.commshub.notify.TextContent
+import dev.n8builds.commshub.ui.texts.TextDrafts
+import dev.n8builds.commshub.ui.texts.TextOutbox
 import dev.n8builds.commshub.hub.CallingTokens
 import dev.n8builds.commshub.hub.HttpHubApi
 import dev.n8builds.commshub.hub.HubApi
@@ -123,6 +134,8 @@ class AppGraph(private val context: Context) {
         if (NotificationDecisions.settlesHold(result)) hubNotifications.cancelHold(id)
         onMain { unread.refresh() }
     }
+    /** Cancel and reschedule for a confirmed meeting. The server tells nobody, so nothing here notifies anyone. */
+    val meetingChangesApi: MeetingChangesApi = HttpMeetingChangesApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     /** The ringing hours (Settings, Hours) and the Calls tab's line about them. */
     val ringHoursApi: RingHoursApi = HttpRingHoursApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val callListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE))
@@ -139,6 +152,26 @@ class AppGraph(private val context: Context) {
     val searchApi: SearchApi = HttpSearchApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val contactsApi: ContactsApi = HttpContactsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val blockListApi: BlockListApi = HttpBlockListApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val blockedNumbersApi: dev.n8builds.commshub.data.BlockedNumbersApi = dev.n8builds.commshub.data.HttpBlockedNumbersApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val saveContactApi: dev.n8builds.commshub.data.SaveContactApi = dev.n8builds.commshub.data.HttpSaveContactApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+
+    /**
+     * What the server offers beyond calls (`GET /api/status`): texting, and the person history. Every texting screen,
+     * button, badge and request waits for [ServerFeatures.texting]; the person history's ways in wait for
+     * [ServerFeatures.history] (see android/README.md, "Person history and texting").
+     */
+    val features = ServerFeaturesStore(
+        scope,
+        HttpStatusApi(BuildConfig.HUB_URL, isOnline = { network.online.value }),
+        { sessionStore.load() },
+        ::sessionRevokedByServer,
+        SharedPreferencesStore(context, SETTINGS_FILE),
+    )
+    val textingApi: TextingApi = HttpTextingApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+
+    /** Texts on their way from this phone, and the unsent words per conversation; both in memory only. */
+    val outbox = TextOutbox(scope, textingApi, { sessionStore.load() }, ::sessionRevokedByServer, onTextingOff = { onMain { features.textingSwitchedOff() } })
+    val drafts = TextDrafts()
 
     private val pushTokens = FirebasePushTokens(sessionStore)
 
@@ -158,8 +191,22 @@ class AppGraph(private val context: Context) {
         post = object : HubPushHandler.Poster {
             override fun message(content: MessageContent) = hubNotifications.showMessage(content)
             override fun hold(content: HoldContent) = hubNotifications.showHold(content)
+            override fun text(content: TextContent) = hubNotifications.showText(content)
         },
         onSessionRevoked = ::sessionRevokedByServer,
+        // A text push means the server has texting on; an app that last heard "off" asks the status again first.
+        textingOn = { features.features.value.texting || features.refreshNow().texting },
+        text = { session, id ->
+            textingApi.text(session, id).also { result ->
+                if (result is HubResult.Failed && TextingErrors.isTextingOff(result.error)) onMain { features.textingSwitchedOff() }
+            }
+        },
+        nameFor = { session, number ->
+            when (val result = textingApi.conversation(session, number, cursor = null, limit = 1)) {
+                is HubResult.Ok -> HubResult.Ok(result.value.conversation.name)
+                is HubResult.Failed -> result
+            }
+        },
     )
     val session = TelnyxSession(
         context = context,
@@ -241,6 +288,8 @@ class AppGraph(private val context: Context) {
         notifications.createChannels()
         hubNotifications.createChannels()
         network.start()
+        // The "Texts" channel exists only while the server has texting on.
+        scope.launch { features.features.collect { hubNotifications.syncTextsChannel(it.texting) } }
         // The ringer follows the call: it rings while an incoming call rings, and stops on any change.
         scope.launch {
             callController.state.collect { call ->
@@ -262,6 +311,7 @@ class AppGraph(private val context: Context) {
                 connectIfSignedIn()
                 refreshBusinessNumber()
                 unread.refresh()
+                features.refresh()
                 syncPushRegistration()
             }
 
@@ -404,6 +454,7 @@ class AppGraph(private val context: Context) {
                 if (inForeground) connectIfSignedIn()
                 syncBackgroundConnection()
                 unread.refresh()
+                features.refresh()
                 syncPushRegistration()
                 null
             }
@@ -448,6 +499,12 @@ class AppGraph(private val context: Context) {
         onMain { unread.refresh() }
     }
 
+    /** The owner opened a person's texts and the server marked them read: their notification goes, the badge follows. */
+    fun onTextsRead(number: String) {
+        hubNotifications.cancelText(number)
+        onMain { unread.refresh() }
+    }
+
     private fun syncPushRegistration() {
         scope.launch { pushRegistration.sync() }
     }
@@ -457,6 +514,10 @@ class AppGraph(private val context: Context) {
         unread.clear()
         pushRegistration.forget()
         hubNotifications.cancelAll()
+        // What the server offers, texts on their way and unsent words all belong to the account.
+        features.clear()
+        outbox.clear()
+        drafts.clear()
     }
 
     /** Firebase rotated the token: log in again so Telnyx pushes to the new one, and tell the Worker. */

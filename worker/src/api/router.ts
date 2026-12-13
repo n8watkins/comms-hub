@@ -92,9 +92,9 @@ async function handleCalls(request: Request, env: ApiEnv, deps: ApiDeps, parts: 
     if (!Number.isInteger(limit) || limit < 1) return apiError(400, "bad_limit", "The limit must be a whole number from 1 to 100.");
     const view = await lineViewFor(request, env, deps);
     // ?line=<id> keeps only that line's calls; absent or "all" lists every line.
-    const lineId = parseLineParam(view, url.searchParams.get("line"));
-    if (lineId === "bad") return apiError(400, "bad_line", "The line must be the id of one of your lines, or all.");
-    return json(200, await listCalls(env.DB, { filter, cursor, limit, lineId }, view));
+    const line = parseLineParam(view, url.searchParams.get("line"));
+    if (!line.ok) return apiError(400, "bad_line", "The line must be the id of one of your lines, or all.");
+    return json(200, await listCalls(env.DB, { filter, cursor, limit, lineId: line.lineId }, view));
   }
   // /api/calls/ringing: incoming calls ringing right now, with their line (api/lines.ts)
   if (parts.length === 1 && parts[0] === "ringing") {

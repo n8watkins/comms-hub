@@ -39,8 +39,8 @@ export function lineFilterSql(view: LineView, lineId: string, param: number): st
   return lineById(view.lines, lineId).isDefault ? `(c.line_id = ?${param} OR c.line_id IS NULL)` : `c.line_id = ?${param}`;
 }
 
-/** A `line` query value: a listed line id, null when absent or "all", or "bad" for anything else. */
-export function parseLineParam(view: LineView, value: string | null): string | null | "bad" {
-  if (value === null || value === "" || value === "all") return null;
-  return view.lines.some((l) => l.id === value) ? value : "bad";
+/** A `line` query value: a listed line id, null when absent or "all"; not ok for anything else. */
+export function parseLineParam(view: LineView, value: string | null): { ok: true; lineId: string | null } | { ok: false } {
+  if (value === null || value === "" || value === "all") return { ok: true, lineId: null };
+  return view.lines.some((l) => l.id === value) ? { ok: true, lineId: value } : { ok: false };
 }

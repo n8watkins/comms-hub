@@ -229,7 +229,7 @@ describe("migrations", () => {
     // The live database has every migration but texting's (0021) when 0024 goes on.
     for (const name of NAMES.filter((n) => n !== "0021_texting.sql" && n !== "0024_lines.sql")) await apply(name);
     // Calls on a number that will be a line, on another number, on none, and one outgoing call.
-    const incoming = await fullRow("s-in", "assistant");
+    await fullRow("s-in", "assistant");
     await db.batch([
       db.prepare("UPDATE calls SET to_number = '+15555550100', direction = 'incoming', received_at = '2026-12-01T10:00:00.000Z', call_control_id = 'cc-in', from_number = '+15555550142' WHERE call_session_id = 's-in'"),
     ]);
@@ -254,7 +254,8 @@ describe("migrations", () => {
 
     // Every row and value is kept; only line_id is new, and every row has the default line (no line has a number yet).
     const after = await db.prepare("SELECT * FROM calls ORDER BY call_session_id").all<Record<string, unknown>>();
-    expect(after.results.map(({ line_id: _l, ...rest }) => rest)).toEqual(before.results);
+    const withoutLine = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "line_id"));
+    expect(after.results.map(withoutLine)).toEqual(before.results);
     expect(after.results.map((r) => r.line_id)).toEqual(["n8builds", "n8builds", "n8builds", "n8builds"]);
     expect(await db.prepare("SELECT id, line_id FROM bookings ORDER BY id").all()).toMatchObject({ results: [{ id: "b-call", line_id: "n8builds" }, { id: "b-none", line_id: "n8builds" }] });
     expect(await db.prepare("SELECT line_id FROM contact_suggestions").first<string>("line_id")).toBe("n8builds");

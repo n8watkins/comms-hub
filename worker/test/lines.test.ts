@@ -4,7 +4,9 @@
 
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { byLine, composeDigestEmail, digestItem, type CallRow } from "../src/digest";
+import type { LineSettingsView } from "../src/api/lines";
+import type { CallRow } from "../src/calls";
+import { byLine, composeDigestEmail, digestItem } from "../src/digest";
 import { decodeState } from "../src/events";
 import {
   BUILTIN_DEFAULT_LINE,
@@ -239,23 +241,23 @@ describe("the lines API", () => {
 
   it("reads and saves one line's own settings, with null for 'Same as all lines'", async () => {
     await addLines();
-    const first = await (await h.owner("/api/lines/techforpros/settings")).json<Record<string, any>>();
+    const first = await (await h.owner("/api/lines/techforpros/settings")).json<LineSettingsView>();
     expect(first.ringing).toMatchObject({ takeAll: null, schedules: null });
     expect(first.meetings.own).toBeNull();
     expect(first.meetings.effective).toEqual(first.meetings.shared);
 
-    const saved = await (await put("/api/lines/techforpros/settings/ringing", { takeAll: true, schedules: null })).json<Record<string, any>>();
+    const saved = await (await put("/api/lines/techforpros/settings/ringing", { takeAll: true, schedules: null })).json<LineSettingsView>();
     expect(saved.ringing).toMatchObject({ takeAll: true, schedules: null, effective: { takeAll: true } });
     expect(saved.updatedAt).toEqual(expect.any(String));
     // The other line is untouched.
-    const n8 = await (await h.owner("/api/lines/n8builds/settings")).json<Record<string, any>>();
+    const n8 = await (await h.owner("/api/lines/n8builds/settings")).json<LineSettingsView>();
     expect(n8.ringing.takeAll).toBeNull();
 
-    const meetings = await (await put("/api/lines/techforpros/settings/meetings", { meetings: { minutes: 45 } })).json<Record<string, any>>();
+    const meetings = await (await put("/api/lines/techforpros/settings/meetings", { meetings: { minutes: 45 } })).json<LineSettingsView>();
     expect(meetings.meetings.own).toEqual({ minutes: 45 });
     expect(meetings.meetings.effective.minutes).toBe(45);
     expect(meetings.meetings.shared.minutes).toBe(30);
-    const back = await (await put("/api/lines/techforpros/settings/meetings", { meetings: null })).json<Record<string, any>>();
+    const back = await (await put("/api/lines/techforpros/settings/meetings", { meetings: null })).json<LineSettingsView>();
     expect(back.meetings.own).toBeNull();
     expect(back.meetings.effective.minutes).toBe(30);
   });
@@ -305,7 +307,8 @@ describe("the lines API", () => {
       .run();
     await seedCall({ id: "done-1", route: "assistant", receivedAt: t });
     const body = await (await h.owner("/api/calls/ringing")).json<{ calls: Array<Record<string, unknown>> }>();
-    expect(body.calls).toEqual([{ id: "ring-1", from: "+15555550101", callerIdName: "Alex Example", receivedAt: t, line: expect.objectContaining({ id: "techforpros", name: "techforpros.com" }) }]);
+    expect(body.calls).toHaveLength(1);
+    expect(body.calls[0]).toMatchObject({ id: "ring-1", from: "+15555550101", callerIdName: "Alex Example", receivedAt: t, line: { id: "techforpros", name: "techforpros.com" } });
   });
 
   it("shows what each line spent beside the one total", async () => {

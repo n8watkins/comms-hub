@@ -21,7 +21,7 @@ import { block, cleanNote, listBlocked, listVoicemail, normalizeNumber, sendToVo
 import type { ContactInfo } from "./history";
 import { callIdFor, toApiBooking, upcomingBookings } from "./meetings";
 import { handleCallingToken, handleOutgoingResult } from "./calling";
-import { DEFAULT_CONTACT_LIMIT, MAX_CONTACT_LIMIT, getContact, isContactId, listContacts } from "./contacts";
+import { DEFAULT_CONTACT_LIMIT, MAX_CONTACT_LIMIT, getContact, isContactId, listContacts, parseNewContact, saveNewContact } from "./contacts";
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
 import { API_SECURITY_HEADERS, apiError, json, methodNotAllowed, readJsonObject } from "./http";
@@ -256,9 +256,28 @@ async function handleBlocked(request: Request, env: ApiEnv, parts: string[]): Pr
   return notFound();
 }
 
-/** /api/contacts?q=&limit= and /api/contacts/:id: the owner's Google contacts, read-only. */
-async function handleContacts(request: Request, env: ApiEnv, parts: string[]): Promise<Response> {
-  if (request.method !== "GET") return methodNotAllowed("GET");
+/** POST /api/contacts: saves {name, number, company?} to Google Contacts, once per number. */
+async function createOwnerContact(request: Request, env: ApiEnv, deps: ApiDeps): Promise<Response> {
+  const body = await readJsonObject(request);
+  if (!body) return apiError(400, "bad_body", "Send a JSON object with the name and number.");
+  const parsed = parseNewContact(body);
+  if (!parsed.ok) return apiError(400, parsed.code, parsed.message);
+  const result = await saveNewContact({ db: env.DB, google: deps.makeGoogle(env), labelName: readContactSettings(env).labelN8Builds, log: deps.log }, parsed.value);
+  if (result.ok) return json(result.created ? 201 : 200, { contact: result.contact, created: result.created });
+  switch (result.reason) {
+    case "no_google":
+      return apiError(503, "google_not_connected", "Google is not connected, so nothing was saved. Connect it first (Settings, Contacts and calendar).");
+    case "needs_write_permission":
+      return apiError(403, "needs_contacts_write", "Google has not allowed this app to change contacts. Needs contacts write permission: nothing was saved.");
+    case "failed":
+      return apiError(502, "google_refused", "Google did not accept the change, so nothing was saved. Try again in a minute.");
+  }
+}
+
+/** /api/contacts?q=&limit= and /api/contacts/:id: the owner's Google contacts; POST /api/contacts saves a new one. */
+async function handleContacts(request: Request, env: ApiEnv, deps: ApiDeps, parts: string[]): Promise<Response> {
+  if (request.method === "POST" && parts.length === 0) return createOwnerContact(request, env, deps);
+  if (request.method !== "GET") return methodNotAllowed(parts.length === 0 ? "GET, POST" : "GET");
   if (parts.length === 0) {
     const url = new URL(request.url);
     const limitText = url.searchParams.get("limit");
@@ -338,7 +357,7 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
       case "voicemail-list":
         return await handleVoicemailList(request, env, rest);
       case "contacts":
-        return await handleContacts(request, env, rest);
+        return await handleContacts(request, env, deps, rest);
       case "bookings":
         return await handleBookings(request, env, deps, rest);
       case "settings":

@@ -42,6 +42,8 @@ export class FakeGoogle {
   readonly createdContacts: Array<Record<string, unknown>> = [];
   readonly patchedContacts: Array<{ path: string; body: Record<string, unknown> }> = [];
   patchEventFails = false;
+  /** The token has only the read-only contacts scope: creating a contact is refused with 403. */
+  contactsWriteForbidden = false;
   eventInsertFails = false;
   private nextEvent = 1;
   /** The last body sent to the token endpoint for an authorization code. */
@@ -122,6 +124,9 @@ export class FakeGoogle {
       return this.connectionsDelayMs > 0 ? new Promise((resolve) => setTimeout(() => resolve(answer()), this.connectionsDelayMs)) : answer();
     }
     if (url.pathname === "/v1/people:createContact" && method === "POST") {
+      if (this.contactsWriteForbidden) {
+        return ok({ error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED", errors: [{ reason: "insufficientPermissions" }] } }, 403);
+      }
       const person = JSON.parse(body) as Record<string, unknown>;
       this.createdContacts.push(person);
       return ok({ resourceName: `people/c${this.createdContacts.length + 900}` });

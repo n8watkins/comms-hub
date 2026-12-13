@@ -2,6 +2,8 @@
 // The cache has one row per phone number; here the rows of one person are put back together. The email
 // address stays on the server, as in the call list.
 
+import { GoogleError, type GoogleClient } from "../google/client";
+import { createContact, lookupContact } from "../google/contacts";
 import { clean } from "../summary";
 
 /** A contact in the list. */
@@ -124,4 +126,79 @@ export async function getContact(db: D1Database, id: string): Promise<ContactDet
       durationSecs: r.duration_secs,
     })),
   };
+}
+
+// -- Saving a contact from the app ----------------------------------------------------------------------
+
+export const MAX_NAME_LENGTH = 100;
+
+export interface NewContactInput {
+  name: string;
+  number: string;
+  company: string | null;
+}
+
+export type NewContactParse = { ok: true; value: NewContactInput } | { ok: false; code: "bad_name" | "bad_number" | "bad_company"; message: string };
+
+const E164_STRICT = /^\+[1-9]\d{6,14}$/;
+
+/** Strict: the number must already be E.164 (the app sends it that way), the name and company plain text. Pure. */
+export function parseNewContact(body: Record<string, unknown>): NewContactParse {
+  const name = typeof body.name === "string" ? clean(body.name, MAX_NAME_LENGTH + 1) : "";
+  if (name === "" || name.length > MAX_NAME_LENGTH || name.includes("[link removed]")) {
+    return { ok: false, code: "bad_name", message: "Give the contact a name of up to 100 characters." };
+  }
+  if (typeof body.number !== "string" || !E164_STRICT.test(body.number)) {
+    return { ok: false, code: "bad_number", message: "The number must be in international form, such as +15555550100." };
+  }
+  let company: string | null = null;
+  if (body.company !== undefined && body.company !== null) {
+    if (typeof body.company !== "string") return { ok: false, code: "bad_company", message: "The company must be text." };
+    const text = clean(body.company, MAX_NAME_LENGTH + 1);
+    if (text.length > MAX_NAME_LENGTH || text.includes("[link removed]")) return { ok: false, code: "bad_company", message: "The company can be up to 100 characters." };
+    company = text === "" ? null : text;
+  }
+  return { ok: true, value: { name, number: body.number, company } };
+}
+
+/** Google refused because the stored token was not granted the contacts scope (read-only or missing). */
+export function isScopeMissing(error: unknown): boolean {
+  if (!(error instanceof GoogleError) || error.status !== 403) return false;
+  const reason = error.reason ?? "";
+  return /insufficient|scope|permission_denied/i.test(reason) || /insufficient|scope/i.test(error.message);
+}
+
+export type SaveContactResult =
+  | { ok: true; created: boolean; contact: { name: string; organization: string | null; personal: boolean } }
+  | { ok: false; reason: "no_google" | "needs_write_permission" | "failed" };
+
+/**
+ * Creates the contact in Google Contacts (label from the settings) and puts it in contacts_cache, so it is known at once.
+ * A number that already belongs to a contact is not saved again: the existing contact comes back with `created: false`.
+ */
+export async function saveNewContact(
+  deps: { db: D1Database; google: GoogleClient | null; labelName: string; log: (event: string, data?: Record<string, unknown>) => void },
+  input: NewContactInput,
+): Promise<SaveContactResult> {
+  const existing = await lookupContact(deps.db, input.number);
+  if (existing) {
+    return { ok: true, created: false, contact: { name: existing.display_name, organization: existing.organization || null, personal: existing.is_personal === 1 } };
+  }
+  if (!deps.google) return { ok: false, reason: "no_google" };
+  let resource: string;
+  try {
+    resource = await createContact(deps.google, { phone: input.number, name: input.name, organization: input.company, label: deps.labelName });
+  } catch (error) {
+    if (isScopeMissing(error)) return { ok: false, reason: "needs_write_permission" };
+    deps.log("contact_save_failed", { message: String(error) });
+    return { ok: false, reason: "failed" };
+  }
+  await deps.db
+    .prepare(
+      `INSERT OR REPLACE INTO contacts_cache (phone, resource_name, display_name, first_name, organization, email, is_personal, refreshed_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6)`,
+    )
+    .bind(input.number, resource, input.name, input.name.split(" ")[0] ?? input.name, input.company ?? "", new Date().toISOString())
+    .run();
+  return { ok: true, created: true, contact: { name: input.name, organization: input.company, personal: false } };
 }

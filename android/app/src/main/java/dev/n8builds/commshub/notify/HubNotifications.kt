@@ -1,0 +1,181 @@
+package dev.n8builds.commshub.notify
+
+import android.Manifest
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import dev.n8builds.commshub.R
+import dev.n8builds.commshub.ui.meetings.MeetingText
+import java.time.ZoneId
+import java.util.Locale
+
+/**
+ * The notifications for messages, voicemails and meeting holds, on two channels of their own:
+ * "Messages" (default importance: a sound and the status bar, no pop-up) and "Meetings" (high: a pop-up, because a
+ * hold expires unless the owner decides).
+ *
+ * Each notification is tagged with what it is about (`message:<call id>`, `hold:<booking id>`), so reading the message
+ * or deciding the hold in the app takes the right one away. Nothing is posted while notifications are off for the app.
+ */
+class HubNotifications(private val context: Context) {
+
+    private val manager = NotificationManagerCompat.from(context)
+
+    fun createChannels() {
+        val messages = NotificationChannelCompat.Builder(CHANNEL_MESSAGES, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+            .setName(context.getString(R.string.channel_messages_name))
+            .setDescription(context.getString(R.string.channel_messages_description))
+            .build()
+        val meetings = NotificationChannelCompat.Builder(CHANNEL_MEETINGS, NotificationManagerCompat.IMPORTANCE_HIGH)
+            .setName(context.getString(R.string.channel_meetings_name))
+            .setDescription(context.getString(R.string.channel_meetings_description))
+            .build()
+        manager.createNotificationChannelsCompat(listOf(messages, meetings))
+    }
+
+    /** The system permission (Android 13+) and the app's notification switch. Channel switches are Android's to honor. */
+    fun canNotify(): Boolean {
+        val permitted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        return permitted && manager.areNotificationsEnabled()
+    }
+
+    fun showMessage(content: MessageContent) {
+        val title = when {
+            content.who == null && content.voicemail -> context.getString(R.string.notify_voicemail_title_generic)
+            content.who == null -> context.getString(R.string.notify_message_title_generic)
+            content.voicemail -> context.getString(R.string.notify_voicemail_title, content.who)
+            else -> context.getString(R.string.notify_message_title, content.who)
+        }
+        val text = content.summary ?: context.getString(
+            if (content.voicemail) R.string.notify_voicemail_text_generic else R.string.notify_message_text_generic,
+        )
+        val tag = messageTag(content.callId)
+        val open = PendingIntent.getActivity(
+            context,
+            tag.hashCode(),
+            NotificationOpens.messageIntent(context, content.callId),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            // Who called and what they said stay off the lock screen until it is unlocked.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(CHANNEL_MESSAGES, R.drawable.ic_stat_message, if (content.voicemail) R.string.notify_voicemail_title_generic else R.string.notify_message_title_generic))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+        post(tag, ID_MESSAGE, builder)
+    }
+
+    /**
+     * A hold waiting for the owner, or the same notification after a Confirm from it ([outcome]): while confirming it
+     * has no buttons, after a failure the buttons come back, and an outcome that settles it says so and can be swiped.
+     */
+    fun showHold(content: HoldContent, outcome: HoldOutcome? = null) {
+        val title = content.guest?.let { context.getString(R.string.notify_hold_title, it) } ?: context.getString(R.string.notify_hold_title_generic)
+        val text = outcome?.let(::outcomeText) ?: holdText(content)
+        val tag = holdTag(content.bookingId)
+        val open = PendingIntent.getActivity(
+            context,
+            tag.hashCode(),
+            NotificationOpens.meetingIntent(context, content.bookingId, askDecline = false),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_MEETINGS)
+            .setSmallIcon(R.drawable.ic_stat_meeting)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(CHANNEL_MEETINGS, R.drawable.ic_stat_meeting, R.string.notify_hold_title_generic))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            // An update after a tap must not ring or pop up again.
+            .setOnlyAlertOnce(true)
+        if (outcome == HoldOutcome.Confirming) builder.setProgress(0, 0, true).setOngoing(true)
+        if (outcome == null || NotificationDecisions.keepsActions(outcome)) {
+            builder.addAction(0, context.getString(R.string.notify_hold_confirm), confirmIntent(content))
+            // Declining releases the hold, so it is never done blind: the app opens on the hold and asks first.
+            builder.addAction(
+                0,
+                context.getString(R.string.notify_hold_decline),
+                PendingIntent.getActivity(
+                    context,
+                    tag.hashCode() + 1,
+                    NotificationOpens.meetingIntent(context, content.bookingId, askDecline = true),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        }
+        post(tag, ID_HOLD, builder)
+    }
+
+    fun cancelMessage(callId: String) = manager.cancel(messageTag(callId), ID_MESSAGE)
+
+    fun cancelHold(bookingId: String) = manager.cancel(holdTag(bookingId), ID_HOLD)
+
+    /** Signed out: nothing about the account stays on screen. */
+    fun cancelAll() {
+        manager.activeNotifications
+            .filter { it.id == ID_MESSAGE || it.id == ID_HOLD }
+            .forEach { manager.cancel(it.tag, it.id) }
+    }
+
+    private fun holdText(content: HoldContent): String {
+        if (content.guest == null && content.startsAt == null && content.reason == null) return context.getString(R.string.notify_hold_text_generic)
+        val time = MeetingText.fullWhen(content.startsAt, ZoneId.systemDefault(), Locale.getDefault()) ?: context.getString(R.string.notify_hold_text_no_time)
+        return listOfNotNull(time, content.reason).joinToString(" · ")
+    }
+
+    private fun outcomeText(outcome: HoldOutcome): String = when (outcome) {
+        HoldOutcome.Confirming -> context.getString(R.string.notify_hold_confirming)
+        HoldOutcome.Confirmed -> context.getString(R.string.notify_hold_confirmed)
+        is HoldOutcome.AlreadyDecided -> outcome.message ?: context.getString(R.string.notify_hold_already_decided)
+        HoldOutcome.SignedOut -> context.getString(R.string.notify_hold_signed_out)
+        is HoldOutcome.Failed -> when {
+            outcome.offline -> context.getString(R.string.notify_hold_failed_offline)
+            else -> outcome.message ?: context.getString(R.string.notify_hold_failed)
+        }
+    }
+
+    private fun confirmIntent(content: HoldContent): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        holdTag(content.bookingId).hashCode(),
+        HoldActionReceiver.confirmIntent(context, content),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun publicVersion(channel: String, icon: Int, title: Int) = NotificationCompat.Builder(context, channel)
+        .setSmallIcon(icon)
+        .setContentTitle(context.getString(title))
+        .build()
+
+    private fun post(tag: String, id: Int, builder: NotificationCompat.Builder) {
+        if (!canNotify()) return
+        @Suppress("MissingPermission") // Checked by canNotify().
+        manager.notify(tag, id, builder.build())
+    }
+
+    companion object {
+        const val CHANNEL_MESSAGES = "messages_v1"
+        const val CHANNEL_MEETINGS = "meetings_v1"
+        const val ID_MESSAGE = 3001
+        const val ID_HOLD = 3002
+
+        fun messageTag(callId: String) = "message:$callId"
+        fun holdTag(bookingId: String) = "hold:$bookingId"
+    }
+}

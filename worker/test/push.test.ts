@@ -110,6 +110,8 @@ beforeEach(async () => {
 describe("the service account and its access token", () => {
   it("reads the three fields it needs and refuses anything unusable", () => {
     expect(parseServiceAccount(account.json)).toMatchObject({ clientEmail: CLIENT_EMAIL, projectId: PROJECT });
+    // The key is stored as Google downloads it: pretty-printed over several lines.
+    expect(parseServiceAccount(JSON.stringify(JSON.parse(account.json), null, 2))).toMatchObject({ clientEmail: CLIENT_EMAIL, projectId: PROJECT });
     expect(parseServiceAccount(undefined)).toBeNull();
     expect(parseServiceAccount("  ")).toBeNull();
     expect(parseServiceAccount("not json")).toBeNull();

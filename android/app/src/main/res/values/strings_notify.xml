@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phone notifications for messages, voicemails and meeting holds, and the tab badges (the notify package). -->
+<resources>
+    <string name="channel_messages_name">Messages</string>
+    <string name="channel_messages_description">Receptionist conversations and voicemails waiting for you.</string>
+    <string name="channel_meetings_name">Meetings</string>
+    <string name="channel_meetings_description">Meeting requests waiting for your OK.</string>
+
+    <string name="notify_message_title">Message from %1$s</string>
+    <string name="notify_message_title_generic">New message</string>
+    <string name="notify_message_text_generic">The receptionist took a message. Open it to read.</string>
+    <string name="notify_voicemail_title">Voicemail from %1$s</string>
+    <string name="notify_voicemail_title_generic">New voicemail</string>
+    <string name="notify_voicemail_text_generic">Open it to listen.</string>
+
+    <string name="notify_hold_title">Meeting request: %1$s</string>
+    <string name="notify_hold_title_generic">Meeting request</string>
+    <string name="notify_hold_text_generic">A proposed time is waiting for your OK.</string>
+    <string name="notify_hold_text_no_time">No time set yet</string>
+    <string name="notify_hold_confirm">Confirm</string>
+    <string name="notify_hold_decline">Decline</string>
+    <string name="notify_hold_confirming">Confirming…</string>
+    <string name="notify_hold_confirmed">Confirmed. The invitation was sent.</string>
+    <string name="notify_hold_already_decided">Already decided. Nothing was changed.</string>
+    <string name="notify_hold_signed_out">Signed out, so nothing was sent. Open Comms Hub to sign in.</string>
+    <string name="notify_hold_failed_offline">No internet connection, so it was not confirmed. Try again.</string>
+    <string name="notify_hold_failed">It was not confirmed. Try again in a minute.</string>
+
+    <plurals name="tab_badge_messages">
+        <item quantity="one">%d unread</item>
+        <item quantity="other">%d unread</item>
+    </plurals>
+    <plurals name="tab_badge_meetings">
+        <item quantity="one">%d waiting for your OK</item>
+        <item quantity="other">%d waiting for your OK</item>
+    </plurals>
+</resources>

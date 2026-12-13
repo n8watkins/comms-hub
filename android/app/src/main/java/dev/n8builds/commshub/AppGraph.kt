@@ -39,6 +39,20 @@ import dev.n8builds.commshub.hub.CallingTokens
 import dev.n8builds.commshub.hub.HttpHubApi
 import dev.n8builds.commshub.hub.HubApi
 import dev.n8builds.commshub.hub.HubResult
+import dev.n8builds.commshub.notify.DecisionObservingMeetingsApi
+import dev.n8builds.commshub.notify.HoldContent
+import dev.n8builds.commshub.notify.HttpCountsApi
+import dev.n8builds.commshub.notify.HttpPushTokenApi
+import dev.n8builds.commshub.notify.HubNotifications
+import dev.n8builds.commshub.notify.HubPush
+import dev.n8builds.commshub.notify.HubPushHandler
+import dev.n8builds.commshub.notify.MessageContent
+import dev.n8builds.commshub.notify.NotificationDecisions
+import dev.n8builds.commshub.notify.NotificationOpens
+import dev.n8builds.commshub.notify.PushRegistration
+import dev.n8builds.commshub.notify.ReadObservingCallHistoryApi
+import dev.n8builds.commshub.notify.UnreadCounts
+import dev.n8builds.commshub.notify.UnreadCountsStore
 import dev.n8builds.commshub.push.FirebasePushTokens
 import dev.n8builds.commshub.system.NetworkMonitor
 import dev.n8builds.commshub.telnyx.RegistrationStatus
@@ -88,13 +102,30 @@ class AppGraph(private val context: Context) {
     private val google = GoogleSignIn(BuildConfig.GOOGLE_SERVER_CLIENT_ID)
     val callingTokens = CallingTokens(sessionStore, api, onSessionRevoked = { onMain { onSessionRevoked() } })
 
-    /** The call history routes, and the encrypted copy of the last list. Opened screens use them; nothing here loads by itself. */
-    val callHistoryApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
-    val meetingsApi: MeetingsApi = HttpMeetingsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    /** Message, voicemail and meeting-hold notifications, where a tap on one leads, and the tab badges' counts. */
+    val hubNotifications = HubNotifications(context)
+    val notificationOpens = NotificationOpens()
+    private val unread = UnreadCountsStore(scope, HttpCountsApi(BuildConfig.HUB_URL, isOnline = { network.online.value }), { sessionStore.load() }, ::sessionRevokedByServer)
+    val unreadCounts: StateFlow<UnreadCounts> get() = unread.counts
+
+    /**
+     * The call history routes, and the encrypted copy of the last list. Opened screens use them; nothing here loads by itself.
+     * Opening a call (from any list) takes its notification away and asks for the badges again; so does deciding a hold.
+     * The notification is cancelled at once, on the caller's thread, so a Confirm from the notification can post its
+     * outcome right after without a late cancel removing it.
+     */
+    val callHistoryApi: CallHistoryApi = ReadObservingCallHistoryApi(HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value }), ::onMessageRead)
+    val meetingsApi: MeetingsApi = DecisionObservingMeetingsApi(HttpMeetingsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })) { id, result ->
+        if (NotificationDecisions.settlesHold(result)) hubNotifications.cancelHold(id)
+        onMain { unread.refresh() }
+    }
     val callListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE))
 
     /** The Messages list (the same history, filtered on the server) with its own encrypted copy, the contacts and the block list. */
-    val messagesApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value }, filter = "messages")
+    val messagesApi: CallHistoryApi = ReadObservingCallHistoryApi(
+        HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value }, filter = "messages"),
+        ::onMessageRead,
+    )
     val messagesListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE), CallListCache.MESSAGES_KEY)
 
     /** The copy the old Voicemail tab kept; only ever deleted now. */
@@ -103,6 +134,26 @@ class AppGraph(private val context: Context) {
     val blockListApi: BlockListApi = HttpBlockListApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
 
     private val pushTokens = FirebasePushTokens(sessionStore)
+
+    /** The same FCM id Telnyx gets, registered with the Worker for message and meeting notifications. */
+    private val pushRegistration = PushRegistration(
+        api = HttpPushTokenApi(BuildConfig.HUB_URL, isOnline = { network.online.value }),
+        store = SharedPreferencesStore(context, NOTIFY_FILE),
+        session = { sessionStore.load() },
+        currentToken = { pushTokens.currentToken() },
+        onSessionRevoked = ::sessionRevokedByServer,
+    )
+    private val hubPushes = HubPushHandler(
+        session = { sessionStore.load() },
+        notificationsAllowed = hubNotifications::canNotify,
+        callDetail = callHistoryApi::detail,
+        upcoming = meetingsApi::upcoming,
+        post = object : HubPushHandler.Poster {
+            override fun message(content: MessageContent) = hubNotifications.showMessage(content)
+            override fun hold(content: HoldContent) = hubNotifications.showHold(content)
+        },
+        onSessionRevoked = ::sessionRevokedByServer,
+    )
     val session = TelnyxSession(
         context = context,
         scope = scope,
@@ -181,6 +232,7 @@ class AppGraph(private val context: Context) {
 
     fun start() {
         notifications.createChannels()
+        hubNotifications.createChannels()
         network.start()
         // The ringer follows the call: it rings while an incoming call rings, and stops on any change.
         scope.launch {
@@ -202,6 +254,8 @@ class AppGraph(private val context: Context) {
                 syncBackgroundConnection()
                 connectIfSignedIn()
                 refreshBusinessNumber()
+                unread.refresh()
+                syncPushRegistration()
             }
 
             override fun onStop(owner: LifecycleOwner) {
@@ -342,6 +396,8 @@ class AppGraph(private val context: Context) {
                 _signedIn.value = true
                 if (inForeground) connectIfSignedIn()
                 syncBackgroundConnection()
+                unread.refresh()
+                syncPushRegistration()
                 null
             }
         }
@@ -358,6 +414,7 @@ class AppGraph(private val context: Context) {
         callListCache.clear()
         messagesListCache.clear()
         legacyVoicemailCache.clear()
+        clearNotificationState()
         cancelRetry()
         session.disconnect()
         sessionStore.clear()
@@ -370,10 +427,36 @@ class AppGraph(private val context: Context) {
         scope.launch { google.clearState(context) }
     }
 
-    /** Firebase rotated the token: log in again so Telnyx pushes to the new one. */
+    /**
+     * A message, voicemail or meeting-hold push from the Worker. Runs on the messaging service's thread and returns
+     * once the notification is posted (or skipped); the badges are asked again either way.
+     */
+    suspend fun onHubPush(push: HubPush) {
+        onMain { unread.refresh() }
+        hubPushes.handle(push)
+    }
+
+    private fun onMessageRead(callId: String) {
+        hubNotifications.cancelMessage(callId)
+        onMain { unread.refresh() }
+    }
+
+    private fun syncPushRegistration() {
+        scope.launch { pushRegistration.sync() }
+    }
+
+    /** Signed out: no badge, no notification about the account, and the next session registers its id again. */
+    private fun clearNotificationState() {
+        unread.clear()
+        pushRegistration.forget()
+        hubNotifications.cancelAll()
+    }
+
+    /** Firebase rotated the token: log in again so Telnyx pushes to the new one, and tell the Worker. */
     fun onNewPushToken(token: String) {
         if (!pushTokens.onToken(token)) return
         if (sessionStore.load() == null) return
+        syncPushRegistration()
         // A login already on its way picks the new token up by itself.
         if (socketWanted() && callController.state.value == null && session.status.value == RegistrationStatus.Connected) {
             session.disconnect()
@@ -440,6 +523,7 @@ class AppGraph(private val context: Context) {
         callListCache.clear()
         messagesListCache.clear()
         legacyVoicemailCache.clear()
+        clearNotificationState()
         _signedOutNotice.value = SignInProblem.SignedOutRemotely
         _signedIn.value = false
         syncBackgroundConnection()
@@ -464,6 +548,9 @@ class AppGraph(private val context: Context) {
 
         /** The encrypted copy of the call list, apart from the session. */
         const val CALL_CACHE_FILE = "commshub_call_cache"
+
+        /** Which FCM id the Worker last accepted for this session (a device id and a hash, no secret). */
+        const val NOTIFY_FILE = "commshub_notify"
 
         /** Retries are spread by up to a fifth of the wait. */
         const val JITTER_DIVISOR = 5L

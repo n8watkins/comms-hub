@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.CommsHubApp
+import dev.n8builds.commshub.notify.NotificationOpensEffect
 import dev.n8builds.commshub.system.DeviceReadiness
 import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
@@ -70,6 +71,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         readDialExtra(intent)
+        graph.notificationOpens.read(intent)
         setContent {
             CommsHubTheme {
                 val signedIn by graph.signedIn.collectAsStateWithLifecycle()
@@ -81,6 +83,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         readDialExtra(intent)
+        graph.notificationOpens.read(intent)
     }
 
     private fun readDialExtra(intent: Intent?) {
@@ -147,6 +150,9 @@ class MainActivity : ComponentActivity() {
         }
 
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { requirements = readiness.check() }
+        // A tapped message or meeting notification opens its tab; the tab opens the item. The badges are the server's counts.
+        NotificationOpensEffect(graph.notificationOpens) { showSetup = false; tab = it }
+        val badges by graph.unreadCounts.collectAsStateWithLifecycle()
 
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             requirements = readiness.check()
@@ -198,6 +204,7 @@ class MainActivity : ComponentActivity() {
                     activeCall = call,
                     onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
                     snackbarHostState = snackbar,
+                    badges = badges,
                 )
                 when (tab) {
                     MainTab.CALLS -> {

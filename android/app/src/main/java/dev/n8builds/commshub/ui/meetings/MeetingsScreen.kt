@@ -79,6 +79,9 @@ fun MeetingsScreen(
     onDecline: (Meeting) -> Unit,
     /** The clock for "today" and "tomorrow"; fixed by the screenshot tests. */
     now: Instant = remember { Instant.now() },
+    /** A hold whose Decline was tapped on its notification: the decline question opens for it at once. */
+    declineRequest: Meeting? = null,
+    onDeclineRequestShown: () -> Unit = {},
 ) {
     Scaffold(
         topBar = chrome.topBar,
@@ -123,7 +126,7 @@ fun MeetingsScreen(
                         Text(stringResource(R.string.history_retry))
                     }
                 }
-                MeetingsMode.Content -> MeetingRows(state, listState, now, onOpenCall, onConfirm, onDecline)
+                MeetingsMode.Content -> MeetingRows(state, listState, now, onOpenCall, onConfirm, onDecline, declineRequest, onDeclineRequestShown)
             }
         }
     }
@@ -142,6 +145,8 @@ private fun MeetingRows(
     onOpenCall: (String) -> Unit,
     onConfirm: (Meeting) -> Unit,
     onDecline: (Meeting) -> Unit,
+    declineRequest: Meeting?,
+    onDeclineRequestShown: () -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
     val locale = LocalConfiguration.current.locales[0]
@@ -173,6 +178,12 @@ private fun MeetingRows(
         out
     }
     var declining by remember { mutableStateOf<Meeting?>(null) }
+    LaunchedEffect(declineRequest) {
+        if (declineRequest != null) {
+            declining = declineRequest
+            onDeclineRequestShown()
+        }
+    }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
         val error = state.error
         if (error != null) {

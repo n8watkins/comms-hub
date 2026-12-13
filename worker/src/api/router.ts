@@ -25,6 +25,7 @@ import { DEFAULT_CONTACT_LIMIT, MAX_CONTACT_LIMIT, getContact, isContactId, list
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
 import { API_SECURITY_HEADERS, apiError, json, methodNotAllowed, readJsonObject } from "./http";
+import { handleSearch } from "./search";
 import { businessNumber, handleNativeSignIn, NATIVE_SIGN_IN_PATH, type NativeEnv } from "./native";
 import { callingConfigured, readStatus, type StatusEnv } from "./status";
 import type { JWTVerifyGetKey } from "jose";
@@ -328,6 +329,8 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return request.method === "GET" ? json(200, { status: await readStatus(env) }) : methodNotAllowed("GET");
       case "calls":
         return await handleCalls(request, env, deps, rest);
+      case "search":
+        return rest.length > 0 ? notFound() : await handleSearch(request, env.DB);
       case "blocked":
         return await handleBlocked(request, env, rest);
       case "voicemail-list":

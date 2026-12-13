@@ -108,10 +108,10 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0017 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0019 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) and `0017` (`device_tokens.push_token`, `push_sends`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`) and `0019` (`bookings.rescheduled_at`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
@@ -459,6 +459,19 @@ Until the owner connects Google, every part degrades: callers are "unknown", and
    The job title comes from the summary's `caller_title` (or an older `job_title`), which the insight schema in `scripts/telnyx-setup-routing.mjs` asks for; it is empty until the routing setup has been run again (the recruiter `role` is the job discussed, not the caller's title, and is not used).
    The emails and the call page also show it beside the caller type ("Recruiter · Talent partner · Example Recruiting").
    Both are signed links: GET shows a page, only POST acts, and nothing is ever saved automatically.
+
+### Cancel and reschedule from the app
+
+The owner can cancel a confirmed meeting or move it to another time from the Meetings tab.
+Both are owner API routes behind the same sign-in as Confirm and Decline (`cancelBooking` and `rescheduleBooking` in `src/google/bookings.ts`).
+Neither one contacts the caller or the guest: Google is asked with `sendUpdates=none`, and no email, text or call goes out.
+The answer carries `callerNotice`, "The caller is not told automatically. Call them back to let them know.", which the app shows with a Call back button.
+The summary email is not sent again, and the owner gets no email from these routes.
+Cancel deletes the calendar event (an event that is already gone counts as deleted) and then marks the booking `cancelled`, so a retry after a Google failure finishes the job.
+Reschedule keeps the meeting's length, needs a start in the future, and refuses a time that overlaps another pending, confirming or confirmed booking (back to back is fine, and the buffer the assistant keeps is not applied to a time the owner picks).
+It claims the new time with one `UPDATE` that also checks for a clash, then moves the event, and puts the old time back if Google refuses.
+It does not look at the rest of the owner's Google calendar, only at the Hub's own bookings.
+Asking for the time the meeting already has answers 200 and does nothing.
 
 ### What the assistant is given, and what it is not
 
@@ -901,6 +914,8 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `POST /api/calls/<id>/contact` | Saves the call's "Save contact" (or "Add this email") suggestion to Google, as the email's link does. 200 `{contact: {name, organization, personal}}`, also when it was saved before. 409 `no_suggestion` or `in_progress`, 503 `google_not_connected`, 502 `google_refused`. |
 | `GET /api/bookings?upcoming=1` | `{bookings: Booking[]}`: holds waiting for a decision and confirmed meetings still to come, soonest first. Interview requests are left out. 400 without `upcoming=1`. |
 | `POST /api/bookings/<id>/confirm`, `/decline` | 200 `{booking}`, also when the same decision was made before. The same steps as the email's Confirm and Decline links (`decideBooking` in `src/google/bookings.ts`). 404 `no_booking`, 409 `already_decided` or `cannot_confirm`, 503 `google_not_connected`, 502 `google_refused` or `hold_not_deleted` (declined, but the hold is still on the calendar). |
+| `POST /api/bookings/<id>/cancel` | Cancels a confirmed meeting that has not ended: the calendar event is deleted with `sendUpdates=none` and the booking becomes `cancelled`. 200 `{booking, callerNotice}`, also when it was cancelled before (Google is not asked again). 404 `no_booking`, 409 `not_confirmed` (a hold is declined, not cancelled) or `meeting_over`, 503 `google_not_connected`, 502 `google_refused` (nothing changed, retry). See "Cancel and reschedule from the app". |
+| `POST /api/bookings/<id>/reschedule` | Body `{startsAt}`, an ISO 8601 time with `Z` or an offset. Moves a confirmed meeting that has not ended to that start, with the same length. 200 `{booking, callerNotice}`, also for a repeat of the same request. 400 `bad_body`, `bad_time` or `time_in_past`; 404 `no_booking`; 409 `not_confirmed`, `meeting_over`, `time_taken` (another held or confirmed meeting overlaps), `changed_meanwhile` or `event_missing`; 503 `google_not_connected`; 502 `google_refused` (the old time is put back). |
 | `GET /api/voicemail-list` | `{numbers: [{number, note, createdAt, lastCallAt, calls}]}`: numbers sent straight to voicemail. |
 | `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
 | `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
@@ -920,7 +935,7 @@ The cursor is opaque; it encodes the last row's time and id, so pages never repe
 
 A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed`, `blocked` or `outgoing`), `direction` (`incoming` or `outgoing`), `to` (the number called, on an outgoing call), `outgoingResult` (the outcome of an outgoing call, or null), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`), `recordingSecs`, `contact` (the Google contact for the number from `contacts_cache`, `{name, organization, personal}`, or null), `booking` (the meeting the assistant proposed or held on the call, matched by call control id, or null), `seen` (false until the owner opens the call; a call he answered himself is seen), `callerAttestation` (`A`, `B`, `C` or null) with `callerAttestationValidated`, and `voicemailTranscript` (the voicemail's words, or null).
 A `CallDetail` adds `to`, `answeredAt`, `screening`, `endedBy`, `summary` (`{gist, nextStep, facts: [{label, value}], missing, blockFirst, spokenLanguage}` or null; a callback number and email the caller gave come first in `facts`; `spokenLanguage` is the caller's language when it was not English, such as `"Spanish"`, and the summary is then a translation, otherwise null), `transcript` (`[{role: "assistant" | "caller" | "other", text, at}]`, without system and tool messages), `blocked` (whether the number is blocked now) and `contactSuggestion` (`{kind: "new" | "email", name, organization, hasEmail, status: "open" | "done"}` or null: the suggestion made for the number within three hours after the call, since a suggestion stores the number, not the call).
-A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
+A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired`, `cancelled` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
 The guest's and the caller's email addresses never leave the server.
 Every text field is the caller's or a model's words, cleaned as in the emails; clients must show it as text, never as HTML.
 When a detail is opened for a call whose recording copy failed, the copy is retried in the background, as the call page does.
@@ -1172,6 +1187,8 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0015_balance_checks.sql` | Adds `balance_checks` (one row per Los Angeles day: the claim, the balance read in cents, a fixed error word) and `balance_alerts` (one row per low-balance period, so the owner is emailed once per period). |
 | `0016_owner_settings.sql` | Adds `owner_settings` (at most one row: the "receptionist takes everything" switch and the weekly ring schedule as JSON, set from the Android app). |
 | `0017_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
+
+| `0019_booking_cancelled.sql` | Widens `bookings.status` to take `cancelled` (the table is rebuilt, every row kept) and adds `bookings.rescheduled_at` (when the owner last moved a confirmed meeting from the app). Number 0018 belongs to another branch, so the numbers rise with a gap until it lands. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.

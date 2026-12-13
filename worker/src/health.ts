@@ -35,6 +35,7 @@ export const MIGRATION_PROBES = [
   "SELECT take_all, schedule, updated_at FROM owner_settings LIMIT 1", // 0016
   "SELECT push_token, push_token_at FROM device_tokens LIMIT 1", // 0017
   "SELECT event_key, claimed_at, sent_at FROM push_sends LIMIT 1", // 0017
+  "SELECT rescheduled_at FROM bookings LIMIT 1", // 0019 (also widens bookings.status to take 'cancelled')
 ] as const;
 
 /** Compares two strings in constant time by comparing their SHA-256 digests. */

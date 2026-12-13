@@ -108,10 +108,10 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0016 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0017 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`) and `0016` (`device_tokens.push_token`, `push_sends`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`) and `0017` (`device_tokens.push_token`, `push_sends`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
@@ -729,7 +729,7 @@ What is sent:
 - A data message with the type and ids only, `{"hub_event", "call_id", "booking_id"}`, never a name, a number or words from the call.
   The app fetches what it shows over its authenticated API, so nothing private rides through Google.
 - Android priority `HIGH` (the app always shows a notification for it) and a time to live of one day.
-- To every signed-in phone that registered its FCM id (`PUT /api/push/token`, stored in `device_tokens.push_token`, migration 0016).
+- To every signed-in phone that registered its FCM id (`PUT /api/push/token`, stored in `device_tokens.push_token`, migration 0017).
   Signing the phone out, or removing it in the Hub, deletes the row and the id with it.
 
 Once only: each event is claimed in `push_sends` before anything is sent (`message:<call>`, `voicemail:<call>`, `hold:<booking>`), as the emails are claimed, so a redelivered webhook notifies once.
@@ -755,9 +755,9 @@ These change live systems, so the owner runs them.
 
 1. Firebase console, the project the app's `google-services.json` comes from: gear icon, "Project settings", "Service accounts", "Generate new private key".
    This can be the same kind of key Telnyx was given for call pushes, but a key of its own is better, so either can be revoked alone.
-2. Store it on one line, then delete the downloaded file: `jq -c . <file> | pass-env set comms-hub/FCM_SERVICE_ACCOUNT`.
-   Uncomment its line in `../.env.pass`.
-3. Apply migration 0016: `npx wrangler d1 migrations apply comms-hub-calls --remote`.
+2. Store it in pass as `comms-hub/FCM_SERVICE_ACCOUNT` as downloaded, then delete the downloaded file (done on 2026-12-12).
+   `../.env.pass` maps it with `multiline:`, because the key spans several lines; the deploy script puts it in a JSON secrets file, so the newlines arrive intact.
+3. Apply migration 0017 (after 0016 from the hours work): `npx wrangler d1 migrations apply comms-hub-calls --remote`.
 4. Deploy with the secrets (step 8 of "Deploy the whole batch"); the script sends `FCM_SERVICE_ACCOUNT` once it is in pass.
 5. Check `/health/deep`: `ok` true with `migrations` and `push_config` true.
 6. Install the app build from the same pull request and open it once, so it registers its id.
@@ -1143,7 +1143,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0013_app_builds.sql` | Adds `app_builds` (one row per published Android build: versionCode, versionName, size, SHA-256, notes, time, R2 key). |
 | `0014_db_backups.sql` | Adds `db_backups` (one row per Los Angeles day: the claim, its result, the copy's key and size, and when the failing-backup email went out). |
 | `0015_balance_checks.sql` | Adds `balance_checks` (one row per Los Angeles day: the claim, the balance read in cents, a fixed error word) and `balance_alerts` (one row per low-balance period, so the owner is emailed once per period). |
-| `0016_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
+| `0017_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.

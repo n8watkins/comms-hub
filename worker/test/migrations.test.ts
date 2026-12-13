@@ -30,7 +30,7 @@ const NAMES = [
   "0013_app_builds.sql",
   "0014_db_backups.sql",
   "0015_balance_checks.sql",
-  "0016_push_notifications.sql",
+  "0017_push_notifications.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -86,7 +86,8 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0016, in order, with no gap", () => {
+  // 0016 (owner settings) comes with the hours work in another pull request; whichever lands second adds the other's name here.
+  it("are exactly 0001 to 0017, in order", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -174,7 +175,7 @@ describe("migrations", () => {
     await apply("0013_app_builds.sql");
     await apply("0014_db_backups.sql");
     await apply("0015_balance_checks.sql");
-    await apply("0016_push_notifications.sql");
+    await apply("0017_push_notifications.sql");
 
     const later = [
       "answered_by",

@@ -1,6 +1,6 @@
 // The Android app's notification routes (worker/README.md, "Phone notifications"):
 // - PUT /api/push/token {"token"}: this phone's Firebase Cloud Messaging id, stored on its device row
-//   (migration 0016). Only a device session may register, and only for itself.
+//   (migration 0017). Only a device session may register, and only for itself.
 // - DELETE /api/push/token: stop notifying this phone (the row stays, so calling keeps working).
 // - GET /api/counts: the unread counts for the app's tab badges. Read-only.
 //

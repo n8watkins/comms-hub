@@ -5,7 +5,7 @@
 // - a saved voicemail of two seconds or more (events.ts, beside emailVoicemail).
 // They go out whatever CALL_EMAILS says: the daily list replaces emails, not the phone.
 //
-// Each event is claimed in D1 first (push_sends, migration 0016), like the emails, so a redelivered
+// Each event is claimed in D1 first (push_sends, migration 0017), like the emails, so a redelivered
 // webhook notifies once. A send that reached no phone because FCM failed releases the claim, so a
 // redelivery may try again; a claim older than CLAIM_TTL_MS is assumed abandoned.
 //

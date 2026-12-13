@@ -314,12 +314,14 @@ The app has two flavors (see "In-app updates"):
   This is the one to build for the phone.
 - `store`: for Google Play later, without the updater and without the install permission.
 
-Both have the same application id (`dev.n8builds.commshub`) and are signed with the same debug key, so a `direct` build installs over the debug build made before the flavors existed.
+Both have the same application id (`dev.n8builds.commshub`).
+Debug builds of both are signed with this PC's debug key; release builds with the release key (see "Release build and signing").
+The phone's build is `directRelease`; the debug builds are for development.
 
 From this folder:
 
 ```sh
-./gradlew assembleDirectDebug        # app/build/outputs/apk/direct/debug/app-direct-debug.apk (the phone's build)
+./gradlew assembleDirectDebug        # app/build/outputs/apk/direct/debug/app-direct-debug.apk
 ./gradlew assembleStoreDebug         # app/build/outputs/apk/store/debug/app-store-debug.apk
 ./gradlew lintDirectDebug lintStoreDebug                  # reports in app/build/reports/lint-results-directDebug.html and -storeDebug.html
 ./gradlew testDirectDebugUnitTest testStoreDebugUnitTest  # JVM unit tests, no device needed
@@ -334,12 +336,169 @@ devguard slot -- ./gradlew testDirectDebugUnitTest testStoreDebugUnitTest lintDi
 
 The updater's unit tests live in `app/src/testDirect`, so they run only with `testDirectDebugUnitTest`.
 The unqualified `./gradlew assembleDebug` builds both flavors.
+None of this needs the release key.
+
+The Android Gradle Plugin makes unit-test tasks for the debug build type only.
+To run the same tests against the release variants too (they compile the release `BuildConfig` and source sets, not the shrunk code), add `-Pandroid.onlyEnableUnitTestForTheTestedBuildType=false` and name `testDirectReleaseUnitTest testStoreReleaseUnitTest`.
 
 Gradle is capped at a 2 GB heap and 4 workers in `gradle.properties`, because the build PC is shared.
 On the owner's PC, run heavy builds through `devguard slot -- ./gradlew ...`.
 
 The versions are pinned in `gradle/libs.versions.toml`: Android Gradle Plugin 9.4.1, Gradle 9.8.2 (wrapper with a checksum), Kotlin 2.4.21, Compose BOM 2026.09.00, Core-Telecom 1.1.0, Firebase BOM 35.1.0.
 `compileSdk` is 37 because current Compose needs it; `targetSdk` stays at 36 until the app has been tried on an Android 17 phone; `minSdk` is 29 (Android 10).
+
+## Release build and signing
+
+The build for the phone is `directRelease`: shrunk by R8, with unused resources removed, and signed with the app's own release key.
+Android installs an update only when it is signed with the same key as the installed app, so every build the phone gets from now on must be signed with this key.
+
+| Release APK (`app-direct-release.apk`) | before | after |
+| --- | --- | --- |
+| Whole APK | 24.5 MB | 8.2 MB |
+| Native, arm64-v8a | 11.6 MB (stored) | 5.9 MB (compressed) |
+| Native, armeabi-v7a | 7.2 MB | not shipped |
+| Code (dex), one file | 3.7 MB (stored) | 1.8 MB (compressed) |
+| Resources (`resources.arsc` and `res/`) | 0.6 MB | 0.3 MB |
+
+Measured on version 0.1.2 with `unzip -lv` (sizes as stored in the APK, in decimal megabytes).
+At version 0.1.12 the release APK is 9.04 MB: the native library is the same 5.85 MB, and the code grew to 2.70 MB compressed (5.46 MB unpacked) with the features added since.
+The calling engine's native library is most of the file; it is already stripped, so compression is the only thing left to take from it.
+Each change, in the order measured:
+
+| Change | Release APK after it |
+| --- | --- |
+| Starting point | 24.46 MB |
+| arm64-v8a only (drops armeabi-v7a) | 16.86 MB |
+| Compressed native libraries (`jniLibs.useLegacyPackaging = true`) | 10.52 MB |
+| English resources only (`androidResources.localeFilters`) | 10.19 MB |
+| Compressed code (`dex.useLegacyPackaging = true`) | 8.18 MB |
+
+What each one means:
+
+- **arm64-v8a only.**
+  Every phone sold since about 2018 runs 64-bit code, including the owner's, so the 32-bit library is dead weight for him.
+  A phone that is 32-bit only (an old one) cannot install the release APK, and Android says so at install time.
+  Debug builds also keep armeabi-v7a, so they run on the same phones as before; x86 and x86_64 were never included.
+- **Compressed native libraries.**
+  Uncompressed libraries let Android map them straight out of the APK without a second copy, which makes the installed app smaller but the download twice as large.
+  Compressed, Android unpacks them at install, so the installed app takes about 12 MB more storage (the unpacked engine) and installing takes slightly longer.
+  Startup is not slower, because the unpacked file is loaded like any other.
+  Because the app is downloaded every update, the download is what matters here.
+- **English resources only.**
+  The libraries ship about 90 translations of their own strings; the app itself is English only.
+  Add a language to `localeFilters` if the app ever gets a translation.
+- **Compressed code.**
+  Android 9 and later can run code stored uncompressed; compressing it saves about 2 MB of download and costs a little install time (the installer unpacks it once before compiling it).
+- **Not done:** weakening the R8 rules (they are untouched, so the shrunk code is the same as before); removing `kotlin_builtins`, license files and the OkHttp public-suffix list (about 0.07 MB together, not worth any risk); density filtering (the app has only vector and adaptive icons, and densities in `res/` are tiny).
+
+Debug builds got smaller as a side effect (the code is compressed there too).
+This has been measured on file sizes only; the smaller build has not been installed on a phone.
+
+### The release key
+
+- File: `~/.local/share/comms-hub-android/release.keystore` (PKCS12, alias `commshub`, RSA 4096, valid 30 years), readable by this user only.
+- Password: the pass entry `comms-hub/ANDROID_RELEASE_STORE_PASSWORD` (listed in `.env.pass`); a PKCS12 keystore has one password for the store and the key.
+- Certificate: `CN=Comms Hub, O=n8builds`.
+  SHA-1 `61:4E:FC:B3:3C:67:19:30:CF:CB:8C:1F:53:A8:D3:75:FA:54:0B:F1`,
+  SHA-256 `A3:80:DB:F5:53:13:CF:D0:8F:55:82:23:38:4A:CE:7B:A0:CC:97:D9:B9:2E:D3:EA:3C:E5:78:45:E5:D4:39:CE`.
+  Fingerprints are public (anyone can read them from the APK); the SHA-1 is what the Google sign-in Android client needs.
+
+It was made once with `pass-env run -- node scripts/android-release-key.mjs`, which refuses to run when the file exists.
+Never replace the file or its password: a build signed with any other key cannot update the installed app, and the only way back is uninstalling.
+Losing both the file and every backup of it means the same.
+Keep a backup of the file and the password in two separate places.
+
+### Building it
+
+From this folder, as one command:
+
+```sh
+ANDROID_RELEASE_STORE_FILE="$HOME/.local/share/comms-hub-android/release.keystore" ANDROID_RELEASE_KEY_ALIAS=commshub pass-env run -e ANDROID_RELEASE_STORE_PASSWORD=comms-hub/ANDROID_RELEASE_STORE_PASSWORD -- devguard slot -- ./gradlew --no-daemon --no-configuration-cache assembleDirectRelease
+```
+
+- The APK: `app/build/outputs/apk/direct/release/app-direct-release.apk`.
+- The R8 mapping file for that build: `app/build/outputs/mapping/directRelease/mapping.txt`.
+- The server address and Google client id are read as for any build ("Server and Google sign-in").
+
+The build reads the key's path, alias and password from those environment variables only (`app/build.gradle.kts`, "Release signing"); nothing about the key is in the repository and nothing is printed.
+`pass-env run -e` hands Gradle only this one secret.
+`--no-daemon` lets the Gradle process holding the password exit with the build, and `--no-configuration-cache` keeps the password out of Gradle's configuration cache on disk.
+`ANDROID_RELEASE_KEY_PASSWORD` is optional and defaults to the store password.
+Without the variables, every debug build, lint and unit test still works, and only packaging a release stops, with:
+"Comms Hub: a release build needs the release key. Set ANDROID_RELEASE_STORE_FILE and ANDROID_RELEASE_KEY_ALIAS, and run Gradle through pass-env for ANDROID_RELEASE_STORE_PASSWORD".
+
+Check the signature (it shows `CN=Comms Hub, O=n8builds` and the SHA-1 above, in lower case without colons):
+
+```sh
+$ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs app/build/outputs/apk/direct/release/app-direct-release.apk
+```
+
+Do not publish a release build while the phone still has a debug build installed (see "Switching the phone to the release build").
+Once the phone runs the release build, publish only release builds: a debug-signed build would show as an update the phone cannot install.
+Publish it like any build (raise `versionCode` first), from the repo root: `node scripts/publish-app-build.mjs android/app/build/outputs/apk/direct/release/app-direct-release.apk --notes "..."`.
+Then keep that build's mapping file outside the repository, for example `cp android/app/build/outputs/mapping/directRelease/mapping.txt ~/.local/share/comms-hub-android/mappings/mapping-<versionCode>.txt`: the next build overwrites it, and without it a crash report from that version cannot be read.
+
+### Shrinking, and reading a crash
+
+R8 renames and removes code in a release build, which breaks anything a library finds by name at run time (reflection, JSON by field name, classes looked up from native code).
+Most libraries ship their own rules, which R8 applies automatically: the Telnyx SDK keeps its own classes (it sends its messages with Gson), the Telnyx WebRTC library keeps its Java bindings and `org.jni_zero` (its native code looks them up by name), Firebase keeps its messaging service and component registrars, and Credential Manager keeps its Google Play services provider.
+`app/proguard-rules.pro` holds what the app adds, each rule with its reason.
+The app's own classes that Gson reads by reflection (the stored session, the calling token and the saved call lists) use `@SerializedName` on every field, which Gson's shipped rules keep.
+`StoredJsonShapeTest` fails when one of their fields lacks the annotation or a stored JSON name changes.
+Everything else the app reads from the server or a push goes through `JsonObject` by string key, which R8 does not touch.
+
+Stack traces keep line numbers.
+To read a crash from a release build, save the trace to a file and run, with the mapping file of that version:
+
+```sh
+$ANDROID_HOME/cmdline-tools/latest/bin/retrace ~/.local/share/comms-hub-android/mappings/mapping-<versionCode>.txt crash.txt
+```
+
+A release build is unproven until "First release build on the phone" below has passed: shrinking can break calling, push or sign-in in ways no unit test sees.
+
+### Switching the phone to the release build (one time)
+
+The installed app is signed with this PC's debug key, so the release build cannot update it in place.
+Android refuses an update signed with another key, and the in-app updater would show "Version X did not install" with "Android refused it: this update was built on a different PC than the app on this phone."
+That card would come back on every check, so the first release build goes onto the phone by hand, not through the Hub.
+Switching costs one uninstall.
+
+What is lost (it lives only on the phone): the sign-in, the "Stay connected in the background" choice, the ringtone choice, the saved copy of the call lists, every Android permission, the battery exemption, "Install unknown apps" for Comms Hub, and any change made to the app's notification channels in Android's settings.
+What is kept (it lives on the server): calls, voicemails, recordings, messages, texts, contacts, blocked numbers, meetings, ring hours and schedules, and every Hub setting.
+
+1. In Google Cloud (https://console.cloud.google.com), project "Comms Hub", "APIs and services", "Clients", open "Comms Hub Android".
+   Replace its SHA-1 certificate fingerprint with the release SHA-1 above, and save.
+   An Android client holds one fingerprint, and the Worker accepts one Android client id (`GOOGLE_ANDROID_CLIENT_ID`), so keeping this client and changing its fingerprint needs no Worker change.
+   The debug app already on the phone stays signed in, because its session is the Hub's own token; only a new sign-in from a debug build stops working.
+   Google may take a few minutes to apply it.
+2. Do not publish the release build to the Hub yet.
+   Build it (above) and copy `app-direct-release.apk` where the phone can reach it, as in "Getting the APK onto the phone".
+3. On the phone: long-press Comms Hub, "App info", "Uninstall", "OK".
+4. Install `app-direct-release.apk` (open it from Drive, or `adb install app/build/outputs/apk/direct/release/app-direct-release.apk`).
+5. Open Comms Hub and sign in with Google.
+6. Open Settings in the app and allow every row again, including "Remove restriction" under Battery (and "Unrestricted" and out of "Sleeping apps" on Samsung).
+7. Set the ringtone and "Stay connected in the background" again if they were changed before.
+8. In the Hub, Settings, Devices: remove the old phone entry from before the uninstall.
+9. Run "First release build on the phone" below.
+10. From now on, publish only release builds, each with a higher `versionCode`.
+    The Hub may still hold the last debug build at the same `versionCode` as the release build now on the phone; the phone does not offer it, because it is not newer.
+
+### First release build on the phone
+
+In this order, stopping at the first failure (a failure here is most likely a shrinking rule; send the crash with the build's version):
+
+1. Sign in with Google: the status line appears, with no "sign-in failed" message.
+2. The status line reads "Ready for calls on (xxx) xxx-xxxx", and with the background connection on, "Connected in the background. Push is the backup."
+   (This checks the Telnyx login: its messages are the Gson-serialized classes shrinking would break first.)
+3. Turn the background connection off in Settings, swipe the app away from Recents, wait a minute, and call the professional number from another phone: it rings by push, full screen; answer it and talk both ways.
+   Then turn the background connection back on.
+4. Place a call from the dial pad: the other phone rings and shows the professional number; talk both ways, then hang up.
+5. Open a voicemail or recorded call and play it: a media player is another place shrinking can break.
+6. Turn on airplane mode, swipe the app away and open it again: the call list still shows (the saved copy is the one thing the app reads back with Gson by reflection).
+   Turn airplane mode off.
+7. Leave a voicemail from another phone, and, if a meeting hold is pending, confirm it from its notification: the notification arrives, and the confirm finishes after the tap (the background worker).
+8. Search for a caller, open the person, and open Settings and each of its pages once.
+9. Publish a later build (a higher `versionCode`, release-signed) and open the app: the update card appears, and Update installs it.
 
 ## Firebase configuration
 
@@ -590,18 +749,16 @@ The only running costs are the ones the professional number already has at Telny
    Leave the origins and redirect addresses empty and tap "Create".
    Copy the **Client ID** it shows (it ends in `.apps.googleusercontent.com`).
    Keep it where you can paste it in steps 6 and 7; this is the **server client id**.
-4. Get the app's SHA-1 fingerprint, then create the Android client.
-   1. On the PC, open a WSL terminal and run this one command:
-      `~/.local/share/jdk/temurin-17/bin/keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep SHA1`
-      (If that file is missing, run step 8 once first: the build makes it.)
-   2. It prints one line that starts with `SHA1:`.
-      Copy everything after `SHA1:`; it looks like twenty pairs of letters and digits with colons between them.
-   3. Back in Google Cloud, "Clients", "Create client", set "Application type" to **Android**, name it "Comms Hub Android".
-   4. Package name: `dev.n8builds.commshub`.
+4. Create the Android client, with the release key's SHA-1 fingerprint.
+   1. Copy the release SHA-1 from "Release build and signing", "The release key" (twenty pairs of letters and digits with colons between them).
+      Making the key itself is a one-time step described there.
+   2. Back in Google Cloud, "Clients", "Create client", set "Application type" to **Android**, name it "Comms Hub Android".
+   3. Package name: `dev.n8builds.commshub`.
       SHA-1 certificate fingerprint: paste what you copied.
       Tap "Create".
-   5. Copy the **Client ID** it shows; this is the **Android client id**.
-   6. A build signed with another key (a release build, or a debug key from another PC) has a different SHA-1 and needs its own Android client with the same package name.
+   4. Copy the **Client ID** it shows; this is the **Android client id**.
+   5. Only a build signed with that key can sign in.
+      The Worker accepts one Android client id, so a build signed with another key (such as a debug build) cannot sign in unless this client's fingerprint is changed to that key's SHA-1.
 
 ### Push (step 5)
 
@@ -653,13 +810,13 @@ The only running costs are the ones the professional number already has at Telny
    ```
 
    These two are not secrets, but they are never committed because this repository is public.
-   Then build the app: in `~/projects/apps/comms-hub/android` run `./gradlew assembleDirectDebug` (set up the build tools first as described under "Build environment").
-   The app is `app/build/outputs/apk/direct/debug/app-direct-debug.apk`.
+   Then build the app: in `~/projects/apps/comms-hub/android` run the command in "Release build and signing", "Building it" (set up the build tools first as described under "Build environment").
+   The app is `app/build/outputs/apk/direct/release/app-direct-release.apk`.
 
 ### Getting the app onto the phone (steps 9 to 11)
 
-9. Copy the app to a place the phone can reach: `cp ~/projects/apps/comms-hub/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk /mnt/c/Users/natha/Downloads/`, then upload it to Google Drive from Windows (drive.google.com, "New", "File upload").
-10. On the phone open the Google Drive app, tap `app-direct-debug.apk`, and tap "Open" or "Download" and then open the downloaded file.
+9. Copy the app to a place the phone can reach: `cp ~/projects/apps/comms-hub/android/app/build/outputs/apk/direct/release/app-direct-release.apk /mnt/c/Users/natha/Downloads/`, then upload it to Google Drive from Windows (drive.google.com, "New", "File upload").
+10. On the phone open the Google Drive app, tap `app-direct-release.apk`, and tap "Open" or "Download" and then open the downloaded file.
     Android asks to allow installing from this source: tap "Settings", switch on "Allow from this source", go back, and tap "Install".
     If "Play Protect" warns that the app is unknown, tap "More details" and "Install anyway"; it is your own build.
     Prefer a cable or Wi-Fi install?
@@ -698,16 +855,17 @@ The PC runs WSL2 on Windows; `adb` from `$ANDROID_HOME/platform-tools` runs insi
 1. On the phone, enable Developer options (tap Build number seven times), then Wireless debugging, then "Pair device with pairing code".
 2. In WSL: `adb pair <phone ip>:<pairing port>` and enter the six-digit code.
 3. Still on the Wireless debugging screen, note the IP and port under "IP address and port", then `adb connect <phone ip>:<port>`.
-4. `adb install -r app/build/outputs/apk/direct/debug/app-direct-debug.apk`.
+4. `adb install -r app/build/outputs/apk/direct/release/app-direct-release.apk`.
 5. If WSL cannot reach the phone (some VPN or firewall setups), run the same commands with the Windows platform-tools from PowerShell, using the APK path under `\\wsl$\`.
 
 **Copy the APK:**
 
-1. Copy `app/build/outputs/apk/direct/debug/app-direct-debug.apk` to `/mnt/c/Users/natha/Downloads/`.
+1. Copy `app/build/outputs/apk/direct/release/app-direct-release.apk` to `/mnt/c/Users/natha/Downloads/`.
 2. Move it to the phone (Google Drive, Quick Share, or a USB cable).
 3. Open it on the phone and allow "Install unknown apps" for the app that opens it.
 
-A debug build is signed with this PC's debug key; installing a build from another PC requires uninstalling first.
+A release build installs over a release build on any PC that has the release key.
+A debug build is signed with that PC's debug key: it cannot update a release build (or a debug build from another PC) without uninstalling first, and it cannot sign in (see step 4.5).
 
 ## Manual test checklist on a real phone
 
@@ -802,10 +960,8 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - The Worker change in "Then: make the Worker ring the app first" is described, not built: it belongs to the `worker/` lane.
 - Push and decline-push with a login token instead of a SIP password: SDK 3.8.3 accepts `TokenConfig` for both (`connect` and `connectWithDeclinePush`) and sends the FCM token the same way, but only a device test with the real credential shows that Telnyx stores the push token for a token login.
 - Google's ID token for this app is expected to carry the server client id in `aud` and the Android client id in `azp`; the first real sign-in confirms it (the Worker logs `wrong_client` otherwise).
-- In-app updates and the signing key: Android installs an update only when it is signed with the same key as the installed app.
-  Builds are signed with this PC's debug key (`~/.android/debug.keystore`), so every update must be built on this PC; a build from another machine fails with "built on a different PC" and needs an uninstall first.
-  Losing that key file means the next build cannot update the app at all.
-  A real release key, kept outside the repository, settles this, and is needed for Google Play anyway (where Play App Signing holds the key).
+- The release build has not run on a phone yet: until "First release build on the phone" passes, a shrinking rule may be missing for something only a device shows.
+- The release key has no backup until the owner makes one (see "The release key").
 - Whether the server answers a `Range` request for `GET /api/app/download/<versionCode>`: the app resumes when it does and starts over when it does not; the first real download shows which.
 - Person history and texting are built against `docs/texting-api.md` and unit tested, but no screen has met the real server yet: the routes are not deployed.
 - A text push carries only the text's id, and a text carries no contact name, so the notification's name is read from that person's conversation (`GET /api/texts/conversations/<number>?limit=1`), a second request.

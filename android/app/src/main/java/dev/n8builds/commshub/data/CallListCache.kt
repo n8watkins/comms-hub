@@ -2,6 +2,7 @@ package dev.n8builds.commshub.data
 
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
+import com.google.gson.annotations.SerializedName
 import java.util.Base64
 
 /**
@@ -54,21 +55,32 @@ class CallListCache(
         store.remove(key)
     }
 
-    /** The on-disk shape, versioned and tolerant of missing fields. */
-    private data class Stored(val version: Int? = null, val deviceId: String? = null, val calls: List<StoredCall>? = null)
+    /**
+     * The on-disk shape, versioned and tolerant of missing fields.
+     *
+     * Gson fills these fields by reflection. `@SerializedName` fixes each JSON name, so R8 may
+     * rename the fields in a release build without changing what is stored (the names are the
+     * ones already on disk), and Gson's shipped R8 rules keep every field so annotated.
+     */
+    private data class Stored(
+        @field:SerializedName("version") val version: Int? = null,
+        @field:SerializedName("deviceId") val deviceId: String? = null,
+        @field:SerializedName("calls") val calls: List<StoredCall>? = null,
+    )
 
+    /** Stored like [Stored], with the same `@SerializedName` reason. */
     private data class StoredCall(
-        val id: String? = null,
-        val from: String? = null,
-        val name: String? = null,
-        val kind: String? = null,
-        val startedAt: String? = null,
-        val durationSecs: Int? = null,
-        val audio: String? = null,
-        val gist: String? = null,
-        val isSpam: Boolean? = null,
-        val seen: Boolean? = null,
-        val recordingSecs: Int? = null,
+        @field:SerializedName("id") val id: String? = null,
+        @field:SerializedName("from") val from: String? = null,
+        @field:SerializedName("name") val name: String? = null,
+        @field:SerializedName("kind") val kind: String? = null,
+        @field:SerializedName("startedAt") val startedAt: String? = null,
+        @field:SerializedName("durationSecs") val durationSecs: Int? = null,
+        @field:SerializedName("audio") val audio: String? = null,
+        @field:SerializedName("gist") val gist: String? = null,
+        @field:SerializedName("isSpam") val isSpam: Boolean? = null,
+        @field:SerializedName("seen") val seen: Boolean? = null,
+        @field:SerializedName("recordingSecs") val recordingSecs: Int? = null,
     ) {
         fun toItem() = CallItem(
             id = id.orEmpty(),

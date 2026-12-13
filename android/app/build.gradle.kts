@@ -96,6 +96,38 @@ if (hubUrl.isEmpty() || googleServerClientId.isEmpty()) {
 
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
+/**
+ * Release signing.
+ *
+ * The release key lives outside the repository (android/README.md, "Release build and signing").
+ * The build reads where it is and how to open it from environment variables only, never from a
+ * file in the repository and never from a Gradle property, and never prints a value:
+ *
+ * - `ANDROID_RELEASE_STORE_FILE`: absolute path of the PKCS12 keystore.
+ * - `ANDROID_RELEASE_KEY_ALIAS`: the key's alias in it.
+ * - `ANDROID_RELEASE_STORE_PASSWORD`: the keystore password (from pass, through `pass-env run`).
+ * - `ANDROID_RELEASE_KEY_PASSWORD`: optional; a PKCS12 keystore has one password for the store
+ *   and its key, so this defaults to the store password.
+ *
+ * Without them, debug builds, lint and every unit test (release variants included) still work;
+ * only packaging a release APK or bundle stops, with the message below.
+ */
+val releaseStoreFile = providers.environmentVariable("ANDROID_RELEASE_STORE_FILE").getOrElse("").trim()
+val releaseKeyAlias = providers.environmentVariable("ANDROID_RELEASE_KEY_ALIAS").getOrElse("").trim()
+val releaseStorePassword = providers.environmentVariable("ANDROID_RELEASE_STORE_PASSWORD").getOrElse("")
+val releaseKeyPassword = providers.environmentVariable("ANDROID_RELEASE_KEY_PASSWORD").getOrElse("")
+    .ifEmpty { releaseStorePassword }
+val releaseSigningProblem: String? = when {
+    releaseStoreFile.isEmpty() || releaseKeyAlias.isEmpty() || releaseStorePassword.isEmpty() ->
+        "Comms Hub: a release build needs the release key. Set ANDROID_RELEASE_STORE_FILE and " +
+            "ANDROID_RELEASE_KEY_ALIAS, and run Gradle through pass-env for " +
+            "ANDROID_RELEASE_STORE_PASSWORD (see android/README.md, \"Release build and signing\")."
+    !File(releaseStoreFile).isFile ->
+        "Comms Hub: ANDROID_RELEASE_STORE_FILE does not point to a file (see android/README.md, " +
+            "\"Release build and signing\")."
+    else -> null
+}
+
 android {
     namespace = appId
     compileSdk {
@@ -110,9 +142,12 @@ android {
         versionName = "0.1.12"
 
         // Phones only: the calling engine ships one native library per chip type, and the two
-        // emulator ones (x86, x86_64) would make the app file about twice as large.
+        // emulator ones (x86, x86_64) would make the app file about twice as large. Release
+        // builds are for 64-bit ARM phones (every phone sold since about 2018, and the owner's),
+        // because armeabi-v7a would add about 7.5 MB to every download; debug builds also keep
+        // armeabi-v7a (see buildTypes).
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += "arm64-v8a"
         }
 
         buildConfigField("boolean", "PUSH_CONFIGURED", pushConfigured.toString())
@@ -127,8 +162,8 @@ android {
     }
 
     /**
-     * How the app reaches the phone. Both flavors keep the same application id and signing, so a
-     * `direct` build installs over the debug build the owner already has.
+     * How the app reaches the phone. Both flavors keep the same application id and are signed
+     * alike: debug builds with this PC's debug key, release builds with the release key.
      *
      * - `direct`: installed from an APK file. Has the in-app updater (`src/direct`) and the
      *   REQUEST_INSTALL_PACKAGES permission.
@@ -147,10 +182,32 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseSigningProblem == null) {
+            create("release") {
+                storeFile = File(releaseStoreFile)
+                storeType = "pkcs12"
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            ndk {
+                abiFilters += "armeabi-v7a"
+            }
+        }
         release {
-            isMinifyEnabled = false
+            // R8 shrinks and obfuscates the code; the resource shrinker then drops what no kept
+            // code references. Every keep rule is explained in proguard-rules.pro. The mapping
+            // file for each build is app/build/outputs/mapping/<variant>/mapping.txt.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -188,9 +245,35 @@ android {
         unitTests.all { it.systemProperty("roborazzi.test.record", "true") }
     }
 
+    // The app is English only; libraries ship about 90 translations of their own strings
+    // (permission dialogs, Play services, Compose), which would only go unused.
+    androidResources {
+        localeFilters += "en"
+    }
+
     packaging {
+        // Native libraries are stored compressed in the APK and unpacked on install, which makes
+        // the download smaller and the installed app bigger (see android/README.md).
+        jniLibs.useLegacyPackaging = true
+        // The same for the code: compressed in the APK, read once at install.
+        dex.useLegacyPackaging = true
         resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/AL2.0", "META-INF/LGPL2.1")
     }
+}
+
+/**
+ * Stops a release APK or bundle from being packaged without the release key, with one clear
+ * message, instead of quietly producing an unsigned file. Compiling, linting and unit-testing the
+ * release variants do not depend on this, so they work without the key.
+ */
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
+    val problem = releaseSigningProblem
+    doLast {
+        if (problem != null) throw GradleException(problem)
+    }
+}
+tasks.matching { Regex("^package\\w*Release(Bundle)?$").matches(it.name) }.configureEach {
+    dependsOn(checkReleaseSigning)
 }
 
 dependencies {

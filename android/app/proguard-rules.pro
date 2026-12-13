@@ -18,8 +18,11 @@
 #   googleid 1.2.1 is called directly by the app and by that provider, so R8 sees every use.
 # - Gson 2.12.0 (META-INF/proguard/gson.pro): keeps fields annotated with @SerializedName and
 #   the no-argument constructor of their classes. The app's own Gson classes
-#   (SessionStore.StoredSession and StoredCallingToken) carry @SerializedName for that reason;
-#   every other JSON the app reads or writes goes through JsonObject or a Map, not reflection.
+#   (SessionStore.StoredSession and StoredCallingToken, and CallListCache.Stored and StoredCall,
+#   which also hold the voicemail list) carry @SerializedName for that reason; every other JSON
+#   the app reads or writes (HubApi, call history, contacts, block list, push messages) goes
+#   through JsonObject, JsonParser or a Map of strings, not reflection. New data classes that Gson
+#   reads or writes by reflection must carry @SerializedName on every field too.
 # - Firebase reads its generated strings by resource name: res/raw/keep.xml keeps them through
 #   resource shrinking.
 #

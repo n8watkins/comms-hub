@@ -76,6 +76,11 @@
             android:name=".call.CallActionReceiver"
             android:exported="false" />
 
+        <!-- Confirm on a meeting-hold notification (notify package). -->
+        <receiver
+            android:name=".notify.HoldActionReceiver"
+            android:exported="false" />
+
         <!-- Holds the app's one Telnyx socket open while the app is closed (see StayConnectedService). -->
         <service
             android:name=".connection.StayConnectedService"

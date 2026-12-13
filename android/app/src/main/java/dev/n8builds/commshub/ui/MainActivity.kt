@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.CommsHubApp
+import dev.n8builds.commshub.notify.NotificationOpensEffect
 import dev.n8builds.commshub.system.DeviceReadiness
 import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
@@ -37,6 +38,9 @@ import dev.n8builds.commshub.ui.call.CallActivity
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
 import dev.n8builds.commshub.ui.dialer.rememberStartCall
 import dev.n8builds.commshub.ui.home.CallsHeader
+import dev.n8builds.commshub.ui.hours.HoursSettingsRows
+import dev.n8builds.commshub.ui.hours.HoursStatusLine
+import dev.n8builds.commshub.ui.hours.rememberHoursController
 import dev.n8builds.commshub.ui.keypad.KeypadScreen
 import dev.n8builds.commshub.ui.keypad.KeypadSuggestions
 import dev.n8builds.commshub.ui.keypad.rememberRecentCalls
@@ -70,6 +74,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         readDialExtra(intent)
+        graph.notificationOpens.read(intent)
         setContent {
             CommsHubTheme {
                 val signedIn by graph.signedIn.collectAsStateWithLifecycle()
@@ -81,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         readDialExtra(intent)
+        graph.notificationOpens.read(intent)
     }
 
     private fun readDialExtra(intent: Intent?) {
@@ -116,6 +122,7 @@ class MainActivity : ComponentActivity() {
         val meetingsLoader = remember {
             MeetingsLoader(tabScope, graph.meetingsApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
         }
+        val hoursController = rememberHoursController(graph)
         val callsListState = rememberLazyListState()
         val messagesListState = rememberLazyListState()
         val meetingsListState = rememberLazyListState()
@@ -147,6 +154,9 @@ class MainActivity : ComponentActivity() {
         }
 
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { requirements = readiness.check() }
+        // A tapped message or meeting notification opens its tab; the tab opens the item. The badges are the server's counts.
+        NotificationOpensEffect(graph.notificationOpens) { showSetup = false; tab = it }
+        val badges by graph.unreadCounts.collectAsStateWithLifecycle()
 
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             requirements = readiness.check()
@@ -188,6 +198,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onBack = { showSetup = false },
                     ringingRows = { dev.n8builds.commshub.ui.call.RingingSettingsRows() },
+                    hoursRows = { HoursSettingsRows(hoursController) },
                 )
             } else {
                 val chrome = TabChrome.standard(
@@ -198,6 +209,7 @@ class MainActivity : ComponentActivity() {
                     activeCall = call,
                     onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
                     snackbarHostState = snackbar,
+                    badges = badges,
                 )
                 when (tab) {
                     MainTab.CALLS -> {
@@ -221,6 +233,7 @@ class MainActivity : ComponentActivity() {
                                     onRetry = graph::reconnect,
                                     onOpenSetup = { showSetup = true },
                                     updateRow = { UpdateRow(graph.updates) },
+                                    hoursRow = { HoursStatusLine(hoursController, onOpen = { showSetup = true }) },
                                 )
                             },
                             // "Call back" calls the number at once, from the business number.

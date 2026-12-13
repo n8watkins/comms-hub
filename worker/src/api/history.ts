@@ -166,7 +166,8 @@ FROM calls c
 LEFT JOIN call_recordings r ON r.call_session_id = c.call_session_id
 LEFT JOIN contacts_cache cc ON cc.phone = CASE WHEN c.direction = 'outgoing' THEN c.to_number ELSE c.from_number END`;
 
-const FILTER_SQL: Record<CallFilter, string> = {
+/** Each filter as SQL over `calls c` with `call_recordings r` left-joined; the unread counts (api/counts.ts) reuse `messages`. */
+export const FILTER_SQL: Record<CallFilter, string> = {
   all: "1 = 1",
   missed: "c.route = 'voicemail'",
   voicemail: "c.route = 'voicemail' AND r.call_session_id IS NOT NULL",

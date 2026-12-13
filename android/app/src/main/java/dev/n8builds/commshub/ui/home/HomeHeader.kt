@@ -39,6 +39,8 @@ fun CallsHeader(
     onRetry: () -> Unit,
     onOpenSetup: () -> Unit,
     updateRow: @Composable () -> Unit = {},
+    /** One line while the receptionist is taking calls (empty otherwise); see ui/hours. */
+    hoursRow: @Composable () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Surface(shape = ListCardShape, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
@@ -49,6 +51,7 @@ fun CallsHeader(
                 modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             )
         }
+        hoursRow()
         if (setupItemsMissing > 0) {
             SetupNeededCard(count = setupItemsMissing, onOpen = onOpenSetup)
         }

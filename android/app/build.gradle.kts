@@ -106,8 +106,8 @@ android {
         applicationId = appId
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.1.7"
+        versionCode = 9
+        versionName = "0.1.8"
 
         // Phones only: the calling engine ships one native library per chip type, and the two
         // emulator ones (x86, x86_64) would make the app file about twice as large.
@@ -210,6 +210,8 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     implementation(libs.gson)
+    // Confirming a meeting hold from its notification runs as expedited work, so it finishes after the tap.
+    implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
     implementation(libs.googleid)

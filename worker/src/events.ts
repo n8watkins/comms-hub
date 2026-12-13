@@ -37,6 +37,7 @@ import {
   type Route,
 } from "./calls";
 import { copyRecording } from "./recordings";
+import { readRingHoursForCall } from "./ringhours";
 import { cancelRinging, decodeLegState, decodeWaitState, handleLegEvent, ringPlan, startRinging, type RingConfig, type RingDeps } from "./ring";
 import { detectSpamFlag, payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
@@ -123,6 +124,8 @@ export interface EventDeps {
   transcription?: { speechToText: SpeechToText; waitMs?: number } | null;
   /** The clock, for quiet hours. Defaults to the real time. */
   now?: () => Date;
+  /** Phone notifications (push/notify.ts): tells the owner's phone about a saved voicemail. Never throws. */
+  notifyVoicemail?: (callId: string, recordingSecs: number | null) => Promise<void>;
   /** Runs work after the event has been answered (`ctx.waitUntil`). It must never throw. */
   background: (work: Promise<unknown>) => void;
   log: (event: string, data?: Record<string, unknown>) => void;
@@ -365,7 +368,10 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
   // Human-first: ring the owner before the assistant. Only while D1 works (the ringing leg must be findable
   // again to cancel it) and with everything a Dial needs; otherwise straight to the assistant.
   const connectionId = str(p.connection_id);
-  let steps = route === "assistant" ? ringPlan(deps.ring, (deps.now ?? (() => new Date()))(), deps.log) : [];
+  // The owner's saved hours are read only when ringing is possible at all; a failed read falls back to the variables.
+  const ringable = route === "assistant" && deps.ring.mode !== "off" && !deps.ring.dnd && dbOk;
+  const hours = ringable ? await readRingHoursForCall(deps.db, deps.log) : null;
+  let steps = route === "assistant" ? ringPlan(deps.ring, (deps.now ?? (() => new Date()))(), deps.log, hours) : [];
   if (steps.length > 0 && (!dbOk || limitStatus === null || !sessionId || !connectionId)) {
     deps.log("ring_skipped", { reason: !dbOk || limitStatus === null ? "db_unavailable" : "missing_ids" });
     steps = [];
@@ -505,6 +511,7 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
           transcript,
         ),
       );
+      if (deps.notifyVoicemail) deps.background(deps.notifyVoicemail(sessionId, recordingSecs));
     }
   }
 }

@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.AppGraph
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.CallItem
+import dev.n8builds.commshub.notify.OpenTarget
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
 import dev.n8builds.commshub.ui.history.CallDetailRoute
@@ -45,6 +46,8 @@ import dev.n8builds.commshub.ui.history.CallListState
 import dev.n8builds.commshub.ui.history.CallerAvatar
 import dev.n8builds.commshub.ui.history.FilterChipRow
 import dev.n8builds.commshub.ui.history.HistoryText
+import dev.n8builds.commshub.ui.search.SearchEntry
+import dev.n8builds.commshub.ui.search.SearchRoute
 import dev.n8builds.commshub.ui.shell.TabChrome
 import java.time.ZoneId
 import java.util.Locale
@@ -61,14 +64,25 @@ import java.util.Locale
 fun MessagesRoute(graph: AppGraph, chrome: TabChrome, loader: CallListLoader, listState: LazyListState, onCallBack: ((String) -> Unit)?) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf(MessageFilter.ALL) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     // The loader and the scroll position belong to the main screen; showing the tab again refreshes quietly.
     LaunchedEffect(loader) { loader.show() }
+    // A tapped message notification opens that message.
+    val opening by graph.notificationOpens.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(opening) {
+        val target = opening as? OpenTarget.Message ?: return@LaunchedEffect
+        openId = target.callId
+        graph.notificationOpens.consume(target)
+    }
 
     // On the list itself Back is the tab shell's; only an open message is closed here.
     BackHandler(enabled = openId != null) { openId = null }
 
     val id = openId
-    if (id == null) {
+    if (id == null && searching) {
+        // Search across the calls, reached from the field at the top; it is no tab of its own and keeps nothing.
+        SearchRoute(graph = graph, onClose = { searching = false }, onCallBack = onCallBack, onSeen = loader::markSeen)
+    } else if (id == null) {
         val state by loader.state.collectAsStateWithLifecycle()
         MessagesScreen(
             state = state,
@@ -79,6 +93,7 @@ fun MessagesRoute(graph: AppGraph, chrome: TabChrome, loader: CallListLoader, li
             onRefresh = loader::refresh,
             onLoadMore = loader::loadMore,
             onOpen = { openId = it.id },
+            onSearch = { searching = true },
         )
     } else {
         CallDetailRoute(graph = graph, id = id, onBack = { openId = null }, onSeen = loader::markSeen, onCallBack = onCallBack)
@@ -96,6 +111,8 @@ fun MessagesScreen(
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onOpen: (CallItem) -> Unit,
+    /** Opens the search screen; the field at the top of the list. Null hides the field. */
+    onSearch: (() -> Unit)? = null,
 ) {
     val zone = remember { ZoneId.systemDefault() }
     CallListScreen(
@@ -108,6 +125,7 @@ fun MessagesScreen(
         emptyTitle = R.string.messages_empty_title,
         emptyBody = R.string.messages_empty_body,
         header = {
+            if (onSearch != null) SearchEntry(onClick = onSearch)
             FilterChipRow(
                 options = MessageFilter.entries,
                 selected = filter,

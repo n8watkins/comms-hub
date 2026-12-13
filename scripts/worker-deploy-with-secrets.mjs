@@ -43,6 +43,7 @@ const TARGETS = {
       "GOOGLE_SERVER_CLIENT_ID",
       "GOOGLE_ANDROID_CLIENT_ID",
       "BUSINESS_NUMBER",
+      "FCM_SERVICE_ACCOUNT",
     ],
     optionalDeclarations: "src/optional-secrets.d.ts",
   },

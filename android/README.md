@@ -27,8 +27,27 @@ Each row has the avatar, who, the time, a labeled type ("Receptionist" or "Voice
 Opening a row marks it read.
 There is no texting of any kind: Messages are call conversations and voicemails only.
 
+**Search** starts from the "Search calls and messages" field at the top of the Messages tab and opens a search screen with the keyboard up.
+One search finds calls by the caller's name or organization, number (in any format), the receptionist's summary, the conversation and the voicemail's words (`GET /api/search?q=`, done by the server, 20 results a page with a Load more button).
+Results are cards with the type icon, who, the type and when, and a snippet with the match in bold; a tap opens the call screen, and Back returns to the results.
+Typing waits 300 ms after the last key before asking, and a new letter cancels the request before it, so a slow answer to an old query never replaces the new results.
+It asks only from 2 characters; the screen says so, says "Nothing found", and shows the failure with a Try again button.
+Nothing from search is kept: no recent searches, no saved results, nothing written to the log, and the typed text is held in memory only and dropped when the screen closes.
+
 **The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, when and how long, "Booked: <when>" when the call produced a meeting, Call back and Block, then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
 A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
+
+**Hours** (Settings, first section) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
+The big switch "The receptionist takes every call" is one tap and saves at once, with the week as the server holds it, never with unsaved edits; while it is on, the week stays visible and says it applies again when the switch is turned off.
+Under it, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
+The week is seven rows, Monday first, each with its ring windows as chips such as "9:00 AM to 5:00 PM".
+Tap a chip to change it with Material 3's time picker, tap its cross to remove it, tap the plus to add one (up to four a day, never overlapping, the end after the start; an end at 12:00 AM means the end of the day).
+"Copy Monday to weekdays" gives Tuesday to Friday Monday's windows.
+Saving the week is explicit: Save and Discard appear only while something differs from what the server holds.
+A refused or failed save says so in plain words and keeps the edits on screen as unsaved; the saved value shown is always the last one the server accepted.
+Until the owner saves once, the server's own quiet hours are shown as the starting week and the section says nothing is saved yet.
+While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings.
+The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` draws it) and `data/RingHours.kt`.
 
 **Meetings** is a schedule (`GET /api/bookings?upcoming=1`).
 Holds waiting for the owner come first under "Waiting for your OK", each with Confirm and Decline: `POST /api/bookings/:id/confirm` and `POST /api/bookings/:id/decline`, the routes the Hub's summary-email links use (`decideBooking`).
@@ -43,6 +62,35 @@ Contacts are never kept on the phone.
 
 **Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
 Blocking asks first; the number changes on screen only after the server accepted it.
+
+## Phone notifications and tab badges
+
+Besides calls, the phone is told about three things, each with a notification (package `notify`):
+
+- a receptionist conversation where the caller spoke, when its summary is ready;
+- a voicemail;
+- a meeting held for the owner's OK, with Confirm and Decline on the notification.
+
+The Worker sends each as an FCM data message with the type and ids only (`hub_event`, `call_id`, `booking_id`; worker/README.md, "Phone notifications").
+`CommsHubMessagingService` hands any message with `hub_event` to the `notify` package before the Telnyx parser runs, so call pushes take exactly the path they took before.
+The app then fetches who and what over its authenticated API (`GET /api/calls/:id`, `GET /api/bookings?upcoming=1`), within eight seconds; a failed or slow fetch still shows a notification, with generic text.
+Nothing is shown when the system notification permission is off or the app is signed out, for a message already opened in the app or the Hub, or for a hold already decided.
+
+Two channels of their own: "Messages" (default importance: a sound, no pop-up) and "Meetings" (high: a pop-up, because a hold expires unless the owner decides).
+Who and what stay off the lock screen until it is unlocked.
+A message notification opens that message in the Messages tab; opening the message anywhere in the app (Calls or Messages) takes the notification away.
+A hold notification opens the Meetings tab.
+Confirm sends `POST /api/bookings/:id/confirm` from expedited background work (WorkManager), so it finishes after the tap even with the app closed; the notification says "Confirming…", then the outcome ("Confirmed", "Already decided", or a failure with the buttons back).
+Decline never declines blind: it opens the Meetings tab with the usual "Decline?" question for that hold.
+Deciding a hold in the app takes its notification away once the server answered.
+
+The app registers its FCM id with the Worker (`PUT /api/push/token`, the same id Telnyx gets) after sign-in, when Firebase hands out a new id, and when the app comes to the front, but only when the id or the session changed since the Worker last accepted it.
+Signing out needs no call: the server deletes the device row and the id with it, and the app removes its notifications and badges.
+
+The Messages tab carries a badge with the number of messages not opened yet, and the Meetings tab one with the holds waiting for the owner's OK (none at zero, "99+" above 99).
+The counts come from the server (`GET /api/counts`) and are asked again when a notification push arrives, when the app comes to the front, and after the owner opens a message or decides a hold.
+
+The Settings screen has no notification rows: the two channels are switched in Android's own notification settings for the app, and the Settings screen belongs to another lane right now.
 
 ## Ringing
 
@@ -578,6 +626,18 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Update: tap Cancel on Android's install screen: the card offers Install again.
 - [ ] Update: leave the app closed with the background connection on for a day after publishing: one quiet "Comms Hub X is ready" notification, no sound, and never a second one for the same version.
 - [ ] Update: after an update, `adb shell run-as dev.n8builds.commshub ls files/updates` is empty.
+- [ ] Notifications (after worker/README.md, "Switching it on"): open the app once, then `/health/deep` shows `push_config` true and the phone's row has a push id.
+- [ ] Call the business number, let the receptionist answer, say a sentence and hang up: within a minute a "Message from …" notification with the summary line, on the Messages channel; the Messages badge goes up by one.
+- [ ] Tap it: the message opens; the notification is gone and the badge goes down.
+- [ ] Open a message in the app while its notification is in the shade: the notification goes away.
+- [ ] Leave a voicemail: a "Voicemail from …" notification with the start of the words.
+- [ ] Hang up on the receptionist without a word: no notification.
+- [ ] Ask the receptionist for a meeting: a "Meeting request" notification pops up with who and when, Confirm and Decline; the Meetings badge shows one.
+- [ ] Tap Confirm with the app closed: "Confirming…", then "Confirmed"; the invitation arrives and the badge clears.
+- [ ] Another hold, tap Decline: the app opens on Meetings with "Decline?" for that hold; cancel keeps it, Decline releases it and the notification goes away.
+- [ ] Confirm from the notification in airplane mode: it says no connection and the buttons come back.
+- [ ] Turn the app's notifications off in Android settings, then leave a voicemail: no notification, but the badge still counts it when the app opens.
+- [ ] Sign out: every message and meeting notification and both badges are gone.
 
 ## Not settled yet
 
@@ -599,4 +659,6 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 ## Screenshot tests
 
 `ScreenshotTest` (Robolectric with Roborazzi) draws the main screens with obviously fake data to PNG files in `app/build/screenshots`, in dark and light, at 360 dp wide and at font scale 1.3.
+`HoursScreenshotTest` does the same for the Hours section of Settings (`hours-*.png`: switch off with a schedule, switch on, an empty week, unsaved changes, a refused save, a failed load, and font scale 1.3), on a taller phone so the whole week fits in one picture.
 It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.
+`TabBadgesScreenshotTest` draws the tab bar with the unread badges the same way (`tabbar-*.png`): dark, light, font scale 1.3, a badge on the selected tab, "99+", none, and the whole Messages screen with its badges.

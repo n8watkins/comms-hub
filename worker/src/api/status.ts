@@ -4,6 +4,7 @@
 
 import { readGoogleSecrets, readMeetingRules } from "../google/config";
 import { lastRefreshMs } from "../google/contacts";
+import { readRingHours } from "../ringhours";
 import { checkLimits, readLimitConfig, TIME_ZONE, type PeriodSpend } from "../limits";
 
 /** Telnyx counts as "seen recently" when an event arrived within this window. */
@@ -26,6 +27,8 @@ export interface LineStatus {
     quietStart: string | null;
     quietEnd: string | null;
     doNotDisturb: boolean | null;
+    /** The owner saved his own ringing hours in the app; they replace the quiet hours above. */
+    ownHours: boolean;
   };
   calling: { configured: boolean };
   google: GoogleStatus;
@@ -78,11 +81,12 @@ export function callingConfigured(env: Pick<StatusEnv, "WEBRTC_CREDENTIAL_ID" | 
 }
 
 export async function readStatus(env: StatusEnv, now: Date = new Date()): Promise<LineStatus> {
-  const [lastEvent, limits] = await Promise.all([
+  const [lastEvent, limits, ownHours] = await Promise.all([
     env.DB.prepare("SELECT MAX(received_at) AS at FROM events")
       .first<{ at: string | null }>()
       .catch(() => null),
     checkLimits(env.DB, readLimitConfig(env), now).catch(() => null),
+    readRingHours(env.DB).then((stored) => stored !== null).catch(() => false),
   ]);
   const lastEventAt = lastEvent?.at ?? null;
   const meta = env.CF_VERSION_METADATA;
@@ -104,6 +108,7 @@ export async function readStatus(env: StatusEnv, now: Date = new Date()): Promis
       quietStart: setting(env.QUIET_START),
       quietEnd: setting(env.QUIET_END),
       doNotDisturb: dnd === null ? null : dnd.toLowerCase() === "on",
+      ownHours,
     },
     calling: { configured: callingConfigured(env) },
     google: await readGoogleStatus(env),

@@ -6,7 +6,9 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Records what the ringer asked the phone to do. */
@@ -176,6 +178,128 @@ class RingingControllerTest {
 
         ringer.onCall(null)
         ringer.onCall(ringing("b"))
+        assertEquals(true, outputs.soundPlaying)
+    }
+
+    @Test
+    fun `silencing stops the sound and the vibration at once and keeps the call ringing`() = runTest {
+        val outputs = FakeRingOutputs()
+        val ringer = controller(backgroundScope, outputs)
+        ringer.onCall(ringing("a"))
+
+        assertEquals(true, ringer.silence())
+
+        assertEquals(listOf("sound on", "vibrate on", "sound off", "vibrate off"), outputs.events)
+        assertNull(ringer.playing.value)
+        assertTrue(ringer.isSilenced)
+    }
+
+    @Test
+    fun `silencing twice (a volume key, then the power button) changes nothing more`() = runTest {
+        val outputs = FakeRingOutputs()
+        val ringer = controller(backgroundScope, outputs)
+        ringer.onCall(ringing("a"))
+
+        ringer.silence()
+        assertEquals(true, ringer.silence())
+        ringer.silence()
+
+        assertEquals(listOf("sound on", "vibrate on", "sound off", "vibrate off"), outputs.events)
+    }
+
+    @Test
+    fun `a silenced call stays quiet when the ringer switch changes, and through the safety stop`() = runTest {
+        val outputs = FakeRingOutputs()
+        val ringer = controller(backgroundScope, outputs)
+        ringer.onCall(ringing("a"))
+        ringer.silence()
+
+        ringer.onRingerSettingsChanged()
+        advanceTimeBy(61_000)
+        runCurrent()
+
+        assertEquals(listOf("sound on", "vibrate on", "sound off", "vibrate off"), outputs.events)
+    }
+
+    @Test
+    fun `the silence resets, so the next call rings again with sound and vibration`() = runTest {
+        val outputs = FakeRingOutputs()
+        val ringer = controller(backgroundScope, outputs)
+        val first = ringing("a")
+        ringer.onCall(first)
+        ringer.silence()
+
+        // The silenced call is answered, then ends and is cleared; a new call arrives.
+        val answered = CallReducer.reduce(first, CallEvent.AnswerRequested)
+        ringer.onCall(answered)
+        ringer.onCall(CallReducer.reduce(answered, CallEvent.Ended(EndReason.HUNG_UP_REMOTE, nowMillis = 1)))
+        ringer.onCall(null)
+        assertFalse(ringer.isSilenced)
+
+        ringer.onCall(ringing("b"))
+        assertEquals(true, outputs.soundPlaying)
+        assertEquals(true, outputs.vibrating)
+        assertFalse(ringer.isSilenced)
+    }
+
+    @Test
+    fun `a call replaced while silenced rings for the new call`() = runTest {
+        val outputs = FakeRingOutputs()
+        val ringer = controller(backgroundScope, outputs)
+        ringer.onCall(ringing("a"))
+        ringer.silence()
+
+        ringer.onCall(ringing("b"))
+
+        assertEquals(true, outputs.soundPlaying)
+        assertFalse(ringer.isSilenced)
+    }
+
+    @Test
+    fun `silencing does nothing to an outgoing call, a connected call, or no call`() = runTest {
+        val outputs = FakeRingOutputs()
+        val ringer = controller(backgroundScope, outputs)
+
+        assertFalse(ringer.silence())
+
+        ringer.onCall(ringing().copy(direction = CallDirection.OUTGOING, phase = CallPhase.RemoteRinging))
+        assertFalse(ringer.silence())
+
+        val connected = CallReducer.reduce(
+            CallReducer.reduce(ringing("c"), CallEvent.AnswerRequested),
+            CallEvent.MediaActive(nowMillis = 1),
+        )
+        ringer.onCall(connected)
+        assertFalse(ringer.silence())
+        assertFalse(ringer.isSilenced)
+
+        assertEquals(emptyList<String>(), outputs.events)
+    }
+
+    @Test
+    fun `a call that rings quietly (silent mode) can still be silenced, and answering it starts nothing`() = runTest {
+        val outputs = FakeRingOutputs()
+        val ringer = controller(backgroundScope, outputs) { RingDecision.QUIET }
+        val call = ringing()
+        ringer.onCall(call)
+
+        assertEquals(true, ringer.silence())
+        ringer.onCall(CallReducer.reduce(call, CallEvent.AnswerRequested))
+
+        assertEquals(emptyList<String>(), outputs.events)
+    }
+
+    @Test
+    fun `the test ring can be silenced, and the next test rings again`() = runTest {
+        val outputs = FakeRingOutputs()
+        val ringer = controller(backgroundScope, outputs)
+        ringer.startTest()
+
+        assertEquals(true, ringer.silence())
+        assertEquals(false, outputs.soundPlaying)
+        ringer.stopTest()
+
+        ringer.startTest()
         assertEquals(true, outputs.soundPlaying)
     }
 

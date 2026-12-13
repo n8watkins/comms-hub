@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The launcher icon: the Tech for Pros mark on its own blue.
+  The names start with ic_hub_ on purpose. A library the app uses ships the Android Studio template
+  icon as ic_launcher_foreground in a more specific folder, which replaced ours under the shared name.
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_hub_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_hub_launcher_foreground" />
+</adaptive-icon>

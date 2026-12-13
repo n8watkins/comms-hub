@@ -34,4 +34,6 @@ interface Env {
   BUSINESS_NUMBER?: string;
   /** Phone notifications (push/): the Firebase service account JSON key that may send FCM messages. */
   FCM_SERVICE_ACCOUNT?: string;
+  /** Texting (texting/): the Telnyx messaging profile texts are sent with. Sending answers 503 without it. */
+  TELNYX_MESSAGING_PROFILE_ID?: string;
 }

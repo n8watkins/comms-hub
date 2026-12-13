@@ -6,6 +6,7 @@ import { readGoogleSecrets, readMeetingRules } from "../google/config";
 import { lastRefreshMs } from "../google/contacts";
 import { readRingHours } from "../ringhours";
 import { checkLimits, readLimitConfig, TIME_ZONE, type PeriodSpend } from "../limits";
+import { textingOn } from "../texting/config";
 
 /** Telnyx counts as "seen recently" when an event arrived within this window. */
 export const RECENT_EVENTS_MS = 24 * 60 * 60 * 1000;
@@ -32,6 +33,8 @@ export interface LineStatus {
   };
   calling: { configured: boolean };
   google: GoogleStatus;
+  /** TEXTING is "on". While false, clients hide every texting screen and button. */
+  texting: boolean;
 }
 
 export interface GoogleStatus {
@@ -71,6 +74,7 @@ export type StatusEnv = Pick<Env, "DB" | "ASSISTANT_CENTS_PER_MINUTE" | "DAILY_L
   QUIET_START?: string;
   QUIET_END?: string;
   DND?: string;
+  TEXTING?: string;
 } & Pick<Env, "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "GOOGLE_REFRESH_TOKEN"> &
   Parameters<typeof readMeetingRules>[0];
 
@@ -112,6 +116,7 @@ export async function readStatus(env: StatusEnv, now: Date = new Date()): Promis
     },
     calling: { configured: callingConfigured(env) },
     google: await readGoogleStatus(env),
+    texting: textingOn(env),
   };
 }
 

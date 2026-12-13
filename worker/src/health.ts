@@ -6,6 +6,7 @@ import { limitConfigValid } from "./limits";
 import { parseServiceAccount } from "./push/fcm";
 import { ringConfigValid } from "./ring";
 import { transcriptionOn } from "./transcribe";
+import { textingOn } from "./texting/config";
 
 const encoder = new TextEncoder();
 
@@ -36,6 +37,12 @@ export const MIGRATION_PROBES = [
   "SELECT push_token, push_token_at FROM device_tokens LIMIT 1", // 0017
   "SELECT event_key, claimed_at, sent_at FROM push_sends LIMIT 1", // 0017
 ] as const;
+
+/**
+ * Texting's migration (0021), checked only while TEXTING is "on": texting is switched off, and 0021 is
+ * applied when it is switched on, so a Worker without it is healthy until then.
+ */
+export const TEXTING_PROBES = ["SELECT telnyx_id, status_rank, idempotency_key FROM text_messages LIMIT 1", "SELECT number, keyword FROM text_opt_outs LIMIT 1"] as const; // 0021
 
 /** Compares two strings in constant time by comparing their SHA-256 digests. */
 async function sameSecret(a: string, b: string): Promise<boolean> {
@@ -71,7 +78,7 @@ export async function handleDeepHealth(request: Request, env: Env): Promise<Resp
   const checks: Record<string, boolean> = {
     d1: await tryQuery(env.DB, "SELECT 1"),
     // Every migration is applied: one probe per migration, for a table or column it adds.
-    migrations: (await Promise.all(MIGRATION_PROBES.map((sql) => tryQuery(env.DB, sql)))).every(Boolean),
+    migrations: (await Promise.all([...MIGRATION_PROBES, ...(textingOn(env) ? TEXTING_PROBES : [])].map((sql) => tryQuery(env.DB, sql)))).every(Boolean),
     email_binding: typeof (env.EMAIL as { send?: unknown } | undefined)?.send === "function",
     limits_config: limitConfigValid(env),
     // Human-first routing: the variables are usable and the mode's phones have their secrets.

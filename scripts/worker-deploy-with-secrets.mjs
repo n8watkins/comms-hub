@@ -44,6 +44,7 @@ const TARGETS = {
       "GOOGLE_ANDROID_CLIENT_ID",
       "BUSINESS_NUMBER",
       "FCM_SERVICE_ACCOUNT",
+      "TELNYX_MESSAGING_PROFILE_ID",
     ],
     optionalDeclarations: "src/optional-secrets.d.ts",
   },

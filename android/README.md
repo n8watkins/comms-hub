@@ -361,6 +361,7 @@ Android installs an update only when it is signed with the same key as the insta
 | Resources (`resources.arsc` and `res/`) | 0.6 MB | 0.3 MB |
 
 Measured on version 0.1.2 with `unzip -lv` (sizes as stored in the APK, in decimal megabytes).
+At version 0.1.12 the release APK is 9.04 MB: the native library is the same 5.85 MB, and the code grew to 2.70 MB compressed (5.46 MB unpacked) with the features added since.
 The calling engine's native library is most of the file; it is already stripped, so compression is the only thing left to take from it.
 Each change, in the order measured:
 
@@ -432,6 +433,8 @@ Check the signature (it shows `CN=Comms Hub, O=n8builds` and the SHA-1 above, in
 $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs app/build/outputs/apk/direct/release/app-direct-release.apk
 ```
 
+Do not publish a release build while the phone still has a debug build installed (see "Switching the phone to the release build").
+Once the phone runs the release build, publish only release builds: a debug-signed build would show as an update the phone cannot install.
 Publish it like any build (raise `versionCode` first), from the repo root: `node scripts/publish-app-build.mjs android/app/build/outputs/apk/direct/release/app-direct-release.apk --notes "..."`.
 Then keep that build's mapping file outside the repository, for example `cp android/app/build/outputs/mapping/directRelease/mapping.txt ~/.local/share/comms-hub-android/mappings/mapping-<versionCode>.txt`: the next build overwrites it, and without it a crash report from that version cannot be read.
 
@@ -440,7 +443,9 @@ Then keep that build's mapping file outside the repository, for example `cp andr
 R8 renames and removes code in a release build, which breaks anything a library finds by name at run time (reflection, JSON by field name, classes looked up from native code).
 Most libraries ship their own rules, which R8 applies automatically: the Telnyx SDK keeps its own classes (it sends its messages with Gson), the Telnyx WebRTC library keeps its Java bindings and `org.jni_zero` (its native code looks them up by name), Firebase keeps its messaging service and component registrars, and Credential Manager keeps its Google Play services provider.
 `app/proguard-rules.pro` holds what the app adds, each rule with its reason.
-The app's own Gson-stored session classes use `@SerializedName`, which Gson's shipped rules keep.
+The app's own classes that Gson reads by reflection (the stored session, the calling token and the saved call lists) use `@SerializedName` on every field, which Gson's shipped rules keep.
+`StoredJsonShapeTest` fails when one of their fields lacks the annotation or a stored JSON name changes.
+Everything else the app reads from the server or a push goes through `JsonObject` by string key, which R8 does not touch.
 
 Stack traces keep line numbers.
 To read a crash from a release build, save the trace to a file and run, with the mapping file of that version:
@@ -451,22 +456,32 @@ $ANDROID_HOME/cmdline-tools/latest/bin/retrace ~/.local/share/comms-hub-android/
 
 A release build is unproven until "First release build on the phone" below has passed: shrinking can break calling, push or sign-in in ways no unit test sees.
 
-### Moving the phone from the debug build to the release build (one time)
+### Switching the phone to the release build (one time)
 
-The installed app is signed with this PC's debug key, so the release build cannot update it: Android refuses it (the in-app update card says the build was signed on a different PC).
-Switching costs one uninstall, which deletes the app's data on the phone (session, settings, permissions).
+The installed app is signed with this PC's debug key, so the release build cannot update it in place.
+Android refuses an update signed with another key, and the in-app updater would show "Version X did not install" with "Android refused it: this update was built on a different PC than the app on this phone."
+That card would come back on every check, so the first release build goes onto the phone by hand, not through the Hub.
+Switching costs one uninstall.
+
+What is lost (it lives only on the phone): the sign-in, the "Stay connected in the background" choice, the ringtone choice, the saved copy of the call lists, every Android permission, the battery exemption, "Install unknown apps" for Comms Hub, and any change made to the app's notification channels in Android's settings.
+What is kept (it lives on the server): calls, voicemails, recordings, messages, texts, contacts, blocked numbers, meetings, ring hours and schedules, and every Hub setting.
 
 1. In Google Cloud (https://console.cloud.google.com), project "Comms Hub", "APIs and services", "Clients", open "Comms Hub Android".
    Replace its SHA-1 certificate fingerprint with the release SHA-1 above, and save.
    An Android client holds one fingerprint, and the Worker accepts one Android client id (`GOOGLE_ANDROID_CLIENT_ID`), so keeping this client and changing its fingerprint needs no Worker change.
-   From then on debug builds cannot sign in; only release builds can.
+   The debug app already on the phone stays signed in, because its session is the Hub's own token; only a new sign-in from a debug build stops working.
    Google may take a few minutes to apply it.
-2. Build the release APK (above) and copy it where the phone can reach it, as in "Getting the APK onto the phone".
+2. Do not publish the release build to the Hub yet.
+   Build it (above) and copy `app-direct-release.apk` where the phone can reach it, as in "Getting the APK onto the phone".
 3. On the phone: long-press Comms Hub, "App info", "Uninstall", "OK".
 4. Install `app-direct-release.apk` (open it from Drive, or `adb install app/build/outputs/apk/direct/release/app-direct-release.apk`).
-5. Open Comms Hub, sign in with Google, then open Settings in the app and allow every row again, including "Remove restriction" under Battery (and "Unrestricted" and out of "Sleeping apps" on Samsung).
-6. In the Hub, Settings, Devices: remove the old phone entry from before the uninstall.
-7. Run "First release build on the phone" below.
+5. Open Comms Hub and sign in with Google.
+6. Open Settings in the app and allow every row again, including "Remove restriction" under Battery (and "Unrestricted" and out of "Sleeping apps" on Samsung).
+7. Set the ringtone and "Stay connected in the background" again if they were changed before.
+8. In the Hub, Settings, Devices: remove the old phone entry from before the uninstall.
+9. Run "First release build on the phone" below.
+10. From now on, publish only release builds, each with a higher `versionCode`.
+    The Hub may still hold the last debug build at the same `versionCode` as the release build now on the phone; the phone does not offer it, because it is not newer.
 
 ### First release build on the phone
 
@@ -478,9 +493,12 @@ In this order, stopping at the first failure (a failure here is most likely a sh
 3. Turn the background connection off in Settings, swipe the app away from Recents, wait a minute, and call the professional number from another phone: it rings by push, full screen; answer it and talk both ways.
    Then turn the background connection back on.
 4. Place a call from the dial pad: the other phone rings and shows the professional number; talk both ways, then hang up.
-5. Play a call recording in the app.
-   Version 0.1.2 has no player yet; run this step on the first release build that has one (the call history work), since a media player is another place shrinking can break.
-6. Publish a later build (a higher `versionCode`, release-signed) and open the app: the update card appears, and Update installs it.
+5. Open a voicemail or recorded call and play it: a media player is another place shrinking can break.
+6. Turn on airplane mode, swipe the app away and open it again: the call list still shows (the saved copy is the one thing the app reads back with Gson by reflection).
+   Turn airplane mode off.
+7. Leave a voicemail from another phone, and, if a meeting hold is pending, confirm it from its notification: the notification arrives, and the confirm finishes after the tap (the background worker).
+8. Search for a caller, open the person, and open Settings and each of its pages once.
+9. Publish a later build (a higher `versionCode`, release-signed) and open the app: the update card appears, and Update installs it.
 
 ## Firebase configuration
 

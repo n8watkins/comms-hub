@@ -21,8 +21,15 @@
 #   (SessionStore.StoredSession and StoredCallingToken, and CallListCache.Stored and StoredCall,
 #   which also hold the voicemail list) carry @SerializedName for that reason; every other JSON
 #   the app reads or writes (HubApi, call history, contacts, block list, push messages) goes
-#   through JsonObject, JsonParser or a Map of strings, not reflection. New data classes that Gson
-#   reads or writes by reflection must carry @SerializedName on every field too.
+#   through JsonObject, JsonParser or a Map of strings, not reflection (re-checked at 0.1.12, after
+#   texting, person history, search, ring hours, notifications and unread counts were added).
+#   New data classes that Gson reads or writes by reflection must carry @SerializedName on every
+#   field too; StoredJsonShapeTest fails when one does not.
+# - WorkManager (work-runtime): its shipped rules keep every ListenableWorker subclass's
+#   (Context, WorkerParameters) constructor, which it calls by the class name it stores
+#   (HoldConfirmWorker). Its input is a Data of strings.
+# - Enums the app stores by name (CallKind, AudioStatus in the saved call list) are read back with
+#   valueOf; R8 keeps an enum constant's name() string, and the default rules keep valueOf.
 # - Firebase reads its generated strings by resource name: res/raw/keep.xml keeps them through
 #   resource shrinking.
 #

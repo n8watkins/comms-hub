@@ -123,6 +123,60 @@ class HubNotifications(private val context: Context) {
         post(tag, ID_HOLD, builder)
     }
 
+    /**
+     * The "Texts" channel (default importance, like Messages). It exists only while texting is on: [on] false deletes it,
+     * so a phone whose server has texting off shows no texting setting at all.
+     */
+    fun syncTextsChannel(on: Boolean) {
+        if (on) {
+            manager.createNotificationChannel(
+                NotificationChannelCompat.Builder(CHANNEL_TEXTS, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                    .setName(context.getString(R.string.channel_texts_name))
+                    .setDescription(context.getString(R.string.channel_texts_description))
+                    .build(),
+            )
+        } else if (manager.getNotificationChannelCompat(CHANNEL_TEXTS) != null) {
+            cancelTexts()
+            manager.deleteNotificationChannel(CHANNEL_TEXTS)
+        }
+    }
+
+    /**
+     * A new text: "New text from <who>" with the words, one notification per person (a newer text replaces the older
+     * one), opening that person's thread. Without [TextContent.number] (the fetch failed) it is generic and opens Messages.
+     */
+    fun showText(content: TextContent) {
+        val title = content.who?.let { context.getString(R.string.notify_text_title, it) } ?: context.getString(R.string.notify_text_title_generic)
+        val text = content.words ?: context.getString(R.string.notify_text_text_generic)
+        val tag = textTag(content.number ?: content.textId)
+        val open = PendingIntent.getActivity(
+            context,
+            tag.hashCode(),
+            NotificationOpens.textIntent(context, content.number),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_TEXTS)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            // Who texted and what they wrote stay off the lock screen until it is unlocked.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(CHANNEL_TEXTS, R.drawable.ic_stat_message, R.string.notify_text_title_generic))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+        post(tag, ID_TEXT, builder)
+    }
+
+    /** The owner opened this person's texts in the app. */
+    fun cancelText(number: String) = manager.cancel(textTag(number), ID_TEXT)
+
+    private fun cancelTexts() {
+        manager.activeNotifications.filter { it.id == ID_TEXT }.forEach { manager.cancel(it.tag, it.id) }
+    }
+
     fun cancelMessage(callId: String) = manager.cancel(messageTag(callId), ID_MESSAGE)
 
     fun cancelHold(bookingId: String) = manager.cancel(holdTag(bookingId), ID_HOLD)
@@ -130,7 +184,7 @@ class HubNotifications(private val context: Context) {
     /** Signed out: nothing about the account stays on screen. */
     fun cancelAll() {
         manager.activeNotifications
-            .filter { it.id == ID_MESSAGE || it.id == ID_HOLD }
+            .filter { it.id == ID_MESSAGE || it.id == ID_HOLD || it.id == ID_TEXT }
             .forEach { manager.cancel(it.tag, it.id) }
     }
 
@@ -174,8 +228,11 @@ class HubNotifications(private val context: Context) {
         const val CHANNEL_MEETINGS = "meetings_v1"
         const val ID_MESSAGE = 3001
         const val ID_HOLD = 3002
+        const val CHANNEL_TEXTS = "texts_v1"
+        const val ID_TEXT = 3003
 
         fun messageTag(callId: String) = "message:$callId"
+        fun textTag(numberOrId: String) = "text:$numberOrId"
         fun holdTag(bookingId: String) = "hold:$bookingId"
     }
 }

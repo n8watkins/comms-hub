@@ -2,9 +2,12 @@ package dev.n8builds.commshub.ui.history
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,11 +22,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.PhoneMissed
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -51,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -68,6 +75,7 @@ import dev.n8builds.commshub.data.CallKind
 import dev.n8builds.commshub.data.MeetingStatus
 import dev.n8builds.commshub.data.TranscriptLine
 import dev.n8builds.commshub.hub.HubError
+import dev.n8builds.commshub.ui.components.ListCardShape
 import dev.n8builds.commshub.ui.meetings.MeetingText
 import java.time.ZoneId
 
@@ -84,7 +92,7 @@ sealed interface DetailState {
  * bubble from the caller; any other recording is pinned at the bottom, so it is never buried under the thread.
  * All caller and model text is shown as plain, selectable text.
  *
- * [extra] sits beside the call-back button (the block button) and [note] under them (its error); both are empty by default.
+ * [extra] sits beside the call-back button (the block and save-contact pills) and [note] under them (its error); both are empty by default.
  * [previewPlayer] draws the player from a fixed state instead of [player]; the screenshot tests use it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,6 +111,8 @@ fun CallDetailScreen(
     snackbarHostState: SnackbarHostState? = null,
     /** The summary card's starting state; the screenshot tests draw it open. */
     summaryExpanded: Boolean = false,
+    /** Opens everything with the caller (the person history) from the name; null hides the way in. */
+    onOpenPerson: ((String) -> Unit)? = null,
 ) {
     val loaded = (state as? DetailState.Loaded)?.call
     // A voicemail's player sits at the top of the screen; the other recordings are pinned at the bottom.
@@ -156,7 +166,7 @@ fun CallDetailScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = 24.dp),
             ) {
-                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, note, previewPlayer, pinnedAudio, summaryExpanded)
+                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, note, previewPlayer, pinnedAudio, summaryExpanded, onOpenPerson)
             }
         }
     }
@@ -174,6 +184,7 @@ private fun DetailBody(
     previewPlayer: PlayerState?,
     pinnedAudio: Boolean,
     summaryExpanded: Boolean,
+    onOpenPerson: ((String) -> Unit)?,
 ) {
     val item = call.item
     val locale = LocalConfiguration.current.locales[0]
@@ -182,20 +193,55 @@ private fun DetailBody(
     val length = HistoryText.duration(item.durationSecs)
     val outcome = outcomeLabel(HistoryText.outcome(item.kind))
 
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-        HistoryText.numberLine(item)?.let {
-            Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val from = item.from
+        if (onOpenPerson != null && from != null) {
+            // The name leads to everything with this person: earlier calls and, while texting is on, the texts.
+            val label = stringResource(R.string.person_open_history, title)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClickLabel = label) { onOpenPerson(from) }
+                    .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+                    HistoryText.numberLine(item)?.let {
+                        Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+                    Text(stringResource(R.string.person_history_short), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Icon(
+                        Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        } else {
+            Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+            HistoryText.numberLine(item)?.let {
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
+        // Two short lines, so neither breaks mid-phrase: how it ended, then when and how long.
         Text(
-            listOfNotNull(
-                outcome,
-                whenText?.replace(' ', '\u00A0'),
-                length?.let { stringResource(R.string.detail_length, it) },
-            ).joinToString(" · "),
-            style = MaterialTheme.typography.bodyMedium,
+            outcome,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
         )
+        val whenAndLength = listOfNotNull(
+            whenText?.replace(' ', '\u00A0'),
+            length?.let { stringResource(R.string.detail_length, it).replace(' ', '\u00A0') },
+        ).joinToString(" \u00B7 ")
+        if (whenAndLength.isNotEmpty()) {
+            Text(whenAndLength, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (item.isSpam) {
             Text(stringResource(R.string.history_spam), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
         }
@@ -226,21 +272,33 @@ private fun DetailBody(
         }
     }
 
-    // Call back and Block side by side; the block error under them.
-    Row(
-        modifier = Modifier.padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    // Call back (the main action), Block and Save contact: pills of one height, wrapping when the font is large.
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (onCallBack != null && item.from != null) {
-            FilledTonalButton(onClick = { onCallBack(item.from) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            FilledTonalButton(
+                onClick = { onCallBack(item.from) },
+                contentPadding = ActionPillPadding,
+                modifier = Modifier.heightIn(min = ActionPillHeight),
+            ) {
                 Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(stringResource(R.string.detail_call_back), modifier = Modifier.padding(start = 8.dp))
+                Text(stringResource(R.string.detail_call_back), modifier = Modifier.padding(start = 8.dp), maxLines = 1)
             }
         }
         extra()
     }
-    Column(modifier = Modifier.padding(horizontal = 16.dp)) { note() }
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { note() }
+
+    // A missed or blocked call with nothing recorded says so plainly instead of leaving the screen bare.
+    val bare = call.summary == null && call.nextStep == null && call.facts.isEmpty() && call.transcript.isEmpty() &&
+        call.voicemailTranscript == null && item.audio == AudioStatus.NONE
+    if (bare && (item.kind == CallKind.MISSED || item.kind == CallKind.BLOCKED)) {
+        NothingRecordedCard(item.kind == CallKind.BLOCKED)
+    }
 
     // A voicemail: the player first, directly under the header.
     if (item.kind == CallKind.VOICEMAIL && item.audio != AudioStatus.NONE) {
@@ -286,6 +344,37 @@ private fun DetailBody(
     }
 }
 
+/** Every action pill on the call screen shares this height and inner padding (Call back, Block, Save contact). */
+val ActionPillHeight = 48.dp
+val ActionPillPadding = PaddingValues(start = 14.dp, end = 16.dp)
+
+@Composable
+private fun NothingRecordedCard(blocked: Boolean) {
+    Card(
+        shape = ListCardShape,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                if (blocked) Icons.Outlined.Block else Icons.Outlined.PhoneMissed,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 1.dp).size(20.dp),
+            )
+            Text(
+                stringResource(if (blocked) R.string.detail_nothing_blocked else R.string.detail_nothing_missed),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
 /**
  * The receptionist's summary as a compact card above the thread: at most three lines, so the conversation starts on the
  * first screen. "More" opens the whole summary with the next step and the details; "Less" folds them again.
@@ -298,12 +387,13 @@ private fun SummaryCard(call: CallDetail, startExpanded: Boolean = false) {
     val hasMore = overflows || (call.summary != null && call.nextStep != null) || call.facts.isNotEmpty()
     val toggleLabel = stringResource(if (expanded) R.string.detail_less else R.string.detail_more)
     Card(
+        shape = ListCardShape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         val content: @Composable () -> Unit = {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (expanded) {
@@ -473,6 +563,7 @@ private fun AudioSection(
 @Composable
 private fun PlayerCard(player: CallAudioPlayer?, blockedByCall: Boolean, preview: PlayerState?) {
     Card(
+        shape = ListCardShape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
     ) {

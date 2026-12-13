@@ -20,7 +20,9 @@ import { createTelnyxClient, type TelnyxClient } from "./telnyx";
 import { transcriptionOn, whisper } from "./transcribe";
 import { API_PREFIX, handleApi } from "./api/router";
 import { serveApp } from "./api/shell";
-import { notifyAfterInsight, notifyVoicemail, type PushDeps } from "./push/notify";
+import { notifyAfterInsight, notifyText, notifyVoicemail, type PushDeps } from "./push/notify";
+import { TEXTING_PATH, textingOn } from "./texting/config";
+import { handleMessagingEvent, parseMessagingEvent } from "./texting/webhook";
 import type { JWTVerifyGetKey } from "jose";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -236,6 +238,39 @@ async function handleInsightRoute(env: Env, deps: Deps, raw: string, origin: str
   return response;
 }
 
+/**
+ * Texts (texting/webhook.ts), signed like every Telnyx webhook. While TEXTING is off the event is
+ * acknowledged and nothing is stored. 5xx makes Telnyx redeliver; the message id keeps a text stored once.
+ */
+async function handleMessagingRoute(env: Env, deps: Deps, raw: string, ctx: Background | undefined): Promise<Response> {
+  if (!textingOn(env)) return text(200, "texting_off");
+  const event = parseMessagingEvent(parseJson(raw));
+  if (!event) return text(400, "unrecognized payload");
+  const pending: Promise<unknown>[] = [];
+  try {
+    const outcome = await handleMessagingEvent(
+      {
+        db: env.DB,
+        businessNumber: businessNumber(env),
+        notify: (textId) => notifyText(pushDeps(env, deps), textId),
+        background: (work) => {
+          const safe = work.catch((error: unknown) => log("background_error", { route: TEXTING_PATH, message: String(error) }));
+          if (ctx) ctx.waitUntil(safe);
+          else pending.push(safe);
+        },
+        log,
+      },
+      event,
+    );
+    log("text_event", { type: event.type, id: event.eventId, outcome });
+    await Promise.all(pending);
+    return text(outcome === "unrecognized" ? 400 : 200, outcome);
+  } catch (error) {
+    log("event_error", { route: TEXTING_PATH, type: event.type, id: event.eventId, message: String(error) });
+    return text(500, "try again");
+  }
+}
+
 export function createWorker(deps: Deps): {
   fetch: (request: Request, env: Env, ctx?: Background) => Promise<Response>;
   scheduled: (controller: unknown, env: Env, ctx?: Background) => Promise<void>;
@@ -297,7 +332,7 @@ export function createWorker(deps: Deps): {
         return response;
       }
       const isGoogleWebhook = GOOGLE_WEBHOOK_PATHS.includes(pathname);
-      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight" && pathname !== OUTBOUND_PATH && !isGoogleWebhook) {
+      if (pathname !== "/telnyx/events" && pathname !== "/telnyx/insight" && pathname !== OUTBOUND_PATH && pathname !== TEXTING_PATH && !isGoogleWebhook) {
         return env.ASSETS ? serveApp(request, env.ASSETS) : text(404, "not found");
       }
       if (request.method !== "POST") return text(405, "method not allowed");
@@ -319,6 +354,7 @@ export function createWorker(deps: Deps): {
         await Promise.all(pending);
         return response;
       }
+      if (pathname === TEXTING_PATH) return handleMessagingRoute(env, deps, raw, ctx);
       if (pathname === OUTBOUND_PATH) {
         const event = parseCallEvent(parseJson(raw));
         return event ? handleOutboundRoute(env, deps, event, origin) : text(400, "unrecognized payload");

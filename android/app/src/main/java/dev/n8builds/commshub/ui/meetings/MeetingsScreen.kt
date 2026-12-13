@@ -3,6 +3,9 @@ package dev.n8builds.commshub.ui.meetings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +21,7 @@ import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -82,6 +86,12 @@ fun MeetingsScreen(
     /** A hold whose Decline was tapped on its notification: the decline question opens for it at once. */
     declineRequest: Meeting? = null,
     onDeclineRequestShown: () -> Unit = {},
+    /** Cancel a confirmed meeting (the screen has already asked). */
+    onCancelMeeting: (Meeting) -> Unit = {},
+    /** Move a confirmed meeting to a new start (the screen has already shown old and new time). */
+    onReschedule: (Meeting, Instant) -> Unit = { _, _ -> },
+    /** The owner closed the "caller is not told" notice. */
+    onDismissNotice: () -> Unit = {},
 ) {
     Scaffold(
         topBar = chrome.topBar,
@@ -126,7 +136,7 @@ fun MeetingsScreen(
                         Text(stringResource(R.string.history_retry))
                     }
                 }
-                MeetingsMode.Content -> MeetingRows(state, listState, now, onOpenCall, onConfirm, onDecline, declineRequest, onDeclineRequestShown)
+                MeetingsMode.Content -> MeetingRows(state, listState, now, onOpenCall, onConfirm, onDecline, declineRequest, onDeclineRequestShown, onCancelMeeting, onReschedule, onDismissNotice)
             }
         }
     }
@@ -147,6 +157,9 @@ private fun MeetingRows(
     onDecline: (Meeting) -> Unit,
     declineRequest: Meeting?,
     onDeclineRequestShown: () -> Unit,
+    onCancelMeeting: (Meeting) -> Unit,
+    onReschedule: (Meeting, Instant) -> Unit,
+    onDismissNotice: () -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
     val locale = LocalConfiguration.current.locales[0]
@@ -178,6 +191,8 @@ private fun MeetingRows(
         out
     }
     var declining by remember { mutableStateOf<Meeting?>(null) }
+    var cancelling by remember { mutableStateOf<Meeting?>(null) }
+    var moving by remember { mutableStateOf<MoveStep?>(null) }
     LaunchedEffect(declineRequest) {
         if (declineRequest != null) {
             declining = declineRequest
@@ -213,10 +228,38 @@ private fun MeetingRows(
                     onOpenCall = onOpenCall,
                     onConfirm = { onConfirm(entry.meeting) },
                     onDecline = { declining = entry.meeting },
+                    changing = entry.meeting.id in state.changing,
+                    changeFailure = state.changeFailure?.takeIf { it.id == entry.meeting.id },
+                    onReschedule = { moving = MoveStep.Day(entry.meeting) },
+                    onCancelMeeting = { cancelling = entry.meeting },
                 )
             }
         }
     }
+    cancelling?.let { meeting ->
+        CancelMeetingDialog(
+            meeting = meeting,
+            onCancel = {
+                cancelling = null
+                onCancelMeeting(meeting)
+            },
+            onKeep = { cancelling = null },
+        )
+    }
+    moving?.let { step ->
+        MoveFlow(
+            step = step,
+            now = now,
+            zone = zone,
+            locale = locale,
+            onStep = { moving = it },
+            onMove = { meeting, start ->
+                moving = null
+                onReschedule(meeting, start)
+            },
+        )
+    }
+    state.notice?.let { notice -> ChangeNoticeDialog(notice, now, zone, locale, onDone = onDismissNotice) }
     // Declining releases the hold, so it asks first, like blocking a number does.
     declining?.let { meeting ->
         val who = meeting.guestName.ifEmpty { stringResource(R.string.meeting_unknown_guest) }
@@ -256,6 +299,10 @@ private fun MeetingCard(
     onOpenCall: (String) -> Unit,
     onConfirm: () -> Unit,
     onDecline: () -> Unit,
+    changing: Boolean,
+    changeFailure: ChangeFailure?,
+    onReschedule: () -> Unit,
+    onCancelMeeting: () -> Unit,
 ) {
     val title = meeting.guestName.ifEmpty { stringResource(R.string.meeting_unknown_guest) }
     val time = MeetingText.timeOfDay(meeting.startsAt, zone, locale)
@@ -280,10 +327,14 @@ private fun MeetingCard(
         },
         onClick = callId?.let { id -> { onOpenCall(id) } },
         trailing = { CallIconButton(number = meeting.callerNumber, label = title) },
-        footer = if (hold) {
-            { HoldActions(title, deciding, failure, onConfirm, onDecline) }
-        } else {
-            null
+        footer = when {
+            hold -> {
+                { HoldActions(title, deciding, failure, onConfirm, onDecline) }
+            }
+            meeting.status == dev.n8builds.commshub.data.MeetingStatus.CONFIRMED -> {
+                { ConfirmedActions(title, changing, changeFailure, onReschedule, onCancelMeeting) }
+            }
+            else -> null
         },
     ) {
         Column(
@@ -377,6 +428,52 @@ private fun HoldActions(
         if (failure != null) {
             Text(
                 stringResource(R.string.meetings_decision_failed, MeetingText.refusal(failure.error) ?: problemText(failure.error)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+/** Reschedule and Cancel meeting under a confirmed meeting, and the reason when the last try did not go through. */
+@Composable
+private fun ConfirmedActions(
+    who: String,
+    changing: Boolean,
+    failure: ChangeFailure?,
+    onReschedule: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val rescheduleDescription = stringResource(R.string.meetings_reschedule_description, who)
+    val cancelDescription = stringResource(R.string.meetings_cancel_description, who)
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(modifier = Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(
+                onClick = onReschedule,
+                enabled = !changing,
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).semantics { contentDescription = rescheduleDescription },
+            ) {
+                Text(stringResource(if (changing) R.string.meetings_working else R.string.meetings_reschedule), textAlign = TextAlign.Center)
+            }
+            OutlinedButton(
+                onClick = onCancel,
+                enabled = !changing,
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).semantics { contentDescription = cancelDescription },
+            ) {
+                Text(stringResource(R.string.meetings_cancel_meeting), textAlign = TextAlign.Center)
+            }
+        }
+        if (failure != null) {
+            // The server's own sentence already says nothing was changed.
+            val serverSentence = MeetingText.refusal(failure.error)
+            Text(
+                serverSentence ?: stringResource(R.string.meetings_change_failed, problemText(failure.error)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )

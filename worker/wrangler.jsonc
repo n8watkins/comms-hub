@@ -72,8 +72,10 @@
     "MONTHLY_LIMIT_CENTS": "2500",
     // Human-first routing (see README, "Ringing the owner first"). `off` keeps today's behavior:
     // every call goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first.
-    // Switched from `cell` to `app_then_cell` by the owner on 2026-12-12, once the app rang reliably.
-    "RING_MODE": "app_then_cell",
+    // Switched from `cell` to `app_then_cell` by the owner on 2026-12-12, once the app rang reliably,
+    // and to `app` on 2026-12-13: the cell step left its "press 1" prompt on the carrier's voicemail
+    // whenever the cell did not pick up.
+    "RING_MODE": "app",
     // Voicemail transcripts with Workers AI (Whisper): `on` writes what the caller said under each
     // voicemail in the email and on the call page. It costs money once the daily free Workers AI
     // allowance is used up (see README, "Voicemail transcripts"). Switched on by the owner on 2026-12-08.
@@ -82,7 +84,8 @@
     // assistant call and per voicemail, as before. `daily`: one "Today's calls" email a day at DIGEST_TIME;
     // only flagged calls (block-worthy, crisis or official) still email at once. `both`: each email and
     // the daily list. Anything else is `each`.
-    "CALL_EMAILS": "each",
+    // Switched from `each` to `daily` by the owner on 2026-12-13: the app's notifications carry each call now.
+    "CALL_EMAILS": "daily",
     // When the daily list goes out, America/Los_Angeles, 24-hour HH:MM (`daily` and `both` only).
     "DIGEST_TIME": "18:00",
     // Nightly database backup (see README, "Nightly database backup"). The dump is written on the first cron
@@ -105,6 +108,14 @@
     "QUIET_END": "08:00",
     // `on` skips ringing at all times.
     "DND": "off",
+    // Texting (SMS) on the business number (see README, "Texting (built, switched off)"). Built and tested,
+    // and switched off: anything but `on` keeps the messaging webhook from storing anything, answers every
+    // texting API route with 404 texting_off, makes GET /api/status say texting: false (the app then hides
+    // all texting), and nothing can send. Turn it on only after the README's steps, carrier registration first.
+    "TEXTING": "off",
+    // Outgoing texts allowed in any 24 hours in total, and to one number in any hour (1 to 1000).
+    "TEXT_DAILY_CAP": "50",
+    "TEXT_HOURLY_PER_NUMBER_CAP": "10",
     // Caller id on the cell: `caller` (the caller's own number) or `line` (the professional number).
     "CELL_CALLER_ID": "caller",
     // Voice of "Press 1 to accept". Empty means the receptionist's voice.

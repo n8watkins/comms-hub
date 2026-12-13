@@ -10,15 +10,15 @@ import { escapeHtml, formatLocalTime } from "../emailkit";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildGoogleLink, hubCallUrl } from "../links";
 import { formatPhone } from "../phone";
 import type { ExtraPanel } from "../summaryemail";
-import { confirmEvent, deleteEvent } from "./calendar";
+import { confirmEvent, deleteEvent, moveEvent } from "./calendar";
 import type { GoogleClient } from "./client";
 import { GoogleError } from "./client";
-import type { MeetingRules } from "./config";
+import { LEGACY_CALENDAR_ID, type MeetingRules } from "./config";
 import { composeHoldExpiredEmail, kindLabel, type HoldEmail } from "./holdemail";
 import type { Tone } from "../emailkit";
 import { detailsPanel, kicker, note, outcome, ownerPage, postButton, simplePage } from "./pages";
 
-export type BookingStatus = "pending" | "confirming" | "confirmed" | "declined" | "expired" | "interview";
+export type BookingStatus = "pending" | "confirming" | "confirmed" | "declined" | "expired" | "interview" | "cancelled";
 
 export interface Booking {
   id: string;
@@ -33,13 +33,15 @@ export interface Booking {
   email_is_new: number;
   reason: string;
   event_id: string | null;
+  /** The calendar the event is on; null for a booking made before this was stored (see calendarOf). */
+  calendar_id?: string | null;
   created_at: string;
   expires_at: string | null;
   decided_at: string | null;
 }
 
 const COLUMNS =
-  "id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at, expires_at, decided_at";
+  "id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, calendar_id, created_at, expires_at, decided_at";
 /** A booking stuck in "confirming" longer than this is assumed abandoned and may be retaken. */
 export const CONFIRM_CLAIM_TTL_MS = 2 * 60 * 1000;
 
@@ -57,10 +59,10 @@ export async function getBooking(db: D1Database, id: string): Promise<Booking | 
 export async function insertBooking(db: D1Database, b: Omit<Booking, "decided_at" | "event_id"> & { event_id?: string | null }): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at, expires_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`,
+      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, calendar_id, created_at, expires_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`,
     )
-    .bind(b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.event_id ?? null, b.created_at, b.expires_at)
+    .bind(b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.event_id ?? null, b.calendar_id ?? null, b.created_at, b.expires_at)
     .run();
 }
 
@@ -86,8 +88,17 @@ export async function insertPendingLimited(
   return result.meta.changes === 1;
 }
 
-export async function setEventId(db: D1Database, id: string, eventId: string): Promise<void> {
-  await db.prepare("UPDATE bookings SET event_id = ?2 WHERE id = ?1").bind(id, eventId).run();
+export async function setEventId(db: D1Database, id: string, eventId: string, calendarId: string): Promise<void> {
+  await db.prepare("UPDATE bookings SET event_id = ?2, calendar_id = ?3 WHERE id = ?1").bind(id, eventId, calendarId).run();
+}
+
+/**
+ * The calendar a booking's event is on: the one stored when the event was made. A row from before the id
+ * was stored has null, and its event is on the calendar the Worker used then, "primary", whatever is
+ * configured now.
+ */
+export function calendarOf(b: Pick<Booking, "calendar_id">): string {
+  return b.calendar_id || LEGACY_CALENDAR_ID;
 }
 
 export async function deleteBooking(db: D1Database, id: string): Promise<void> {
@@ -195,6 +206,8 @@ function alreadyPage(b: Booking, asked: "confirm" | "decline"): Response | null 
         : bookingPage(200, "Already confirmed", "neutral", b, "The invitation was already sent. Nothing was changed. Delete the event in your calendar if you want it gone.");
     case "declined":
       return bookingPage(200, "Already declined", "neutral", b, "The hold was removed. Nothing was changed.");
+    case "cancelled":
+      return bookingPage(200, "Cancelled", "neutral", b, "You cancelled this meeting in the app. Nothing was changed.");
     case "expired":
       return bookingPage(200, "Hold expired", "warn", b, "It was not decided in time, so the hold was removed. Nothing was changed.");
     case "confirming":
@@ -276,7 +289,7 @@ export async function decideBooking(deps: BookingDeps, action: "confirm" | "decl
     if (claim.meta.changes !== 1) return { outcome: "already", booking: await latest() };
     const declined: Booking = { ...b, status: "declined", decided_at: decidedAt };
     try {
-      if (b.event_id) await deleteEvent(deps.google, deps.rules, b.event_id);
+      if (b.event_id) await deleteEvent(deps.google, deps.rules, calendarOf(b), b.event_id);
     } catch (error) {
       deps.log("hold_delete_failed", { id, message: String(error) });
       return { outcome: "hold_not_deleted", booking: declined };
@@ -297,7 +310,7 @@ export async function decideBooking(deps: BookingDeps, action: "confirm" | "decl
     .run();
   if (claim.meta.changes !== 1) return { outcome: "already", booking: await latest() };
   try {
-    await confirmEvent(deps.google, deps.rules, {
+    await confirmEvent(deps.google, deps.rules, calendarOf(b), {
       bookingId: b.id,
       guestName: b.guest_name,
       kindLabel: kindLabel(b.kind),
@@ -316,6 +329,108 @@ export async function decideBooking(deps: BookingDeps, action: "confirm" | "decl
   const confirmedAt = new Date().toISOString();
   await deps.db.prepare("UPDATE bookings SET status = 'confirmed', decided_at = ?2 WHERE id = ?1").bind(id, confirmedAt).run();
   return { outcome: "done", booking: { ...b, status: "confirmed", decided_at: confirmedAt } };
+}
+
+// -- Cancel and reschedule a confirmed meeting (owner API only) ---------------------------------------------
+
+/**
+ * What cancelling or moving a confirmed meeting came to. Neither tells the caller or the guest: Google is
+ * asked with sendUpdates=none and no email or text goes out, so the owner calls them himself.
+ *   done              it was changed now
+ *   already           the same change was made before (a repeat); nothing else was done
+ *   not_found         no such booking, or an interview request
+ *   not_confirmed     only a confirmed meeting can be cancelled or moved; `booking` says what it is
+ *   meeting_over      the meeting has already ended
+ *   no_google         Google is not connected; nothing was changed
+ *   google_failed     Google refused; nothing was changed
+ *   event_missing     (move only) the calendar event is gone, so it cannot be moved
+ *   bad_time          (move only) the new start is not a time
+ *   time_in_past      (move only) the new start is not in the future
+ *   time_taken        (move only) another held or confirmed meeting overlaps the new time
+ *   changed           (move only) the meeting was changed by someone else at the same moment
+ */
+export type BookingChange =
+  | { outcome: "done" | "already"; booking: Booking }
+  | { outcome: "not_found" | "no_google" | "bad_time" }
+  | { outcome: "not_confirmed" | "meeting_over" | "google_failed" | "event_missing" | "time_in_past" | "time_taken" | "changed"; booking: Booking };
+
+/** Cancels a confirmed meeting: the calendar event is deleted (silently), then the booking is marked. */
+export async function cancelBooking(deps: BookingDeps, id: string, nowMs = Date.now()): Promise<BookingChange> {
+  const b = await getBooking(deps.db, id);
+  if (!b || b.status === "interview") return { outcome: "not_found" };
+  if (b.status === "cancelled") return { outcome: "already", booking: b };
+  if (b.status !== "confirmed") return { outcome: "not_confirmed", booking: b };
+  if (b.ends_at && Date.parse(b.ends_at) < nowMs) return { outcome: "meeting_over", booking: b };
+  if (b.event_id) {
+    if (!deps.google) return { outcome: "no_google" };
+    try {
+      await deleteEvent(deps.google, deps.rules, calendarOf(b), b.event_id);
+    } catch (error) {
+      deps.log("cancel_failed", { id, message: error instanceof GoogleError ? error.message : String(error) });
+      return { outcome: "google_failed", booking: b };
+    }
+  }
+  const decidedAt = new Date(nowMs).toISOString();
+  const claim = await deps.db.prepare("UPDATE bookings SET status = 'cancelled', decided_at = ?2 WHERE id = ?1 AND status = 'confirmed'").bind(id, decidedAt).run();
+  const latest = (await getBooking(deps.db, id)) ?? b;
+  if (claim.meta.changes === 1) return { outcome: "done", booking: latest };
+  return latest.status === "cancelled" ? { outcome: "already", booking: latest } : { outcome: "not_confirmed", booking: latest };
+}
+
+/**
+ * Moves a confirmed meeting to a new start with the same length. The new time is claimed in one UPDATE that
+ * also checks for a clash, then the calendar event is moved; if Google refuses, the old time is put back.
+ */
+export async function rescheduleBooking(deps: BookingDeps, id: string, startsAt: unknown, nowMs = Date.now()): Promise<BookingChange> {
+  const b = await getBooking(deps.db, id);
+  if (!b || b.status === "interview") return { outcome: "not_found" };
+  const startMs = typeof startsAt === "string" && /^\d{4}-\d{2}-\d{2}T/.test(startsAt) ? Date.parse(startsAt) : Number.NaN;
+  if (Number.isNaN(startMs)) return { outcome: "bad_time" };
+  if (b.status !== "confirmed") return { outcome: "not_confirmed", booking: b };
+  const oldStart = b.starts_at ? Date.parse(b.starts_at) : Number.NaN;
+  const oldEnd = b.ends_at ? Date.parse(b.ends_at) : Number.NaN;
+  if (Number.isNaN(oldStart) || Number.isNaN(oldEnd)) return { outcome: "not_confirmed", booking: b };
+  // The same request again is answered with what it did, and Google is not asked a second time.
+  if (startMs === oldStart) return { outcome: "already", booking: b };
+  if (oldEnd < nowMs) return { outcome: "meeting_over", booking: b };
+  if (startMs <= nowMs) return { outcome: "time_in_past", booking: b };
+  if (!deps.google && b.event_id) return { outcome: "no_google" };
+
+  const newStart = new Date(startMs).toISOString();
+  const newEnd = new Date(startMs + (oldEnd - oldStart)).toISOString();
+  const claim = await deps.db
+    .prepare(
+      `UPDATE bookings SET starts_at = ?2, ends_at = ?3, rescheduled_at = ?5
+       WHERE id = ?1 AND status = 'confirmed' AND starts_at = ?4
+         AND NOT EXISTS (
+           SELECT 1 FROM bookings o
+           WHERE o.id <> ?1 AND o.status IN ('pending', 'confirming', 'confirmed')
+             AND o.starts_at IS NOT NULL AND o.ends_at IS NOT NULL AND o.starts_at < ?3 AND o.ends_at > ?2)`,
+    )
+    .bind(id, newStart, newEnd, b.starts_at, new Date(nowMs).toISOString())
+    .run();
+  if (claim.meta.changes !== 1) {
+    const latest = (await getBooking(deps.db, id)) ?? b;
+    if (latest.status === "confirmed" && latest.starts_at && Date.parse(latest.starts_at) === startMs) return { outcome: "already", booking: latest };
+    if (latest.status !== "confirmed" || latest.starts_at !== b.starts_at) return { outcome: "changed", booking: latest };
+    return { outcome: "time_taken", booking: latest };
+  }
+  const moved: Booking = { ...b, starts_at: newStart, ends_at: newEnd };
+  if (b.event_id && deps.google) {
+    const putBack = (): Promise<unknown> =>
+      deps.db.prepare("UPDATE bookings SET starts_at = ?2, ends_at = ?3, rescheduled_at = NULL WHERE id = ?1 AND starts_at = ?4").bind(id, b.starts_at, b.ends_at, newStart).run();
+    try {
+      if (!(await moveEvent(deps.google, deps.rules, calendarOf(b), b.event_id, startMs, startMs + (oldEnd - oldStart)))) {
+        await putBack();
+        return { outcome: "event_missing", booking: b };
+      }
+    } catch (error) {
+      await putBack();
+      deps.log("reschedule_failed", { id, message: error instanceof GoogleError ? error.message : String(error) });
+      return { outcome: "google_failed", booking: b };
+    }
+  }
+  return { outcome: "done", booking: moved };
 }
 
 // -- Expiry (run by the cron trigger) -----------------------------------------------------------------------
@@ -364,7 +479,7 @@ export async function expireHolds(deps: ExpiryDeps, nowMs = Date.now()): Promise
       .run();
     if (claim.meta.changes !== 1) continue;
     try {
-      if (b.event_id && deps.google) await deleteEvent(deps.google, deps.rules, b.event_id);
+      if (b.event_id && deps.google) await deleteEvent(deps.google, deps.rules, calendarOf(b), b.event_id);
     } catch (error) {
       deps.log("hold_expire_delete_failed", { id: b.id, message: String(error) });
     }

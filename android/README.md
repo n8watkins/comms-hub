@@ -6,7 +6,8 @@ The owner signs in with his Google account, as in the Hub; the Comms Hub Worker 
 It is built on the official Telnyx Android WebRTC SDK (MIT), version 3.8.3, and its call handling started from the SDK's `samples/connection_service_app` (see `NOTICE`).
 
 Version 1 does only this: Google sign-in, registration status, incoming calls, the in-call screen, a dial pad, and the permission and battery checks.
-Texting and chat are for later lanes.
+Texting is built on the server and in the app, and switched off (`../docs/texting-api.md`); its screens stay hidden while `GET /api/status` says `texting: false` (see "Person history and texting").
+Chat is for a later lane.
 
 ## Call history
 
@@ -25,7 +26,7 @@ Nothing from the history is written to the log.
 **Messages** is an inbox of every call the owner did not take himself where the caller said something: the receptionist's conversations and recorded voicemails, one list, newest first, under day headings (`GET /api/calls?filter=messages`, the first page kept encrypted like the call list).
 Each row has the avatar, who, the time, a labeled type ("Receptionist" or "Voicemail") with its own icon, two lines of preview (the receptionist's summary, or the start of the voicemail's words), an unread dot and a call button; the chips All, Receptionist and Voicemail narrow the loaded pages.
 Opening a row marks it read.
-There is no texting of any kind: Messages are call conversations and voicemails only.
+While texting is off on the server, Messages are call conversations and voicemails only; with texting on, a Texts chip and the people the owner texts with join the list (see "Person history and texting").
 
 **Search** starts from the "Search calls and messages" field at the top of the Messages tab and opens a search screen with the keyboard up.
 One search finds calls by the caller's name or organization, number (in any format), the receptionist's summary, the conversation and the voicemail's words (`GET /api/search?q=`, done by the server, 20 results a page with a Load more button).
@@ -34,25 +35,30 @@ Typing waits 300 ms after the last key before asking, and a new letter cancels t
 It asks only from 2 characters; the screen says so, says "Nothing found", and shows the failure with a Try again button.
 Nothing from search is kept: no recent searches, no saved results, nothing written to the log, and the typed text is held in memory only and dropped when the screen closes.
 
-**The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, when and how long, "Booked: <when>" when the call produced a meeting, Call back and Block, then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
+**The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, then how it ended and, on the next line, when and how long, "Booked: <when>" when the call produced a meeting, then the actions as pills of one height (Call back filled, Block or Unblock and Save outlined, the block pill in the error color), a small card saying "Missed call. The caller left no message." for a missed call with nothing recorded (or "Blocked call. It never rang."), then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
 A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
 
-**Hours** (Settings, first section) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
-The big switch "The receptionist takes every call" is one tap and saves at once, with the week as the server holds it, never with unsaved edits; while it is on, the week stays visible and says it applies again when the switch is turned off.
-Under it, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
-The week is seven rows, Monday first, each with its ring windows as chips such as "9:00 AM to 5:00 PM".
-Tap a chip to change it with Material 3's time picker, tap its cross to remove it, tap the plus to add one (up to four a day, never overlapping, the end after the start; an end at 12:00 AM means the end of the day).
-"Copy Monday to weekdays" gives Tuesday to Friday Monday's windows.
-Saving the week is explicit: Save and Discard appear only while something differs from what the server holds.
-A refused or failed save says so in plain words and keeps the edits on screen as unsaved; the saved value shown is always the last one the server accepted.
-Until the owner saves once, the server's own quiet hours are shown as the starting week and the section says nothing is saved yet.
-While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings.
-The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` draws it) and `data/RingHours.kt`.
+**Hours** (Settings, the first category) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
+At the top, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
+The switch "Receptionist takes every call" is one tap and saves at once; while it is on, the schedules stay visible and say they are paused.
+Under "When calls ring you" each named schedule is one row: its name, its days and times in the accent color ("Weekdays, 9 AM to 5 PM", "Fri, 10 PM to 2 AM next day"), a thin line, and its own switch, which also saves at once.
+Schedules may overlap (any one that is on rings) and may run past midnight: an end at or before the start is on the next day, and the row says "next day".
+"Add schedule" and a tap on a row open the schedule editor: a name, seven day circles (S M T W T F S), Start and End with Material 3's time picker, "Delete this schedule", and Cancel and Save pinned at the bottom.
+Nothing in the editor is saved until Save; Back is Cancel; a refused or failed save says so in plain words and keeps the editor open with the edits.
+Until the owner saves once, the server suggests one schedule from its quiet hours ("Ring me", every day, 8 AM to 9 PM) and the screen says nothing is saved yet; the first change saves it with the rest.
+While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings, Hours.
+The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` and `ScheduleEditorScreen` draw it) and `data/RingHours.kt`.
+The app reads an answer from a Worker older than schedules (seven lists of windows) as schedules, but saves only in the new shape, so the Worker must be deployed before an app build with schedules goes out.
 
 **Meetings** is a schedule (`GET /api/bookings?upcoming=1`).
 Holds waiting for the owner come first under "Waiting for your OK", each with Confirm and Decline: `POST /api/bookings/:id/confirm` and `POST /api/bookings/:id/decline`, the routes the Hub's summary-email links use (`decideBooking`).
 Confirm sends the invitation; Decline asks first and removes the hold from the calendar; the card changes only after the server accepted, and a refusal ("Google did not accept the confirmation", "already declined") is shown on the card.
 Below, the confirmed meetings still to come, under day headings with time, length, reason and a call button; a tap opens the call that produced the meeting.
+Each confirmed meeting also carries Reschedule and Cancel meeting.
+Reschedule opens a Material 3 date picker, then a time picker, both on the meeting's current day and time, then a summary that shows the old and the new time and the unchanged length; only its "Move meeting" button sends `POST /api/bookings/:id/reschedule`.
+Cancel meeting asks first, then sends `POST /api/bookings/:id/cancel`.
+Neither the server nor the app tells the caller or the guest, so after either one a notice says "The caller is not told automatically. Call them back to let them know." with a Call back button that uses the same call starter as every other call button.
+A meeting changes on screen only after the server accepted it (a moved one shows the time the server answered with), the list is asked again afterwards, and a refusal such as "Another meeting or hold is already at that time" is shown on the card in the server's words.
 Nothing of the meetings is kept on the phone.
 The spinner shows only for a pull to refresh; opening a tab loads quietly.
 
@@ -62,6 +68,38 @@ Contacts are never kept on the phone.
 
 **Blocking** works from the call screen (so also from a voicemail) and from a contact's numbers: `POST /api/blocked` and `DELETE /api/blocked/<number>`.
 Blocking asks first; the number changes on screen only after the server accepted it.
+
+## Person history and texting
+
+The contract is `docs/texting-api.md` (it comes with the Worker's texting pull request).
+The code is in `ui/people` (the person screen), `ui/texts` (conversations, the message box, the outbox, the part counter), `data/Texting.kt` and `data/ServerFeatures.kt`.
+
+**The person history** is one screen per number: everything with that person as one thread, oldest at the top and the newest at the bottom like a chat, under day headings (`GET /api/people/<number>/history`, 30 items a page, older pages load as the owner scrolls up and keep his place).
+The header has the avatar, the name (or the number), the number and company under it, and the Block and Save pills of the call screen.
+Each call is an outlined card, never a bubble: the kind's icon in its color (missed, answered, "You called", receptionist, voicemail), the time and length, and the receptionist's one-line summary; a tap opens the usual call screen, and Back returns to the thread.
+While texting is on, each text is a bubble in the call thread's style (the person's on the left, the owner's on the right), with its time, and under the owner's newest text its state.
+At the bottom: Call, and while texting is on the message box beside it.
+It opens from the name on the call screen ("History" with an arrow), from a number on a contact (the history icon), from a row's avatar on the Messages tab, from a text in search, and from a text notification.
+
+**Hiding.** The app reads `GET /api/status` when it comes to the front and after sign-in, and keeps the answer as two flags in the plain settings file (so nothing flickers at start; signing out forgets them).
+`status.texting` true shows texting; false or missing hides every texting screen, chip, badge, notification and channel, and no `/api/texts` request is made.
+A status without the `texting` field at all means a Worker older than the person history, so its ways in are hidden too.
+Any texting route that answers 404 `texting_off` hides texting at once, and a person history that answers 404 closes the screen quietly and hides the ways in; neither shows an error.
+
+**Texting (hidden until the server switches it on).**
+The Messages tab gains a fourth chip, Texts, with one row per person (`GET /api/texts/conversations`): the avatar, who, an unread dot, the time, a "Text" line with its icon ("Texted STOP" after a STOP), two lines of the newest text ("You: …" for the owner's) and a call button; All mixes these rows with the messages by time.
+The Messages badge adds the unread texts (`counts.texts`).
+A row opens that person's history, where the texts are; opening it marks them read (`POST /api/texts/conversations/<number>/read`) and takes their notification away.
+The message box is rounded, grows to five lines, and sends with the button beside it (`POST /api/texts`).
+It counts SMS parts by the server's rule (GSM-7: 160 in one part and 153 per part, the extension characters counting twice; anything else: 70 and 67) and stops typing at 4 parts (612 plain characters, 268 with an emoji); a paste is cut to what fits, and in the last sixth a small counter says how many are left.
+In place of the box, a plain sentence when the number texted STOP, is on the block list, or is not a US or Canadian number.
+A sent text shows at once with "Sending…", then the server's "Sent" or "Delivered" (the thread is asked again 3, 8, 20 and 45 seconds after a send, since there is no push for a status change).
+A text that got no answer, or that the server refused, shows "Not sent. Tap to retry." with the reason ("No internet connection." or the server's own sentence); a retry sends the same `Idempotency-Key`, so it goes out at most once.
+A text Telnyx refused shows "Not delivered. Tap to send again."; that is a new text with a new key.
+Nothing typed is kept on the phone: the unsent words of each conversation live in memory only, and texts on their way are held in memory until the thread shows the server's copy.
+A text notification (`hub_event: text`) fetches the text (`GET /api/texts/<id>`) and the contact's name, then shows "New text from <name or number>" with the words, on its own "Texts" channel (default importance); who and what stay off the lock screen until it is unlocked, and a tap opens that person.
+The channel exists only while texting is on, and is removed when it goes off.
+Search shows texts as results of their own (chat icon, "Text"), which open the person.
 
 ## Phone notifications and tab badges
 
@@ -100,10 +138,12 @@ The app rings by itself, like the system phone app, instead of leaving the sound
 - It stops both the moment the call stops ringing, whatever stopped it: Answer or Decline here, a headset or car kit answering through Telecom, the caller hanging up, a "Missed call!" or "Answered Elsewhere" push, a failure.
 - It follows the phone's settings (`call/RingPolicy.kt`): ringer on rings, and vibrates when "vibrate while ringing" is on; vibrate mode only vibrates; silent mode stays quiet.
 - Do Not Disturb stays quiet unless it lets calls from anyone through, because the app cannot tell whether a caller is a contact without the contacts permission.
-- Changing the ringer switch or Do Not Disturb while it rings takes effect at once, and a volume key on the call screen quiets the current call.
+- Changing the ringer switch or Do Not Disturb while it rings takes effect at once.
+- A volume key or the power button silences the ring and leaves the call ringing (below, "Volume keys and the power button").
 - The ringtone plays through Android's `Ringtone` with ringtone audio attributes, so the ring volume applies; the vibration uses the ringtone vibration usage, so the phone's ring vibration strength applies.
 - Neither takes audio focus or changes the audio mode, and both end with the process, since the player and the vibration belong to it.
 - The incoming-call notification (channel `incoming_calls_v2`, "Incoming calls") is silent and does not vibrate; it only shows the call and opens the full-screen call screen.
+  So where the call shows (below) never changes whether it rings.
   The old channel `incoming_calls_v1`, which carried the ringtone, is deleted at start, because a channel's sound cannot change once it exists.
 
 Why: on the owner's phone, calls only vibrated, with the ringer on.
@@ -123,8 +163,80 @@ The ringtone choice: Settings, "Ringtone", opens Android's ringtone picker (ring
 The choice is kept in the plain settings file (`data/RingtoneSetting.kt`); "Default" follows the phone's own default ringtone when that changes.
 If the chosen sound can no longer be opened (deleted, or its app removed), the phone's default plays and Settings shows the default.
 
-"Test ring" in Settings counts down five seconds, so the phone can be locked first, then rings for eight seconds exactly as a call does (the ringtone, the vibration and the incoming notification with its full-screen call screen), with "Test caller".
+"Test ring" in Settings counts down five seconds, so the phone can be locked first, then rings for eight seconds exactly as a call does (the ringtone, the vibration and the incoming call on the one surface below), with "Test caller".
 It never touches Telnyx or Telecom and places no call; Answer, Decline and Stop end it, and a real call takes over at once.
+
+### Volume keys and the power button
+
+Like the system phone app:
+
+- While a call rings, volume up, volume down and the power button silence the ringtone and the vibration at once (`RingingController.silence`).
+  The call keeps ringing silently: the caller notices nothing, Answer and Decline still work, and the server's ring timeout still hands it to the receptionist.
+  Silencing changes no volume, and the next call rings as usual.
+- Once a call is answered (and for outgoing calls), the volume keys change the call volume (the voice call stream, `CallKeys.volumeStream`), and the power button only turns the screen off; the call goes on.
+
+What the app can see, and where:
+
+| While it rings | Volume key | Power button |
+|---|---|---|
+| The call screen, app open | Silences | Silences |
+| The call screen over the lock screen | Silences | Silences |
+| The banner over another app | Not seen by the app: the ring goes on | Silences |
+
+- Android keeps both keys from the app while Telecom has a call ringing: `PhoneWindowManager` logs "VOLUME key-down while ringing: Silence ringer!" and asks Telecom to silence it.
+  Telecom only passes that on to a `ConnectionService` call ("silence() request on a call without a connection service" for this app's calls), and Core-Telecom 1.1.0 has no silence callback, so for an app that rings by itself it silenced nothing.
+- On the call screen the key release still reaches the app, so `CallActivity` silences on the press (the test ring, which Telecom does not know) and on the release.
+- Over another app the release goes to that app, and no other signal reaches Comms Hub (the volume does not change), so there a volume key cannot silence the ring; Answer, Decline or the power button can.
+- The power key never reaches an app; the screen going off does (`AndroidRingEnvironment.watchScreenOff`, about half a second after the press).
+  The call screen keeps the screen on while it rings, so there the screen goes off only for the power button or a cover; over another app a screen timeout during the ring would also silence it.
+- The power button never ends a ringing call: Android only silences it.
+  With "power button ends call" switched on (on a Samsung "Press Side key to end calls", under "Answering and ending calls" in the Phone app's settings or in Accessibility), Android itself ends a connected call when the power button is pressed with the screen on; Telecom tells the app (`onDisconnect`) and the app cannot refuse it.
+  On the emulator, with that setting, the power button still only silenced a ringing call.
+
+Why: on the owner's Samsung (version 0.1.11), a volume key during a ringing call changed nothing and the call then ended.
+Checked on an Android 16 emulator with the debug seam below: neither volume keys nor the power button ended the call or silenced the ring, in all three places; the call kept ringing, and no volume changed.
+The server record for that call (the app rang, nobody answered, the receptionist took it after about 20 seconds) fits the ring timeout ending it, not a key.
+
+### One Answer on screen: where a ringing call shows
+
+A ringing call shows on exactly one surface, like the system phone app (`call/IncomingSurface.kt`, `IncomingSurfaces.choose`):
+
+| The phone when the call arrives | What shows |
+|---|---|
+| Comms Hub on screen, unlocked | The call screen only; the notification is posted quietly (no banner over the call screen). |
+| Unlocked, in another app or on the home screen | The heads-up banner only, with Answer and Decline; no screen takeover. |
+| Locked or screen off | The full-screen call screen, through the notification's full-screen intent. |
+
+- Leaving the call screen while it still rings (Home, Back, another app) brings the banner back once, so Answer is always one tap away; the call stays in the shade and the status bar as well.
+- The power button on the call screen does not bring anything back: the call screen is still on top and shows again when the screen comes on.
+- Without the full-screen permission ("Full screen notifications" off), a locked phone gets a lasting banner instead, also on the lock screen.
+- When nothing can show the call (the "Incoming calls" category is switched off, or before Android 13 the app's notifications are off) and the app is not on screen, the call is turned away at once, so it reaches the receptionist instead of ringing with no Answer.
+  This applies to pushed calls and socket invites alike.
+- On Android 13+ the call notification needs no notification permission, because the app manages its own calls through Telecom; on an Android 16 emulator it showed with the permission revoked.
+- Outgoing calls and a second call that is turned away while one is up never get a surface.
+- `IncomingSurfaceTracker` keeps the choice current while the call rings, `CallService` posts the notification in the chosen form (quiet with `setSilent`, or alerting with the full-screen intent), and `CallActivity` reports when it shows or hides.
+- The app opens its call screen itself only when one of its screens is visible (counted from activity starts and stops in `AndroidSurfaceConditions`).
+
+Why: on the owner's Samsung (version 0.1.10) a call arriving while he used another app showed the banner and the full call screen at the same time.
+The cause, checked in the code and on an emulator: every socket invite started the call screen directly, besides the notification, with a comment saying it was for "the app is on screen", which nothing checked.
+On stock Android 16 the emulator blocks that start from the background ("Background activity launch blocked"), so only the banner showed there; with the app on screen it showed the call screen with the banner over it.
+On the Samsung the start went through, so both showed.
+
+Sources:
+
+- [Full-screen intent (`Notification.Builder.setFullScreenIntent`)](https://developer.android.com/reference/android/app/Notification.Builder#setFullScreenIntent(android.app.PendingIntent,%20boolean)): from Android 13 "the system UI will display a heads up notification, instead of launching this intent, while the user is using the device", and without `USE_FULL_SCREEN_INTENT` it is a banner even when locked.
+- [Heads-up notifications](https://developer.android.com/develop/ui/compose/notifications): a high-importance channel triggers them, and they appear only while the device is unlocked.
+- [`NotificationCompat.Builder.setSilent`](https://developer.android.com/reference/androidx/core/app/NotificationCompat.Builder#setSilent(boolean)): silences that post and "prevents the notification from peeking on screen", whatever the channel's importance.
+- [Background activity starts](https://developer.android.com/guide/components/activities/background-starts): a foreground service is not an exemption; a visible window and a notification tap are.
+- [Notification permission, Exemptions](https://developer.android.com/develop/ui/views/notifications/notification-permission): a self-managed calling app needs no `POST_NOTIFICATIONS` for `CallStyle` notifications.
+
+Checking it on an emulator without the live server: debug builds have `DebugIncomingCallReceiver` (`app/src/debug`), which rings a made-up call as if its invite had come over the socket.
+`adb shell am broadcast -n dev.n8builds.commshub/.call.DebugIncomingCallReceiver --es name Caller --es number +15555550123`
+Only adb can send it (it is guarded by `android.permission.DUMP`); Decline ends the made-up call, and Answer cannot connect because no Telnyx call exists.
+`--es action answer` instead answers the ringing made-up call as if Telnyx had connected it (Telecom shows it active, no audio flows), to try the in-call keys.
+For a locked phone or another app in front, set a PIN (`adb shell locksettings set-pin 1234`) and allow the app to start its call service from the background as a call push does (`adb shell cmd deviceidle tempwhitelist -d 120000 dev.n8builds.commshub`) before sending it.
+Then `adb shell input keyevent KEYCODE_VOLUME_DOWN` or `KEYCODE_POWER`, and `adb shell dumpsys audio | grep RINGTONE` shows whether the ringtone still plays (`state:started`) and `adb shell dumpsys telecom | grep state=` that the call still rings.
+"Test ring" follows the same table when it starts ringing, but leaving its call screen does not bring a banner back.
 
 ### The full-screen call screen on a locked phone
 
@@ -427,14 +539,14 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | `AppGraph`, `CommsHubApp` | The objects for the whole process and the connection policy (below). No DI framework: the graph is small and explicit. |
 | `telnyx` | `TelnyxSession` wraps the one `TelnyxClient`: connect, status for the status line, call events, and decline-from-push. `RegistrationStatus` and `TelnyxErrors` turn SDK errors into plain sentences. The home status line is `HomeStatusResolver` (ui/home): "ready" means the phone will ring (by push, or over the background connection while it is logged in), not that the socket is up. |
 | `connection` | `StayConnectedService` (the quiet foreground service that keeps the app running so the socket stays up while the app is closed), `StartAtBootReceiver` (starts it after a restart or an update), and `ConnectionPolicy.kt` (when the service runs and the socket is wanted, the retry backoff, the token refresh timing). |
-| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `IncomingPushRouting` (the duplicate-call guard), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing, missed-call and background-connection notifications), `CallActionReceiver` (Decline and Hang up from the notification), `RingingController` and `RingPolicy` (the app's ringer), `AndroidRinger.kt` (the ringtone, vibration, ringer settings and audio mode on the phone), `TestRing` (Settings, "Test ring"). |
+| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `IncomingPushRouting` (the duplicate-call guard), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing, missed-call and background-connection notifications), `CallActionReceiver` (Decline and Hang up from the notification), `IncomingSurface.kt`, `IncomingSurfaceTracker` and `AndroidSurfaceConditions` (where a ringing call shows), `RingingController` and `RingPolicy` (the app's ringer), `AndroidRinger.kt` (the ringtone, vibration, ringer settings and audio mode on the phone), `TestRing` (Settings, "Test ring"). |
 | `push` | `CommsHubMessagingService` (FCM), `PushMessageParser`, `FirebasePushTokens`. |
 | `auth` | `GoogleSignIn` (Credential Manager) and `SignInProblem` (what the sign-in screen explains). |
 | `hub` | `HubApi` and `HttpHubApi` (the Worker's sign-in, calling token, session and sign-out routes) and `CallingTokens` (Telnyx login tokens, cached until shortly before expiry). |
 | `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. `AppSettings`: the Settings switches, in a separate plain file. |
 | `phone` | `PhoneNumbers`: E.164 conversion and US display form. |
 | `system` | `DeviceReadiness` (permissions, full-screen intent, battery) and `NetworkMonitor`. |
-| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Messages, Meetings, Keypad), Setup with the version, settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
+| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Messages, Meetings, Keypad), Settings (a searchable list of categories, each on its own screen), and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
 | `update` | The in-app updater, `direct` flavor only (`src/direct`): `UpdatePolicy` (every decision, pure and unit tested), `UpdateServer` (the two server routes), `UpdateInstaller` and `UpdateInstallReceiver` (Android's PackageInstaller), `AppUpdates` (wires them together) and `UpdateRow` (the home screen card). `src/store` has a no-op `AppUpdates` and an empty `UpdateRow` with the same names. |
 
 Connection policy (`ConnectionPolicy`):
@@ -738,6 +850,18 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Silent mode and vibrate mode: no ringtone, vibration only in vibrate mode; Do Not Disturb stays quiet unless it lets calls from anyone through.
 - [ ] Settings, Ringtone: pick another ringtone, then Test ring: the new one plays; pick "Default": the phone's ringtone plays.
 - [ ] Settings, Test ring, lock the phone during the countdown: the call screen fills the locked screen with "Test caller", rings and vibrates, and stops after a few seconds or on Decline.
+- [ ] One Answer on screen, Comms Hub open: call the business number; the call screen opens with no banner over it, and it rings.
+- [ ] One Answer on screen, phone unlocked in another app (or on the home screen): call; only the banner shows (no call screen takes over), and it rings; Answer on the banner answers.
+- [ ] One Answer on screen, phone locked: call; the call screen fills the locked screen with no banner, and it rings.
+- [ ] While it rings on the call screen, press Home: the banner comes back with Answer; tap the banner: the call screen returns without a banner.
+- [ ] While it rings on the call screen, press the power button: the ringtone and vibration stop at once and the screen stays off until pressed again; then the call screen is back, still ringing silently, and Answer works.
+- [ ] Comms Hub open, call: press volume down: the ring and vibration stop, the call screen stays with Answer and Decline, and the ring volume is unchanged; press volume up: nothing more happens.
+- [ ] Phone locked, call: press volume up on the full-screen call screen: the ring stops and the call keeps ringing; Decline sends the caller to the receptionist right away.
+- [ ] Phone locked, call: press the power button: the ring stops, the call is not declined; let it ring out: the receptionist takes it and a missed call shows.
+- [ ] Unlocked in another app, call: press the power button: the ring stops; wake the phone: the call still shows in the shade with Answer. (A volume key there does not silence it: Android keeps that key from the app.)
+- [ ] After a silenced call, call again: it rings with sound and vibration.
+- [ ] In a call, press volume up and down: the call volume changes (the in-call volume slider shows); press the power button: the screen goes off and the call goes on, unless "Press Side key to end calls" is on, which ends it (Android's own setting).
+- [ ] Settings, Test ring, stay in Settings: the call screen opens with no banner; again, then go to the home screen during the countdown: only the banner.
 - [ ] After a call has ended, another app's notification plays its normal sound (the phone is not left "in a call").
 - [ ] Settings, Hide the connected notification: switch off "Background connection": the notice is gone, the status line still says connected in the background, and a call still rings at once.
 - [ ] Decline from the notification while locked: ringing stops at once and the caller reaches the receptionist right away.
@@ -774,10 +898,23 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Hang up on the receptionist without a word: no notification.
 - [ ] Ask the receptionist for a meeting: a "Meeting request" notification pops up with who and when, Confirm and Decline; the Meetings badge shows one.
 - [ ] Tap Confirm with the app closed: "Confirming…", then "Confirmed"; the invitation arrives and the badge clears.
+- [ ] Open Meetings, tap Reschedule on a confirmed meeting: the pickers open on its day and time, the summary shows old and new, Move meeting changes the card, and the notice offers Call back.
+- [ ] Reschedule onto the time of another meeting: the card says another meeting is already there and the old time stays.
+- [ ] Tap Cancel meeting, keep it, then cancel it: it leaves the list, the calendar event is gone, and the notice offers Call back.
 - [ ] Another hold, tap Decline: the app opens on Meetings with "Decline?" for that hold; cancel keeps it, Decline releases it and the notification goes away.
 - [ ] Confirm from the notification in airplane mode: it says no connection and the buttons come back.
 - [ ] Turn the app's notifications off in Android settings, then leave a voicemail: no notification, but the badge still counts it when the app opens.
 - [ ] Sign out: every message and meeting notification and both badges are gone.
+- [ ] Person history, with the live Worker before the texting release: no "History" on the call screen, no history icon on a contact, and a Messages avatar opens nothing of its own (the row opens the message).
+- [ ] Person history, after the texting Worker is deployed (texting still off): tap the name on a call screen: the thread shows that number's calls in order with day headings; a call opens the call screen and Back returns to the thread; scroll up on a number with many calls: older ones load and the place is kept.
+- [ ] Texting off: no Texts chip, no texts in search, no "Texts" channel in Android's notification settings for the app, and the Worker log shows no `/api/texts` request.
+- [ ] Texting on (switch it on in the Worker, then bring the app to the front): the Texts chip appears; text the business number from another phone: a "New text from …" notification on the Texts channel, the Messages badge goes up, a tap opens the person and the badge goes down.
+- [ ] Send a text: "Sending…", then "Delivered" within a minute without touching anything; the other phone shows the business number.
+- [ ] Airplane mode, send a text: "Not sent. Tap to retry." with "No internet connection."; airplane mode off, tap it: it goes out once (the other phone gets it once).
+- [ ] Type or paste a very long text: typing stops at the limit and the counter shows "0 left"; with an emoji the limit is 268.
+- [ ] From the other phone text STOP: the compose box says "This number texted STOP…"; text START: the box comes back.
+- [ ] Block the number from the person screen: the box says it is on the block list.
+- [ ] Switch texting off in the Worker while the app is open on a person: the box and the texts go away at the next refresh, with no error; the Texts channel is removed.
 
 ## Not settled yet
 
@@ -792,11 +929,49 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - The release build has not run on a phone yet: until "First release build on the phone" passes, a shrinking rule may be missing for something only a device shows.
 - The release key has no backup until the owner makes one (see "The release key").
 - Whether the server answers a `Range` request for `GET /api/app/download/<versionCode>`: the app resumes when it does and starts over when it does not; the first real download shows which.
+- Person history and texting are built against `docs/texting-api.md` and unit tested, but no screen has met the real server yet: the routes are not deployed.
+- A text push carries only the text's id, and a text carries no contact name, so the notification's name is read from that person's conversation (`GET /api/texts/conversations/<number>?limit=1`), a second request.
 - Whether Android 12+ ever skips its install confirm screen for this app: `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` only works when Comms Hub itself installed the current version, so the first in-app update always asks, and later ones may not.
+
+## Save as contact and Blocked numbers
+
+A call from a number that is in none of the owner's contacts shows a "Save" pill (person-add icon, described as "Save as contact") beside Call back and Block.
+It opens a small sheet with the number, a name (filled in from what the caller told the receptionist, when known) and an optional company.
+Save sends `POST /api/contacts`; the Worker creates the contact in Google Contacts and in its own contacts cache.
+The sheet closes, and the call shows the new name, only after the server said yes.
+A refusal stays on the sheet in plain words, including "needs contacts write permission" when Google has not allowed the Worker to change contacts (the owner steps are in `worker/README.md`).
+A number that already belongs to a contact is not saved again: the app says so and changes nothing.
+
+Settings has a "Blocked numbers" category, whose line shows how many numbers are blocked.
+It opens the block list from `GET /api/blocked`, newest first, with the date it was blocked, how many calls it made and when it last called.
+Unblock asks first, and a number leaves the list only after the server accepted `DELETE /api/blocked/<number>`.
+Nothing from either screen is kept on the phone.
+
+## Settings
+
+The gear opens Settings: a "Search settings" field, then six categories in two cards, each a row with a small icon and one live line of its state (`ui/settings`).
+Every screen uses the same compact rows (`SettingsRows.kt`): cards whose rows are divided by thin lines, a small caption above each card, and the current value under a row's title in the accent color (amber when something needs attention, green when it is done).
+
+| Category | What it holds | Its line |
+| --- | --- | --- |
+| Hours | The receptionist switch and the schedules (`ui/hours`) | "Ringing you now. Weekdays, 9 AM to 5 PM", or "Ringing you now. 2 schedules on" |
+| Ringing | Ringtone and Test ring; Stay connected in the background and Hide the connected notification | The ringtone's name |
+| Phone setup | Notifications, Microphone, Full-screen calls, Bluetooth headsets, Battery, and the no-push warning | "All set for calls", or "2 things need attention" in amber |
+| Blocked numbers | The block list (opens straight to it) | "3 numbers blocked" |
+| Account | Google account, caller ID, Sign out | The email |
+| About | The version, and the update card in direct builds | "Version 0.1.9", or "Version X is ready to install" |
+
+Each category is its own screen with a back arrow; the system back gesture also returns to the list, and back on the list clears a search first.
+The Calls tab's "Fix" card opens Phone setup and its hours line opens Hours.
+Search matches the start of any word of a setting's title, the line under it, its category or a few keywords per setting ("quiet", "sign out", "battery"), and tapping a match opens its category with that row scrolled into view and briefly lit.
+The searchable list is data (`SettingsIndex`); `SettingsCoverageTest` draws every category screen and fails when a row has no index entry, an index entry has no row, or something tappable sits outside a `Setting` wrapper.
 
 ## Screenshot tests
 
 `ScreenshotTest` (Robolectric with Roborazzi) draws the main screens with obviously fake data to PNG files in `app/build/screenshots`, in dark and light, at 360 dp wide and at font scale 1.3.
-`HoursScreenshotTest` does the same for the Hours section of Settings (`hours-*.png`: switch off with a schedule, switch on, an empty week, unsaved changes, a refused save, a failed load, and font scale 1.3), on a taller phone so the whole week fits in one picture.
+`HoursScreenshotTest` does the same for the Hours screen and the schedule editor (`hours-*.png`: three schedules in dark, light and font scale 1.3, nothing saved, no schedules, outside the hours, the switch on, a switch saving, a failed switch, a failed load, loading, and the editor for a schedule past midnight, a new one, one with problems, and at font scale 1.3), on a 360 x 780 dp phone so what falls below the fold shows.
 It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.
 `TabBadgesScreenshotTest` draws the tab bar with the unread badges the same way (`tabbar-*.png`): dark, light, font scale 1.3, a badge on the selected tab, "99+", none, and the whole Messages screen with its badges.
+`SettingsScreenshotTest` draws Settings (`settings-*.png`): the list all good, with attention items, in light and at font scale 1.3, search with matches and with none, and each category screen, all on a 360 x 780 dp phone.
+`SaveBlockedScreenshotTest` draws the Save as contact sheet and the Blocked numbers list (`savecontact-*.png`, `blocked-*.png`): dark, light, font scale 1.3, an empty list, a failed load and a failed save.
+`PersonTextsScreenshotTest` draws the person history and the texting screens (`person-*.png`, `texts-*.png`): calls only (texting off), calls and texts mixed in dark, light and at font scale 1.3, loading, every send state, the message box near its limit, STOP and blocked, the conversations list (also at font scale 1.3), the mixed Messages list, and the call screen's "History" link.

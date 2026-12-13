@@ -81,4 +81,39 @@ if (busyRes.ok) {
   report("calendar availability can be read", false, `HTTP ${busyRes.status}`);
 }
 
+// The calendars the receptionist books on and checks, when they are set (GOOGLE_CALENDAR_ID, GOOGLE_BUSY_CALENDAR_IDS).
+// Counts and yes/no only: never an id. Position 1 is the events calendar, as in the Worker's log lines.
+const eventsCalendar = process.env.GOOGLE_CALENDAR_ID?.trim() || "primary";
+const listed = (process.env.GOOGLE_BUSY_CALENDAR_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const allCalendars = [eventsCalendar, ...listed.filter((id) => id !== eventsCalendar)];
+if (process.env.GOOGLE_BUSY_CALENDAR_IDS?.trim() || process.env.GOOGLE_CALENDAR_ID?.trim()) {
+  if (allCalendars.length > 50) {
+    report("at most 50 calendars are checked", false, `${allCalendars.length} listed`);
+  } else {
+    const res = await fetch("https://www.googleapis.com/calendar/v3/freeBusy", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ timeMin: new Date(now).toISOString(), timeMax: new Date(now + 7 * 86400000).toISOString(), items: allCalendars.map((id) => ({ id })) }),
+    });
+    if (res.ok) {
+      const calendars = (await res.json()).calendars ?? {};
+      const failedPositions = allCalendars.flatMap((id, i) => (!calendars[id] || calendars[id].errors?.length ? [i + 1] : []));
+      report(
+        "every calendar that counts as busy answers free/busy",
+        failedPositions.length === 0,
+        failedPositions.length === 0 ? `${allCalendars.length} calendars` : `${allCalendars.length - failedPositions.length} of ${allCalendars.length} answered, no answer for position ${failedPositions.join(", ")} (1 is the events calendar)`,
+      );
+    } else {
+      report("every calendar that counts as busy answers free/busy", false, `HTTP ${res.status}`);
+    }
+  }
+}
+if (process.env.GOOGLE_CALENDAR_ID?.trim()) {
+  // The events calendar must accept a write: the same create, move and delete test as check-google-calendar-write.mjs.
+  const { spawnSync } = await import("node:child_process");
+  const write = spawnSync(process.execPath, [new URL("./check-google-calendar-write.mjs", import.meta.url).pathname], { env: process.env, encoding: "utf8" });
+  report("the events calendar accepts a write", write.status === 0);
+  if (write.status !== 0) process.stdout.write(write.stdout ?? "");
+}
+
 process.exit(failed ? 1 : 0);

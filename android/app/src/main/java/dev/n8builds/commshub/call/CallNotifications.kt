@@ -105,12 +105,20 @@ class CallNotifications(private val context: Context) {
         !manager.areNotificationsEnabled() ||
             manager.getNotificationChannelCompat(CHANNEL_CONNECTION)?.importance == NotificationManagerCompat.IMPORTANCE_NONE
 
-    fun incoming(call: CallSession): Notification {
+    /**
+     * The ringing call's notification, for the [surface] the call shows on ([IncomingSurfaces]).
+     *
+     * With the call screen up ([IncomingSurface.CALL_SCREEN]) it is quiet: it stays in the shade and the
+     * status bar, as the foreground service needs and as the way back to the call, but shows no banner over
+     * the call screen and has no full-screen intent. Otherwise it alerts once, with the full-screen intent.
+     * [alertAgain] makes an update alert once more ([IncomingSurfaces.alertsAgain]).
+     */
+    fun incoming(call: CallSession, surface: IncomingSurface? = null, alertAgain: Boolean = false): Notification {
         val person = personFor(call)
         val fullScreen = activityIntent(REQUEST_FULL_SCREEN, answer = false)
         val answer = activityIntent(REQUEST_ANSWER, answer = true)
         val decline = CallActionReceiver.pendingIntent(context, CallActionReceiver.ACTION_DECLINE, call)
-        return NotificationCompat.Builder(context, CHANNEL_INCOMING)
+        val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setColor(ContextCompat.getColor(context, R.color.brand))
             .setContentTitle(displayName(call))
@@ -121,15 +129,36 @@ class CallNotifications(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            // No setSilent(): NotificationCompat makes a silent notification a group member that
-            // does not alert, which would also stop the pop-up and the full-screen call screen.
-            // The channel has no sound or vibration instead.
             // The call service re-posts this notification when the call changes (audio routes found,
-            // the push joining a socket call): only the first post may pop up or open the call screen.
-            .setOnlyAlertOnce(true)
+            // the push joining a socket call): only the first post may pop up or open the call screen,
+            // unless the owner just left the call screen.
+            .setOnlyAlertOnce(!alertAgain)
             .setContentIntent(fullScreen)
-            .setFullScreenIntent(fullScreen, true)
-            .build()
+        if (IncomingSurfaces.isQuiet(surface)) {
+            // setSilent() makes NotificationCompat put it in a group that does not alert: no banner and no
+            // full-screen launch (Android skips both for a group member that must not alert).
+            builder.setSilent(true)
+        } else {
+            // Not silent: that would also stop the banner and the full-screen screen. The channel has no
+            // sound or vibration instead; the app's own ringer rings.
+            builder.setFullScreenIntent(fullScreen, true)
+        }
+        return builder.build()
+    }
+
+    /**
+     * Whether the incoming-call notification can appear at all.
+     *
+     * On Android 13+ a self-managed calling app's CallStyle notification needs no notification permission
+     * (the app registers with Telecom), so only the "Incoming calls" category switched off hides it; this was
+     * checked on an Android 16 emulator with the permission revoked. Before Android 13 switching off the
+     * app's notifications hides it too.
+     */
+    fun incomingCallCanShow(): Boolean {
+        val channelOff = manager.getNotificationChannelCompat(CHANNEL_INCOMING)?.importance ==
+            NotificationManagerCompat.IMPORTANCE_NONE
+        if (channelOff) return false
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU || manager.areNotificationsEnabled()
     }
 
     fun ongoing(call: CallSession): Notification {

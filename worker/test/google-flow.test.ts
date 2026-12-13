@@ -618,6 +618,123 @@ describe("owner links", () => {
   });
 });
 
+// -- Which calendars are used ---------------------------------------------------------------------------------
+
+describe("calendars", () => {
+  const BIZ = "biz-calendar-fake@example.test";
+  const PERSONAL = "personal-calendar-fake@example.test";
+  const FAMILY = "family-calendar-fake@example.test";
+  const range = (hour: number, minute = 0, endHour = hour + 1, endMinute = 0, day = 8): { start: string; end: string } => ({
+    start: slot(hour, minute, day),
+    end: slot(endHour, endMinute, day),
+  });
+  const useCalendars = (): void => setup({ GOOGLE_CALENDAR_ID: BIZ, GOOGLE_BUSY_CALENDAR_IDS: `${PERSONAL}, ${FAMILY}, ${BIZ}` });
+  const spokenTimes = (r: ToolResult): string[] => (r.body.slots as Array<{ spoken: string }>).map((s) => s.spoken);
+
+  it("writes holds, confirmations and deletes to the configured calendar", async () => {
+    useCalendars();
+    const id = await pendingBooking();
+    const url = await link("confirm", id);
+    expect((await (await postPage(url)).text())).toContain("Confirmed");
+    expect(google.eventCalendars.length).toBeGreaterThan(0);
+    expect(google.eventCalendars.every((c) => c.endsWith(` ${BIZ}`))).toBe(true);
+    expect(google.eventCalendars.map((c) => c.split(" ")[0])).toEqual(expect.arrayContaining(["POST", "PATCH"]));
+    expect([...google.events.values()].every((e) => e.calendar === BIZ)).toBe(true);
+    expect(await env.DB.prepare("SELECT calendar_id FROM bookings WHERE id = ?1").bind(id).first<string>("calendar_id")).toBe(BIZ);
+  });
+
+  it("merges the busy times of every listed calendar into one free/busy request", async () => {
+    useCalendars();
+    google.busyByCalendar = { [BIZ]: [], [PERSONAL]: [range(8, 0, 9, 30)], [FAMILY]: [range(9, 30, 10, 0)] };
+    const result = await offer("call");
+    expect(google.freeBusyRequests).toHaveLength(1);
+    expect(google.freeBusyRequests[0]).toEqual([BIZ, PERSONAL, FAMILY]);
+    // Tuesday 8:00 to 10:00 is taken (with the 15 minute buffer) across two calendars, so the day opens at 10:30.
+    expect(spokenTimes(result)[0]).toBe("Tuesday at 10:30 AM");
+    expect(JSON.stringify(result.body)).not.toContain("calendar-fake");
+  });
+
+  it("counts the events calendar as busy even when it is not in the list", async () => {
+    setup({ GOOGLE_CALENDAR_ID: BIZ, GOOGLE_BUSY_CALENDAR_IDS: PERSONAL });
+    google.busyByCalendar = { [BIZ]: [range(8, 0, 9, 30)], [PERSONAL]: [] };
+    const result = await offer("call");
+    expect(google.freeBusyRequests[0]).toEqual([BIZ, PERSONAL]);
+    expect(spokenTimes(result)[0]).toBe("Tuesday at 10:00 AM");
+    setup({ GOOGLE_CALENDAR_ID: BIZ });
+    google.freeBusyRequests.length = 0;
+    await liveCall(CALLER, { id: "two" });
+    await tool("find-times", { kind: "call", preferred_day: "2026-12-08" }, { callId: "cc-two" });
+    expect(google.freeBusyRequests[0]).toEqual([BIZ]);
+  });
+
+  it("offers no time when one listed calendar errors, and logs only its position", async () => {
+    useCalendars();
+    google.freeBusyErrors.add(FAMILY);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const found = await offer("call");
+    expect(found.body.status).toBe("unavailable");
+    expect(found.body.slots).toBeUndefined();
+    const lines = log.mock.calls.map((c) => String(c[0])).join("\n");
+    log.mockRestore();
+    expect(lines).toContain("find_times_failed");
+    expect(lines).toContain("calendar position 3 of 3");
+    expect(lines).not.toContain("calendar-fake");
+    // A hold is refused the same way, and nothing is stored or written.
+    google.freeBusyErrors.clear();
+    await offer("call");
+    google.freeBusyErrors.add(PERSONAL);
+    const held = await tool("hold-time", { kind: "call", start: slot(9), ...spelled });
+    expect(held.body.status).toBe("unavailable");
+    expect(await bookingCount()).toBe(0);
+    expect(google.events.size).toBe(0);
+  });
+
+  it("checks a hold against every listed calendar, so a time busy elsewhere is taken", async () => {
+    useCalendars();
+    await offer("call");
+    google.busyByCalendar = { [PERSONAL]: [range(9, 0, 10, 0)] };
+    const held = await tool("hold-time", { kind: "call", start: slot(9), ...spelled });
+    expect(held.body.status).toBe("taken");
+    expect(google.events.size).toBe(0);
+  });
+
+  it("behaves exactly as before when neither secret is set", async () => {
+    google.busyByCalendar = { primary: [range(8, 0, 8, 45)] };
+    const result = await offer("call");
+    expect(google.freeBusyRequests).toEqual([["primary"]]);
+    expect(spokenTimes(result)[0]).toBe("Tuesday at 9:00 AM");
+    const id = await pendingBooking();
+    expect(google.eventCalendars.every((c) => c.endsWith(" primary"))).toBe(true);
+    expect(await env.DB.prepare("SELECT calendar_id FROM bookings WHERE id = ?1").bind(id).first<string>("calendar_id")).toBe("primary");
+  });
+
+  it("keeps a booking made before on the calendar its event is on, and a stored one on its own", async () => {
+    // The configured calendar is now the business one; the old event is on the main calendar.
+    useCalendars();
+    const id = await pendingBooking();
+    const old = [...google.events.values()][0]!;
+    google.events.set(old.id, { ...old, calendar: "primary" });
+    await env.DB.prepare("UPDATE bookings SET calendar_id = NULL WHERE id = ?1").bind(id).run();
+    google.eventCalendars.length = 0;
+    const res = await postPage(await link("decline", id));
+    expect(await res.text()).toContain("Declined");
+    expect(google.eventCalendars).toEqual(["DELETE primary"]);
+    expect(google.deleted).toEqual([old.id]);
+  });
+
+  it("deletes an expired hold on the calendar stored on its booking", async () => {
+    useCalendars();
+    const id = await pendingBooking();
+    const event = [...google.events.values()][0]!;
+    google.events.set(event.id, { ...event, calendar: "stored-calendar-fake" });
+    await env.DB.prepare("UPDATE bookings SET calendar_id = 'stored-calendar-fake', expires_at = ?2 WHERE id = ?1").bind(id, new Date(NOW - 1000).toISOString()).run();
+    google.eventCalendars.length = 0;
+    await worker.scheduled(null, testEnv);
+    expect(google.eventCalendars).toEqual(["DELETE stored-calendar-fake"]);
+    expect(google.deleted).toEqual([event.id]);
+  });
+});
+
 describe("the cron job", () => {
   it("deletes holds that were not decided in time and tells the owner once", async () => {
     const id = await pendingBooking();

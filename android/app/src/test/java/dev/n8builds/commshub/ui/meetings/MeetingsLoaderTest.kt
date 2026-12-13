@@ -2,6 +2,8 @@ package dev.n8builds.commshub.ui.meetings
 
 import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.data.Meeting
+import dev.n8builds.commshub.data.MeetingChange
+import dev.n8builds.commshub.data.MeetingChangesApi
 import dev.n8builds.commshub.data.MeetingKind
 import dev.n8builds.commshub.data.MeetingStatus
 import dev.n8builds.commshub.data.MeetingsApi
@@ -39,13 +41,28 @@ class MeetingsLoaderTest {
         }
     }
 
+    private class FakeChanges : MeetingChangesApi {
+        val answers = ArrayDeque<HubResult<MeetingChange>>()
+        val sent = mutableListOf<String>()
+        override suspend fun cancel(session: AppSession, id: String): HubResult<MeetingChange> {
+            sent += "cancel:$id"
+            return answers.removeFirst()
+        }
+
+        override suspend fun reschedule(session: AppSession, id: String, startsAt: String): HubResult<MeetingChange> {
+            sent += "reschedule:$id:$startsAt"
+            return answers.removeFirst()
+        }
+    }
+
     private fun meeting(id: String, status: MeetingStatus = MeetingStatus.CONFIRMED) = Meeting(id, status, MeetingKind.CALL, "2026-12-11T15:00:00Z", null, "Alex Example", null, null, null)
 
     private val api = FakeApi()
+    private val changes = FakeChanges()
     private var session: AppSession? = TEST_SESSION
     private var revoked = 0
     private val job = Job()
-    private fun loader() = MeetingsLoader(CoroutineScope(Dispatchers.Unconfined + job), api, { session }, { revoked++ })
+    private fun loader() = MeetingsLoader(CoroutineScope(Dispatchers.Unconfined + job), api, changes, { session }, { revoked++ })
 
     @Test
     fun `refresh loads the meetings`() {
@@ -185,5 +202,129 @@ class MeetingsLoaderTest {
         session = null
         loader.decide("h", Decision.CONFIRM)
         assertTrue(api.decided.isEmpty())
+    }
+
+    // -- Cancel and reschedule a confirmed meeting ---------------------------------------------------------------
+
+    private fun at(id: String, start: String, status: MeetingStatus = MeetingStatus.CONFIRMED) =
+        meeting(id, status).copy(startsAt = start, endsAt = null, callerNumber = "+15555550101")
+
+    @Test
+    fun `a cancelled meeting leaves the list only once the server accepted it, with the notice`() {
+        val loader = loaded(meeting("a"), meeting("b"))
+        changes.answers += HubResult.Ok(MeetingChange(meeting("a", MeetingStatus.OTHER), "The caller is not told automatically. Call them back to let them know."))
+        api.answers += HubResult.Ok(listOf(meeting("b")))
+        loader.cancel("a")
+        assertEquals(listOf("cancel:a"), changes.sent)
+        assertEquals(listOf("b"), loader.state.value.items.map { it.id })
+        assertTrue(loader.state.value.changing.isEmpty())
+        val notice = loader.state.value.notice!!
+        assertEquals(ChangeKind.CANCEL, notice.kind)
+        assertEquals("The caller is not told automatically. Call them back to let them know.", notice.text)
+    }
+
+    @Test
+    fun `a refused cancel leaves the meeting where it was and says why`() {
+        val loader = loaded(meeting("a"))
+        val refusal = HubError.Refused("google_refused", "Google did not accept the change, so the meeting is not cancelled. Try again in a minute.")
+        changes.answers += HubResult.Failed(refusal)
+        loader.cancel("a")
+        assertEquals(listOf("a"), loader.state.value.items.map { it.id })
+        assertEquals(ChangeFailure("a", ChangeKind.CANCEL, refusal), loader.state.value.changeFailure)
+        assertEquals(null, loader.state.value.notice)
+        assertTrue(loader.state.value.changing.isEmpty())
+        // A Google refusal means nothing changed on the server, so the list is not asked again.
+        assertEquals(1, api.requests)
+    }
+
+    @Test
+    fun `a moved meeting takes the server's time, not the one asked for, and sorts into place`() {
+        val loader = loaded(at("a", "2026-12-11T15:00:00Z"), at("b", "2026-12-12T15:00:00Z"))
+        val answered = at("a", "2026-12-13T09:00:00Z")
+        changes.answers += HubResult.Ok(MeetingChange(answered, null))
+        api.answers += HubResult.Ok(listOf(at("b", "2026-12-12T15:00:00Z"), answered))
+        loader.reschedule("a", java.time.Instant.parse("2026-12-13T10:00:00Z"))
+        assertEquals(listOf("reschedule:a:2026-12-13T10:00:00Z"), changes.sent)
+        assertEquals(listOf("b", "a"), loader.state.value.items.map { it.id })
+        assertEquals("2026-12-13T09:00:00Z", loader.state.value.items.first { it.id == "a" }.startsAt)
+        assertEquals(ChangeKind.RESCHEDULE, loader.state.value.notice?.kind)
+        // No sentence from the server: the screen supplies the standard one.
+        assertEquals(null, loader.state.value.notice?.text)
+    }
+
+    @Test
+    fun `a clash keeps the old time and says so without asking the list again`() {
+        val loader = loaded(at("a", "2026-12-11T15:00:00Z"))
+        val clash = HubError.Refused("time_taken", "Another meeting or hold is already at that time. Pick another time. Nothing was changed.")
+        changes.answers += HubResult.Failed(clash)
+        loader.reschedule("a", java.time.Instant.parse("2026-12-11T16:00:00Z"))
+        assertEquals("2026-12-11T15:00:00Z", loader.state.value.items.single().startsAt)
+        assertEquals(clash, loader.state.value.changeFailure?.error)
+        assertEquals(1, api.requests)
+    }
+
+    @Test
+    fun `a meeting changed elsewhere meanwhile refreshes the list`() {
+        val loader = loaded(meeting("a"))
+        changes.answers += HubResult.Failed(HubError.Refused("not_confirmed", "Only a confirmed meeting can be changed."))
+        api.answers += HubResult.Ok(emptyList())
+        loader.cancel("a")
+        assertEquals(2, api.requests)
+        assertTrue(loader.state.value.items.isEmpty())
+    }
+
+    @Test
+    fun `an answer that cannot be read is a failure and the meeting stays, then the list is asked again`() {
+        val loader = loaded(meeting("a"))
+        changes.answers += HubResult.Failed(HubError.Unreachable)
+        api.answers += HubResult.Ok(listOf(meeting("a")))
+        loader.cancel("a")
+        assertEquals(listOf("a"), loader.state.value.items.map { it.id })
+        assertEquals(HubError.Unreachable, loader.state.value.changeFailure?.error)
+        assertEquals(2, api.requests)
+    }
+
+    @Test
+    fun `no network is a failure that does not ask again`() {
+        val loader = loaded(meeting("a"))
+        changes.answers += HubResult.Failed(HubError.NoNetwork)
+        loader.cancel("a")
+        assertEquals(1, api.requests)
+        assertEquals(HubError.NoNetwork, loader.state.value.changeFailure?.error)
+    }
+
+    @Test
+    fun `a new change clears the earlier failure and the notice can be dismissed`() {
+        val loader = loaded(meeting("a"), meeting("b"))
+        changes.answers += HubResult.Failed(HubError.NoNetwork)
+        loader.cancel("a")
+        changes.answers += HubResult.Ok(MeetingChange(meeting("b", MeetingStatus.OTHER), null))
+        api.answers += HubResult.Ok(listOf(meeting("a")))
+        loader.cancel("b")
+        assertEquals(null, loader.state.value.changeFailure)
+        assertTrue(loader.state.value.notice != null)
+        loader.dismissNotice()
+        assertEquals(null, loader.state.value.notice)
+    }
+
+    @Test
+    fun `a revoked session while changing is reported, and no session sends nothing`() {
+        val loader = loaded(meeting("a"))
+        changes.answers += HubResult.Failed(HubError.SessionRevoked)
+        loader.cancel("a")
+        assertEquals(1, revoked)
+        session = null
+        loader.cancel("a")
+        loader.reschedule("a", java.time.Instant.parse("2026-12-13T10:00:00Z"))
+        assertEquals(1, changes.sent.size)
+    }
+
+    @Test
+    fun `a stale answer is recognized by its code`() {
+        val stale = listOf("already_decided", "no_booking", "not_confirmed", "meeting_over", "changed_meanwhile", "event_missing")
+        for (code in stale) assertTrue(code, MeetingsReducer.staleAfter(HubError.Refused(code, "x")))
+        for (code in listOf("time_taken", "time_in_past", "google_refused", "bad_time")) assertTrue(code, !MeetingsReducer.staleAfter(HubError.Refused(code, "x")))
+        assertTrue(MeetingsReducer.staleAfter(HubError.Unreachable))
+        assertTrue(!MeetingsReducer.staleAfter(HubError.NoNetwork))
     }
 }

@@ -5,7 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.Log
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -74,6 +76,7 @@ class CallActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 shown.collect { call ->
                     updateProximityLock(call)
+                    updateKeys(call)
                     if (call == null) finishAndRemoveTask()
                 }
             }
@@ -107,6 +110,18 @@ class CallActivity : ComponentActivity() {
         }
     }
 
+    // While this screen shows, the ringing notification stays quiet (no banner over it); when the owner
+    // leaves it while the call still rings, the banner comes back with its Answer (IncomingSurfaces).
+    override fun onStart() {
+        super.onStart()
+        controller.onCallScreenVisible(true)
+    }
+
+    override fun onStop() {
+        controller.onCallScreenVisible(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleAnswerExtra(intent)
@@ -121,16 +136,42 @@ class CallActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_ANSWER, false) == true) answerWithMicrophone()
     }
 
-    /** Volume keys while ringing quiet the ringtone and vibration, as in the system phone app. */
+    /**
+     * A volume key while an incoming call rings silences the ring and leaves the call ringing, as in the
+     * system phone app; it changes no volume. Once the call is answered the keys reach the system and change
+     * the call volume ([CallKeys.volumeStream]).
+     *
+     * While Telecom has the call ringing, Android itself takes the key press ("VOLUME key-down while
+     * ringing: Silence ringer!" in `PhoneWindowManager`) and asks Telecom to silence it, which reaches
+     * nothing in an app that rings by itself; only the key release comes here. So both the press (the
+     * test ring, which Telecom does not know) and the release silence.
+     */
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val volumeKey = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
-            keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
-        val ringing = controller.state.value?.isRinging == true || isTestRing
-        if (volumeKey && ringing && graph.ringing.playing.value != null) {
-            graph.ringing.silence()
-            return true
-        }
+        if (CallKeys.isVolumeKey(keyCode) && silenceRing("press")) return true
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (CallKeys.isVolumeKey(keyCode) && silenceRing("release")) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    /** Silences the ringing call; false when no incoming call (or test ring) rings, so the key goes on. */
+    private fun silenceRing(how: String): Boolean {
+        val wasSilenced = graph.ringing.isSilenced
+        if (!graph.ringing.silence()) return false
+        if (!wasSilenced) Log.i(TAG, "Volume key $how while ringing: ring silenced, the call still rings")
+        return true
+    }
+
+    /** The volume keys' stream, and the screen kept on while a call rings ([CallKeys]). */
+    private fun updateKeys(call: CallSession?) {
+        volumeControlStream = CallKeys.volumeStream(call)
+        if (CallKeys.keepsScreenOn(call)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     private fun decline() {
@@ -172,6 +213,7 @@ class CallActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_ANSWER = "dev.n8builds.commshub.extra.ANSWER"
+        private const val TAG = "CallActivity"
         private const val TICK_MS = 1_000L
         private const val MAX_CALL_MS = 4 * 60 * 60 * 1000L
     }

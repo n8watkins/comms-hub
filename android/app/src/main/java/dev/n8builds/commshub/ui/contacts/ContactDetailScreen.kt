@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -65,6 +66,8 @@ fun ContactDetailScreen(
     onToggleBlock: (String) -> Unit,
     onOpenCall: (ContactCall) -> Unit,
     onCallBack: ((String) -> Unit)?,
+    /** Opens a number's person history; null while the server has none. */
+    onOpenPerson: ((String) -> Unit)? = null,
 ) {
     Scaffold(
         topBar = {
@@ -100,7 +103,7 @@ fun ContactDetailScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 24.dp),
             ) {
-                Body(state.contact, blockState, onToggleBlock, onOpenCall, onCallBack)
+                Body(state.contact, blockState, onToggleBlock, onOpenCall, onCallBack, onOpenPerson)
             }
         }
     }
@@ -113,6 +116,7 @@ private fun Body(
     onToggleBlock: (String) -> Unit,
     onOpenCall: (ContactCall) -> Unit,
     onCallBack: ((String) -> Unit)?,
+    onOpenPerson: ((String) -> Unit)?,
 ) {
     val item = contact.item
     Row(
@@ -144,6 +148,12 @@ private fun Body(
                 Text(PhoneNumbers.formatForDisplay(number), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                 if (blocked) {
                     Text(stringResource(R.string.contact_blocked), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                }
+            }
+            if (onOpenPerson != null) {
+                // Everything with this number: its calls and, while texting is on, its texts.
+                IconButton(onClick = { onOpenPerson(number) }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.person_open_history, PhoneNumbers.formatForDisplay(number)))
                 }
             }
             if (onCallBack != null) {

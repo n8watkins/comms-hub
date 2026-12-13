@@ -157,7 +157,7 @@ export async function findTimes(deps: ToolDeps, args: Record<string, unknown>): 
   }
   try {
     const range = searchRange(rules, nowMs, preferred);
-    const busy: Busy[] = [...(await freeBusy(deps.google, rules.calendarId, range.from, range.to, rules.timeZone)), ...(await pendingBusy(deps.db))];
+    const busy: Busy[] = [...(await freeBusy(deps.google, rules.busyCalendarIds, range.from, range.to, rules.timeZone)), ...(await pendingBusy(deps.db))];
     const slots = findSlots(rules, kind, busy, nowMs, preferred, MAX_SLOTS);
     if (slots.length === 0) {
       return reply({ status: "none", say: `I don't see an open time soon. ${rules.ownerFirstName} will get back to you with some options.` });
@@ -198,7 +198,7 @@ async function slotStillOpen(deps: ToolDeps, google: GoogleClient, kind: Meeting
   if (!candidateStarts(rules, kind, day).includes(startMs)) return "invalid";
   const from = startMs - 3_600_000;
   const to = startMs + 3_600_000 + rules.slotMinutes * 60_000;
-  const busy = [...(await freeBusy(google, rules.calendarId, from, to, rules.timeZone)), ...(await pendingBusy(deps.db))];
+  const busy = [...(await freeBusy(google, rules.busyCalendarIds, from, to, rules.timeZone)), ...(await pendingBusy(deps.db))];
   return isOpen(rules, busy, startMs) ? "open" : "taken";
 }
 
@@ -311,7 +311,7 @@ export async function holdTime(deps: ToolDeps, args: Record<string, unknown>): P
         startMs,
         endMs,
       });
-      await setEventId(deps.db, id, eventId);
+      await setEventId(deps.db, id, eventId, rules.calendarId);
     } catch (error) {
       await deleteBooking(deps.db, id);
       throw error;

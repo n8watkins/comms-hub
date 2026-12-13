@@ -26,11 +26,14 @@ export const MAX_SEARCH_LIMIT = 50;
 /** The fewest digits that search the numbers: "55" would match nearly every number. */
 export const MIN_NUMBER_DIGITS = 3;
 
-export type SearchKind = "receptionist" | "voicemail" | "answered" | "missed" | "outgoing" | "blocked";
-export type SearchWhere = "name" | "number" | "summary" | "conversation" | "voicemail";
+/** `text`: a text message (only while TEXTING is on); its `id` is the text's and `number` the conversation's. */
+export type SearchKind = "receptionist" | "voicemail" | "answered" | "missed" | "outgoing" | "blocked" | "text";
+export type SearchWhere = "name" | "number" | "summary" | "conversation" | "voicemail" | "text";
 
 export interface SearchHit {
   id: string;
+  /** Text hits only: the other party's number, which opens the conversation (GET /api/texts/conversations/:number). */
+  number?: string;
   /** The contact's name, else the name the caller gave, else the caller id name, else the formatted number. */
   who: string;
   /** When the call started (UTC ISO-8601). */
@@ -76,7 +79,7 @@ const asciiLower = (s: string): string => s.replace(/[A-Z]/g, (c) => String.from
 const EMAIL = /[^\s@<>()[\],;:"']+@[^\s@<>()[\],;:"']+\.[^\s@<>()[\],;:"']+/g;
 
 /** Flat text for a snippet: one line, links and email addresses hidden. */
-function flat(value: string | null | undefined): string {
+export function flat(value: string | null | undefined): string {
   return clean(value ?? "", 4000).replace(EMAIL, "[email hidden]");
 }
 
@@ -177,12 +180,37 @@ interface ConversationLine {
   content: string;
 }
 
+/**
+ * One row a search found, with the position it sorts by (newest first by `key`, then `id`); `hit` is null
+ * when the row matched in SQL but no snippet could be cut. Another source (the texts) returns the same shape
+ * so both merge into one page under one cursor.
+ */
+export interface SearchEntry {
+  key: string;
+  id: string;
+  hit: SearchHit | null;
+}
+
+export type SearchOptions = { query: string; cursor: { receivedAt: string; id: string } | null; limit: number };
+/** Another source of hits: at most `limit + 1` entries after the cursor, newest first. */
+export type ExtraSearch = (db: D1Database, opts: SearchOptions) => Promise<SearchEntry[]>;
+
 /** Looks up `text` and answers one page. The cursor is the one /api/calls uses (decodeCursor). */
-export async function searchCalls(
-  db: D1Database,
-  opts: { query: string; cursor: { receivedAt: string; id: string } | null; limit: number },
-): Promise<SearchPage> {
+export async function searchCalls(db: D1Database, opts: SearchOptions, extra?: ExtraSearch): Promise<SearchPage> {
   const limit = Math.max(1, Math.min(MAX_SEARCH_LIMIT, Math.floor(opts.limit)));
+  const entries = await callEntries(db, { ...opts, limit });
+  if (extra) entries.push(...(await extra(db, { ...opts, limit })));
+  entries.sort((a, b) => (a.key === b.key ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : a.key < b.key ? 1 : -1));
+  const page = entries.slice(0, limit);
+  const last = page[page.length - 1];
+  return {
+    results: page.map((e) => e.hit).filter((h): h is SearchHit => h !== null),
+    nextCursor: entries.length > limit && last ? encodeCursor(last.key, last.id) : null,
+  };
+}
+
+async function callEntries(db: D1Database, opts: SearchOptions): Promise<SearchEntry[]> {
+  const limit = opts.limit;
   const query = opts.query;
   const pattern = likePattern(query);
   const digits = numberDigits(query);
@@ -209,8 +237,8 @@ export async function searchCalls(
     .prepare(`${BASE} WHERE ${where.join(" AND ")} ORDER BY c.received_at DESC, c.call_session_id DESC LIMIT ${limit + 1}`)
     .bind(...binds)
     .all<Row>();
-  const page = results.slice(0, limit);
-  const last = page[page.length - 1];
+  // Every row fetched, the one past the page too: the merge decides where the page ends.
+  const page = results;
 
   // The first conversation line that holds the text, per call of the page.
   const lines = new Map<string, string>();
@@ -227,12 +255,7 @@ export async function searchCalls(
     for (const line of found.results) if (!lines.has(line.call_session_id)) lines.set(line.call_session_id, line.content);
   }
 
-  const hits: SearchHit[] = [];
-  for (const row of page) {
-    const hit = toHit(row, query, digits, lines.get(row.call_session_id) ?? null);
-    if (hit) hits.push(hit);
-  }
-  return { results: hits, nextCursor: results.length > limit && last ? encodeCursor(last.received_at, last.call_session_id) : null };
+  return page.map((row) => ({ key: row.received_at, id: row.call_session_id, hit: toHit(row, query, digits, lines.get(row.call_session_id) ?? null) }));
 }
 
 function toHit(row: Row, query: string, digits: string, line: string | null): SearchHit | null {
@@ -266,7 +289,7 @@ function toHit(row: Row, query: string, digits: string, line: string | null): Se
 }
 
 /** GET /api/search?q=&limit=&cursor=. The router has already authenticated the request. */
-export async function handleSearch(request: Request, db: D1Database): Promise<Response> {
+export async function handleSearch(request: Request, db: D1Database, extra?: ExtraSearch): Promise<Response> {
   if (request.method !== "GET") return methodNotAllowed("GET");
   const url = new URL(request.url);
   const parsed = parseQuery(url.searchParams.get("q"));
@@ -286,5 +309,5 @@ export async function handleSearch(request: Request, db: D1Database): Promise<Re
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
     return apiError(400, "bad_limit", `The limit must be a whole number from 1 to ${MAX_SEARCH_LIMIT}.`);
   }
-  return json(200, await searchCalls(db, { query: parsed.text, cursor, limit }));
+  return json(200, await searchCalls(db, { query: parsed.text, cursor, limit }, extra));
 }

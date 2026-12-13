@@ -108,10 +108,10 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0017 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0019 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) and `0017` (`device_tokens.push_token`, `push_sends`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`) and `0019` (`bookings.rescheduled_at`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
@@ -251,21 +251,26 @@ The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, Am
 ### Ringing hours set from the app
 
 The owner sets when calls ring him from the Android app (Settings, Hours), so changing them needs no deploy.
-One row in D1 (`owner_settings`, migration 0016) holds the switch `takeAll` ("the receptionist takes everything until I turn this off") and a weekly schedule: for each weekday, zero to four ring windows.
+One row in D1 (`owner_settings`, migration 0016) holds the switch `takeAll` ("the receptionist takes everything until I turn this off") and a list of named schedules, stored in the `schedule` JSON column as `{"schedules": [...]}`.
+A schedule is `{id, name, days, start, end, enabled}`: `days` are the days it starts on (0 Monday to 6 Sunday), and `enabled` is its own on/off switch.
 Times are minutes after midnight, America/Los_Angeles wall clock, so 9:00 to 17:00 stays 9:00 to 17:00 on the days the clocks change.
-A window includes its start and excludes its end; an end of 1440 means midnight at the end of the day.
+A schedule includes its start and excludes its end; an end of 1440 means midnight at the end of the day.
+A schedule whose end is at or before its start runs past midnight: Friday 22:00 to 02:00 rings from Friday 22:00 to Saturday 02:00 (Sunday runs into Monday).
+Schedules may overlap; the enabled ones add up, and any one of them rings.
 At `call.initiated` the Worker reads the row with one query.
-When `takeAll` is on, or the moment is outside every window of its weekday, the call skips ringing and goes to the receptionist, as it does in quiet hours.
-With a row saved, the schedule replaces `QUIET_START` and `QUIET_END`; an empty week means the owner is never rung.
+When `takeAll` is on, or the moment is outside every enabled schedule, the call skips ringing and goes to the receptionist, as it does in quiet hours.
+With a row saved, the schedules replace `QUIET_START` and `QUIET_END`; no enabled schedule means the owner is never rung.
+A row saved by the first app builds holds seven lists of ring windows instead; it is still read, as one schedule per distinct window, so no data conversion or new migration is needed.
 With no row, the variables decide exactly as before, so deploying this changes nothing until he saves something.
 `RING_MODE` `off` and `DND` `on` always win over the saved hours, and the row is not read at all in those cases.
 When the row cannot be read (for example before migration 0016 is applied), the call is handled by the variables and the Worker logs `ring_hours_read_failed`.
 
 `GET /api/settings/ringing` and `PUT /api/settings/ringing` need the same sign-in as the rest of the owner API.
-`PUT` takes `{takeAll: boolean, days: [...]}` with exactly seven days, Monday first, each a list of `{start, end}` in whole minutes.
-It answers 400 with `bad_settings` and one plain sentence, and changes nothing, when a window is outside the day, does not start before it ends, overlaps another in the same day, or when a day has more than four.
-Both routes answer `{takeAll, days, saved, updatedAt, ringsNow, reason, message}`.
-`saved` is false while nothing is stored; `days` then holds the server's quiet hours as ring windows, as a starting point.
+`PUT` takes `{takeAll: boolean, schedules: [...]}`, at most 28 schedules, each with a unique `id` (letters, digits, `-` or `_`), a name of 1 to 40 characters, at least one day with none repeated, `start` 0 to 1439 and `end` 1 to 1440 in whole minutes, not equal, and `enabled`.
+It answers 400 with `bad_settings` and one plain sentence, and changes nothing, when any of that does not hold.
+For the first app builds it still takes `{takeAll, days: [...]}` (seven days, Monday first, each up to four `{start, end}` windows that do not overlap) and saves it as schedules.
+Both routes answer `{takeAll, schedules, days, saved, updatedAt, ringsNow, reason, message}`, where `days` are the ring windows of each weekday that the enabled schedules add up to.
+`saved` is false while nothing is stored; `schedules` then holds one suggested schedule, "Ring me", every day, from the end of the server's quiet hours to their start.
 `reason` is one of `off`, `dnd`, `take_all`, `in_hours`, `outside_hours`, `quiet_hours` or `open_hours`, and `message` is a sentence the app can show as it is, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
 
 When the owner accepts, the call row gets route `human`, `answered_by` (`app` or `cell`), `app_ring_secs` and `cell_ring_secs`, and the usual final status and length from the caller's `call.hangup`.
@@ -460,6 +465,19 @@ Until the owner connects Google, every part degrades: callers are "unknown", and
    The emails and the call page also show it beside the caller type ("Recruiter · Talent partner · Example Recruiting").
    Both are signed links: GET shows a page, only POST acts, and nothing is ever saved automatically.
 
+### Cancel and reschedule from the app
+
+The owner can cancel a confirmed meeting or move it to another time from the Meetings tab.
+Both are owner API routes behind the same sign-in as Confirm and Decline (`cancelBooking` and `rescheduleBooking` in `src/google/bookings.ts`).
+Neither one contacts the caller or the guest: Google is asked with `sendUpdates=none`, and no email, text or call goes out.
+The answer carries `callerNotice`, "The caller is not told automatically. Call them back to let them know.", which the app shows with a Call back button.
+The summary email is not sent again, and the owner gets no email from these routes.
+Cancel deletes the calendar event (an event that is already gone counts as deleted) and then marks the booking `cancelled`, so a retry after a Google failure finishes the job.
+Reschedule keeps the meeting's length, needs a start in the future, and refuses a time that overlaps another pending, confirming or confirmed booking (back to back is fine, and the buffer the assistant keeps is not applied to a time the owner picks).
+It claims the new time with one `UPDATE` that also checks for a clash, then moves the event, and puts the old time back if Google refuses.
+It does not look at the rest of the owner's Google calendar, only at the Hub's own bookings.
+Asking for the time the meeting already has answers 200 and does nothing.
+
 ### What the assistant is given, and what it is not
 
 Caller ID can be faked and an AI can be talked around, so the limits live in the Worker, not in the assistant's instructions.
@@ -504,8 +522,46 @@ They are step 11 of the deploy order below.
 12. On the computer run `pass-env set comms-hub/GOOGLE_REFRESH_TOKEN` and paste it, uncomment its line in `../.env.pass`, then `cd worker && pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN`.
 13. In Google Contacts make the three labels if they do not exist: Personal, N8 Builds, TechForPros (the names are the `LABEL_` vars).
 
+### Which calendars the receptionist uses
+
+Two settings, both optional secrets, because a calendar id is an account identifier and this repository is public.
+Without them nothing changes: bookings go to `primary` and only `primary` is checked.
+
+- `GOOGLE_CALENDAR_ID` is the calendar the receptionist writes to: holds, confirmed meetings, moves and deletes.
+  It is always counted as busy too, even when it is not in the list below.
+- `GOOGLE_BUSY_CALENDAR_IDS` is a comma-separated list of calendar ids whose busy times all count when times are offered and when a hold is made.
+  Google answers all of them in one free/busy request, at most 50 calendars in one request (`calendarExpansionMax`), and the Worker refuses to offer times for a longer list.
+
+If any listed calendar cannot be read (not found, no access), no times are offered, the same as when free/busy fails today.
+The log line `find_times_failed` or `hold_time_failed` says which position failed, never the id.
+Position 1 is the events calendar, positions 2 and up are the listed ones in order.
+A booking remembers the calendar its event is on (`bookings.calendar_id`), so changing `GOOGLE_CALENDAR_ID` later never strands an existing booking.
+A booking made before migration 0020 is treated as being on `primary`.
+`/health/deep` reports `busy_calendars`, a count only.
+
+To set them:
+
+1. In Google Calendar, open the business calendar's settings and copy its calendar id from "Integrate calendar".
+2. Run `pass-env set comms-hub/GOOGLE_CALENDAR_ID` and paste the id.
+3. Run `pass-env set comms-hub/GOOGLE_BUSY_CALENDAR_IDS` and paste the ids separated by commas, the business calendar and the personal ones.
+4. Uncomment both lines in `../.env.pass` and check with `pass-env check`.
+5. Run `pass-env run -- node scripts/check-google-connection.mjs`: it says how many calendars answered free/busy and whether the events calendar accepts a write.
+6. Deploy with `pass-env run -- node scripts/worker-deploy-with-secrets.mjs`, which sends both, after migration 0020 is applied.
+
 If a token is revoked or expires, `find_times` says the owner will get back to the caller, and the log shows `invalid_grant`.
 Open a new connect link to get a new token.
+
+### If saving a contact says "needs contacts write permission"
+
+The Worker asks Google for the full `https://www.googleapis.com/auth/contacts` scope, which includes writing.
+`POST /api/contacts` answers 403 `needs_contacts_write` only when the stored refresh token was granted less (for example a read-only contacts scope from an earlier consent).
+To grant it, the owner does these steps; the Worker never changes its own scopes:
+
+1. In the Google Cloud console, under "Data access", check that `https://www.googleapis.com/auth/contacts` (not `contacts.readonly`) is listed.
+2. Open https://myaccount.google.com/connections, find the Comms Hub app, and remove its access.
+3. Make a new connect link (step 10 above) and open it on a computer.
+   On the consent screen leave the contacts box ticked ("See, edit, download, and permanently delete your contacts").
+4. Store the new refresh token as `GOOGLE_REFRESH_TOKEN` (step 12 above) and deploy.
 
 ### What the assistant is configured with
 
@@ -740,6 +796,7 @@ For everything else the owner had only email, so the Worker also tells his phone
 | The receptionist's summary of a call where the caller spoke arrives, and the owner has not opened the call yet | `handleInsightRoute` in `src/index.ts`, after `handleInsight` | `message` with `call_id` |
 | The same moment, for each meeting hold of that call still waiting for his OK (the summary email is where its Confirm and Decline live today) | the same | `meeting_hold` with `call_id` and `booking_id` |
 | A voicemail of two seconds or more is saved | `onRecordingSaved` in `src/events.ts`, beside `emailVoicemail` | `voicemail` with `call_id` |
+| A text arrives, while `TEXTING` is on, from a number that is not blocked | `storeIncoming` in `src/texting/webhook.ts` | `text` with `text_id` (claimed as `text:<id>`) |
 
 "The caller spoke" is the Messages rule of `GET /api/calls?filter=messages` (a transcript line from the caller), so a silent call notifies nothing.
 The phone is told whatever `CALL_EMAILS` says: the daily list replaces the emails, not the notifications.
@@ -782,6 +839,126 @@ These change live systems, so the owner runs them.
 5. Check `/health/deep`: `ok` true with `migrations` and `push_config` true.
 6. Install the app build from the same pull request and open it once, so it registers its id.
 
+## Texting (built, switched off)
+
+Texting (SMS) on the business number is built and tested on the server, and switched off.
+The owner asked for it on 2026-12-13: build it out completely, keep it disabled in the code and hidden in the apps, and let him see his whole history with a person, calls and texts together.
+
+### What exists
+
+- `POST /telnyx/messaging`, the messaging profile's webhook, signed and checked exactly like the call webhooks (`src/texting/webhook.ts`).
+- Incoming texts stored in D1 (`text_messages`, migration 0021), once each: Telnyx's message id is unique, so a redelivered webhook changes nothing.
+- Delivery statuses (`message.sent`, `message.finalized`) stored on the outgoing text, the newest status kept even when events arrive out of order.
+- Picture messages (MMS): only how many pictures came and their types are stored, never the pictures; the API shows "Picture message" where the words would be.
+- Opt-outs: a STOP-type keyword records the number in `text_opt_outs`, START clears it, and the Worker then refuses to text that number.
+- Sending from the owner's apps: `POST /api/texts`, owner only, with guard rails (below).
+- Reading: conversations, one conversation, read marks, the unread count in `GET /api/counts`, texts in `GET /api/search`.
+- `GET /api/people/<number>/history`: one feed of calls and texts with one person.
+- A phone notification for each incoming text (type `text`, ids only), claimed once like the others.
+- `scripts/telnyx-setup-texting.mjs`: reports, and on request sets up, the Telnyx side.
+- The API contract for the Android app: `../docs/texting-api.md`.
+
+Nothing sends a text on its own: the receptionist has no texting tool, and no job, schedule or email ever sends one.
+No email is sent for a text.
+
+### The switch
+
+`TEXTING` in `wrangler.jsonc`, `off` today; anything but `on` is off.
+While it is off:
+
+- `POST /telnyx/messaging` checks the signature, then answers 200 `texting_off` and stores nothing (no text, no opt-out, no push).
+- Every `/api/texts/**` route answers 404 `texting_off`, so nothing can send.
+- `GET /api/status` says `texting: false`; the apps hide every texting screen and button on that.
+- `GET /api/counts` says `texts: 0`, search finds no texts, and the person history holds calls only (`texting: false`).
+- No texting table is read anywhere, so the Worker runs without migration 0021, and `/health/deep` checks 0021 only while texting is on.
+
+### Receiving
+
+Telnyx's payloads, as documented on [Receiving webhooks](https://developers.telnyx.com/docs/messaging/messages/receiving-webhooks) (checked 2026-12-13):
+
+- `message.received`: `data.payload` has `id`, `direction` `inbound`, `type` `SMS` or `MMS`, `text`, `parts`, `from.phone_number`, `to[].phone_number`, `media[]` (`url`, `content_type`, `size`, `sha256`; the links expire after 30 days), `received_at`, and on a keyword `autoresponse_type`.
+- `message.sent` and `message.finalized`: the outgoing text with `to[0].status` (`queued`, `sending`, `sent`, `delivered`, `sending_failed`, `delivery_failed`, `delivery_unconfirmed`) and `errors[]` (`code`, `title`, `detail`).
+- Telnyx retries a failed delivery at most twice per address and may send an event twice or out of order, so the Worker stores by message id and orders statuses by rank and `occurred_at`.
+- A 5xx answer (D1 failed) makes Telnyx try again; a payload that is not an event gets 400.
+
+A text to another number on the same profile is ignored (`not_ours`).
+A text from a number on the block list is kept for the record, marked read, and sends no push.
+A status for an outgoing text the Worker did not send (from the portal, or a send whose answer was lost) is stored as an outgoing text when it came from the business number.
+
+### Opt-outs
+
+Telnyx handles STOP itself at the messaging profile level ([Advanced opt-in/out](https://developers.telnyx.com/docs/messaging/messages/advanced-opt-in-out)):
+its default opt-out keywords (STOP, STOPALL, STOP ALL, UNSUBSCRIBE, CANCEL, END, QUIT, REVOKE, OPT OUT, OPTOUT, OPT-OUT) create a block rule for the sender on the whole profile, START and UNSTOP remove it, and a send to a blocked number fails with error 40300 "Blocked due to STOP message".
+The incoming keyword still reaches the webhook, with `autoresponse_type`.
+The Worker keeps its own list as well: the same keywords, as the whole text in any case (so "please stop calling" is not an opt-out), record the number in `text_opt_outs`, START and UNSTOP clear it, and a 40300 from Telnyx records it too.
+The keyword takes effect in the same transaction that stores the text, so a late redelivery of an old STOP cannot undo a later START.
+Sending to an opted-out number is refused with 403 `opted_out` before Telnyx is asked.
+
+### Sending and its guard rails
+
+`POST /api/texts {to, text}` with an `Idempotency-Key` header, behind the same sign-in as every owner route (`src/texting/send.ts`), checked in this order:
+
+1. The messaging profile (`TELNYX_MESSAGING_PROFILE_ID`) and `BUSINESS_NUMBER` are set; otherwise 503 `texting_not_set_up`.
+2. US and Canada only, with the outgoing-call rules (`classifyDestination` in `src/outbound.ts`): no emergency, service, premium, Caribbean, US territory or international numbers (400 `number_not_allowed`).
+3. At most 4 SMS parts: 612 plain characters, or 268 when the text holds an emoji or another character outside the GSM-7 alphabet (400 `text_too_long`).
+4. Not on the block list (403 `number_blocked`) and not opted out (403 `opted_out`).
+5. At most `TEXT_DAILY_CAP` (50) texts in any 24 hours and `TEXT_HOURLY_PER_NUMBER_CAP` (10) to one number in any hour (429 `daily_cap_reached`, `number_cap_reached`), checked in the same SQL statement that claims the send, so two sends at once cannot both slip under.
+
+Once only: the client's key is stored on the text (unique) with a hash of the request, and passed to Telnyx as its own `Idempotency-Key` ([Send a message](https://developers.telnyx.com/api-reference/messages/send-a-message), kept 24 hours).
+The same key again answers the same text (200, `replayed: true`); the same key for different words is 422 `idempotency_key_reused`.
+When Telnyx's answer is lost (timeout, 5xx, 429), the text stays `sending` and the answer is 502 `send_unconfirmed`; a retry with the same key asks Telnyx again, and Telnyx replays its first answer instead of sending twice.
+A retry more than 23 hours later is refused (the text is marked failed) because Telnyx no longer remembers the key.
+A send Telnyx refuses is stored as failed with Telnyx's code and reason (502 `telnyx_refused`).
+The setup script also sets a daily spending cap of 2 USD on the messaging profile, so Telnyx refuses past that whatever the Worker does.
+
+### Turning it on (the owner, in this order)
+
+These cost money or change the live line, so the owner does each one.
+
+1. Carrier registration, for a sole proprietor ([Sole proprietor 10DLC](https://developers.telnyx.com/docs/messaging/10dlc/sole-proprietor), [guide](https://support.telnyx.com/en/articles/13545282-guide-to-sole-proprietor-10dlc-brand-and-campaign-registration)).
+   US carriers block texts from an unregistered business number.
+   In the Telnyx portal (Messaging, Compliance): create a brand of type Sole Proprietor with his own name, address, email and mobile number.
+   Telnyx texts a PIN to that mobile; entering it verifies the brand (the brand fee is charged then).
+   Create the one campaign a sole proprietor may have, use case `SOLE_PROPRIETOR`, with a description, how people opt in (they text the number first, or ask on a call), a HELP reply, a STOP reply and two sample messages.
+   Assign the business number to the campaign (a sole proprietor campaign takes exactly one number).
+   Sole proprietor campaigns are usually approved at once; check that the campaign is `ACTIVE`.
+2. Deploy this code first if it is not live yet (texting stays off), then run the setup script, read-only, and read what it reports: `pass-env run -- node scripts/telnyx-setup-texting.mjs`.
+3. Run it with `apply https://comms-hub-calls.n8builds.workers.dev`: it creates the profile "Comms Hub texting" (US and Canada, webhook `/telnyx/messaging`, API version 2, 2 USD a day) and attaches the business number.
+4. Store the profile id: add `TELNYX_MESSAGING_PROFILE_ID=comms-hub/TELNYX_MESSAGING_PROFILE_ID` to `../.env.pass`, then `pass-env run -- node scripts/telnyx-setup-texting.mjs profile-id | pass-env set comms-hub/TELNYX_MESSAGING_PROFILE_ID`.
+5. Set `TEXTING` to `on` in `wrangler.jsonc` (and the caps, if 50 a day and 10 an hour per number do not suit), in a pull request.
+6. Apply migration 0021: `npx wrangler d1 migrations apply comms-hub-calls --remote`.
+7. Deploy with the secrets (step 8 of "Deploy the whole batch"); the script sends `TELNYX_MESSAGING_PROFILE_ID` once it is in pass.
+8. Check `/health/deep` (`migrations` true), `GET /api/status` (`texting: true`), then text the number from a phone and answer from the app.
+
+To switch it off again, set `TEXTING` back to `off` and deploy; the stored texts stay, unseen, until it is on again.
+
+### What it costs
+
+Telnyx's list prices ([SMS pricing](https://telnyx.com/pricing/messaging), page dated 2026-08-10), per message part, US:
+
+| | Telnyx | Carrier fee |
+| --- | --- | --- |
+| Outgoing SMS (10DLC) | 0.004 USD | AT&T 0.0035, T-Mobile 0.0045, Verizon 0.005, U.S. Cellular 0.005, others none |
+| Incoming SMS | 0.004 USD | AT&T 0.0035, T-Mobile 0.0025, Verizon and others none |
+| Incoming MMS | 0.005 USD | AT&T 0.009, T-Mobile 0.01, others none |
+| Outgoing MMS (not built) | 0.015 USD | AT&T 0.009, T-Mobile 0.01, Verizon 0.007, U.S. Cellular 0.01 |
+
+Sole proprietor registration ([10DLC fees](https://support.telnyx.com/en/articles/5634625-10dlc-fees-and-charges), [sole proprietor docs](https://developers.telnyx.com/docs/messaging/10dlc/sole-proprietor)): the brand 4.50 USD once (one Telnyx page says 4.00), campaign vetting 15 USD per submission, and 2 USD a month for the campaign.
+These are carrier fees Telnyx passes on and may change; the portal shows the price before each step.
+The number itself is already paid for (calls); the pricing page lists no extra monthly fee for texting on it.
+As an example, 100 texts out and 100 in a month, one part each, cost about 0.85 + 0.70 = 1.55 USD, plus the 2 USD campaign fee.
+Canadian rates are not on the pricing page.
+
+### Not proven yet
+
+- Nothing has run against the live Telnyx account: no profile exists, no number is attached, no text was sent or received. The payloads are from Telnyx's documentation, and the tests use them.
+- The 10DLC list endpoints and field names the setup script reads (`/10dlc/brand`, `/10dlc/campaign`, `/10dlc/phone_number_campaigns`) are from the documentation; the script reports "not shown by the API" when they answer differently.
+- Whether Telnyx's own HELP reply is set up by the campaign's HELP message or needs an auto-response on the profile (`/messaging_profiles/<id>/autoresp_configs`); carriers expect a HELP reply.
+- Whether a status webhook can arrive before Telnyx's answer to the send (the Worker merges the two if it does; tested with a fake).
+- Telnyx's `Idempotency-Key` on `POST /v2/messages`, replaying the first answer, is from the API reference, not observed.
+- Texting Canadian numbers from a US 10DLC number, and its price.
+- The Android app's texting screens (a later lane) and the Hub (no texting there yet).
+
 ## Routes
 
 | Route | Purpose |
@@ -796,6 +973,7 @@ These change live systems, so the owner runs them.
 | `POST /telnyx/events` | The Call Control application's webhook. Every call event arrives here. Signed by Telnyx. |
 | `POST /telnyx/outbound` | The app connection's webhook: the parked calls the owner places, and the far legs the Worker dials for them. Signed by Telnyx. See "Outgoing calls". |
 | `POST /telnyx/insight` | The insight group's webhook. Stores the summary and emails it once. Signed by Telnyx. |
+| `POST /telnyx/messaging` | The messaging profile's webhook: incoming texts and delivery statuses. Signed by Telnyx. While `TEXTING` is off it answers 200 `texting_off` and stores nothing. See "Texting (built, switched off)". |
 | `POST /telnyx/variables` | The assistant's dynamic variables webhook (the caller card). Always 200. Signed by Telnyx. |
 | `POST /telnyx/tools/find-times` | Webhook tool `find_times`. Signed by Telnyx. |
 | `POST /telnyx/tools/hold-time` | Webhook tool `hold_time`. Signed by Telnyx. |
@@ -887,9 +1065,10 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/blocked` | `{blocked: [{number, note, createdAt, lastCallAt, calls}]}`. |
 | `POST /api/blocked` | Body `{number, note?}`. 201 when added, 200 when it was already blocked. The number may be typed as people write it; it is stored as E.164. |
 | `DELETE /api/blocked/<E.164, URL-encoded>` | 204, or 404 when it was not blocked. |
-| `GET /api/search?q=&limit=&cursor=` | `{results: [{id, who, when, kind, matched, snippet: {text, start, end}}], nextCursor}`: one search across the calls, newest first, 20 per page by default (1 to 50). `q` is 2 to 100 characters (400 `query_too_short`, `query_too_long` or `bad_query` otherwise), `cursor` is the one `/api/calls` uses. It looks in the contact's name and organization, the name the caller gave, the caller id name, the caller's number (typed in any format, from 3 digits, for a query made only of digits and `+ - ( ) .`), the receptionist's summary (gist, wants, role, next step), the conversation lines (caller and receptionist) and the voicemail's words once they are ready. `matched` is where the first match was, in this order: `name`, `number`, `summary`, `conversation`, `voicemail`. `kind` is `receptionist`, `voicemail`, `answered`, `missed`, `outgoing` or `blocked`. `snippet.start` and `snippet.end` are character offsets into `snippet.text` (end exclusive); the text is plain, never HTML. `%` and `_` are plain text. Matching is `LIKE`, so it ignores case for A to Z only. No email address is sent: no email column is read, and an address in a conversation shows as `[email hidden]`. Read-only. |
+| `GET /api/search?q=&limit=&cursor=` | `{results: [{id, who, when, kind, matched, snippet: {text, start, end}}], nextCursor}`: one search across the calls, newest first, 20 per page by default (1 to 50). `q` is 2 to 100 characters (400 `query_too_short`, `query_too_long` or `bad_query` otherwise), `cursor` is the one `/api/calls` uses. It looks in the contact's name and organization, the name the caller gave, the caller id name, the caller's number (typed in any format, from 3 digits, for a query made only of digits and `+ - ( ) .`), the receptionist's summary (gist, wants, role, next step), the conversation lines (caller and receptionist) and the voicemail's words once they are ready. `matched` is where the first match was, in this order: `name`, `number`, `summary`, `conversation`, `voicemail`. `kind` is `receptionist`, `voicemail`, `answered`, `missed`, `outgoing` or `blocked`. While `TEXTING` is on, texts are searched too: a text hit has `kind` and `matched` both `text`, `id` the text's id and `number` the conversation's number, merged with the calls under the same cursor. `snippet.start` and `snippet.end` are character offsets into `snippet.text` (end exclusive); the text is plain, never HTML. `%` and `_` are plain text. Matching is `LIKE`, so it ignores case for A to Z only. No email address is sent: no email column is read, and an address in a conversation shows as `[email hidden]`. Read-only. |
 | `GET /api/contacts?q=&limit=` | `{contacts: [{id, name, organization, personal, numbers}], total}`: the owner's Google contacts from `contacts_cache`, one entry per person with all their numbers (E.164), sorted by name. `q` matches the name, organization or number (wildcards are plain text); `limit` is 1 to 1000 (default 500), and `total` counts all matches. `id` is the Google resource name without `people/`. The email address is never sent. Read-only; used by the Android app. |
 | `GET /api/contacts/<id>` | `{contact: {id, name, organization, personal, numbers, blockedNumbers, recentCalls: [{id, startedAt, kind, durationSecs}]}}`: `blockedNumbers` are the contact's numbers on the block list now, `recentCalls` the latest 10 calls from any of the numbers. 404 for an unknown id. |
+| `POST /api/contacts` | Body `{name, number, company?}`: saves a new contact to Google Contacts (label from `LABEL_N8BUILDS`) and puts it in `contacts_cache` at once, so the next call list shows the name. The name is required (up to 100 characters, no links), the number must be E.164 exactly (`+15555550100`), the company is optional (up to 100). Answers 201 `{contact: {name, organization, personal}, created: true}`, or 200 with `created: false` and the existing contact when the number already belongs to one (nothing is sent to Google). 400 `bad_name`, `bad_number`, `bad_company` or `bad_body`; 503 `google_not_connected`; 403 `needs_contacts_write` when Google refuses because the stored token has no contacts write permission (nothing is saved); 502 `google_refused` for any other Google refusal. Used by the Android app, "Save as contact". |
 | `GET /api/status` | `{status: LineStatus}`. Read-only. |
 | `GET /api/settings/ringing`, `PUT /api/settings/ringing` | The owner's ringing hours (see "Ringing hours set from the app"). |
 | `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |
@@ -901,13 +1080,17 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `POST /api/calls/<id>/contact` | Saves the call's "Save contact" (or "Add this email") suggestion to Google, as the email's link does. 200 `{contact: {name, organization, personal}}`, also when it was saved before. 409 `no_suggestion` or `in_progress`, 503 `google_not_connected`, 502 `google_refused`. |
 | `GET /api/bookings?upcoming=1` | `{bookings: Booking[]}`: holds waiting for a decision and confirmed meetings still to come, soonest first. Interview requests are left out. 400 without `upcoming=1`. |
 | `POST /api/bookings/<id>/confirm`, `/decline` | 200 `{booking}`, also when the same decision was made before. The same steps as the email's Confirm and Decline links (`decideBooking` in `src/google/bookings.ts`). 404 `no_booking`, 409 `already_decided` or `cannot_confirm`, 503 `google_not_connected`, 502 `google_refused` or `hold_not_deleted` (declined, but the hold is still on the calendar). |
+| `POST /api/bookings/<id>/cancel` | Cancels a confirmed meeting that has not ended: the calendar event is deleted with `sendUpdates=none` and the booking becomes `cancelled`. 200 `{booking, callerNotice}`, also when it was cancelled before (Google is not asked again). 404 `no_booking`, 409 `not_confirmed` (a hold is declined, not cancelled) or `meeting_over`, 503 `google_not_connected`, 502 `google_refused` (nothing changed, retry). See "Cancel and reschedule from the app". |
+| `POST /api/bookings/<id>/reschedule` | Body `{startsAt}`, an ISO 8601 time with `Z` or an offset. Moves a confirmed meeting that has not ended to that start, with the same length. 200 `{booking, callerNotice}`, also for a repeat of the same request. 400 `bad_body`, `bad_time` or `time_in_past`; 404 `no_booking`; 409 `not_confirmed`, `meeting_over`, `time_taken` (another held or confirmed meeting overlaps), `changed_meanwhile` or `event_missing`; 503 `google_not_connected`; 502 `google_refused` (the old time is put back). |
 | `GET /api/voicemail-list` | `{numbers: [{number, note, createdAt, lastCallAt, calls}]}`: numbers sent straight to voicemail. |
 | `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
 | `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
 | `GET /api/app/latest` | The newest Android app build: `{versionCode, versionName, sizeBytes, sha256, notes, publishedAt}`, or 404 `{"error": "no_build"}` when none is published. See "App builds". |
 | `PUT /api/push/token` | Body `{token}`: this phone's Firebase Cloud Messaging id, for phone notifications. 204. Device session only (403 `device_required` for the browser); 400 `bad_token`. The same id on another device row moves to this one. See "Phone notifications". |
 | `DELETE /api/push/token` | 204. This phone gets no more notifications; its session stays. |
-| `GET /api/counts` | `{counts: {messages, meetings}}`: Messages not opened yet (receptionist calls where the caller spoke and recorded voicemails, as `filter=messages`, with `seen` false) and holds waiting for the owner's decision. Read-only; the app's tab badges. |
+| `GET /api/counts` | `{counts: {messages, meetings, texts}}`: Messages not opened yet (receptionist calls where the caller spoke and recorded voicemails, as `filter=messages`, with `seen` false), holds waiting for the owner's decision, and incoming texts not opened yet (always 0 while `TEXTING` is off). Read-only; the app's tab badges. |
+| `POST /api/texts`, `GET /api/texts/<id>`, `GET /api/texts/conversations`, `GET /api/texts/conversations/<number>`, `POST /api/texts/conversations/<number>/read` | Texting. Every one answers 404 `texting_off` while `TEXTING` is off. See "Texting (built, switched off)" and `../docs/texting-api.md`. |
+| `GET /api/people/<number>/history?cursor=&limit=` | One feed of everything with one person, newest first: their calls always, their texts while `TEXTING` is on. See `../docs/texting-api.md`. |
 | `GET`, `HEAD /api/app/download/<versionCode>` | The APK from R2 (`application/vnd.android.package-archive`, `Content-Length`, `Content-Disposition: attachment; filename="comms-hub-<versionName>.apk"`), with range requests. 404 for an unknown version. |
 
 The search (`src/api/search.ts`) uses `LIKE` with escaped wildcards, not SQLite FTS5, on purpose.
@@ -920,12 +1103,12 @@ The cursor is opaque; it encodes the last row's time and id, so pages never repe
 
 A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed`, `blocked` or `outgoing`), `direction` (`incoming` or `outgoing`), `to` (the number called, on an outgoing call), `outgoingResult` (the outcome of an outgoing call, or null), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`), `recordingSecs`, `contact` (the Google contact for the number from `contacts_cache`, `{name, organization, personal}`, or null), `booking` (the meeting the assistant proposed or held on the call, matched by call control id, or null), `seen` (false until the owner opens the call; a call he answered himself is seen), `callerAttestation` (`A`, `B`, `C` or null) with `callerAttestationValidated`, and `voicemailTranscript` (the voicemail's words, or null).
 A `CallDetail` adds `to`, `answeredAt`, `screening`, `endedBy`, `summary` (`{gist, nextStep, facts: [{label, value}], missing, blockFirst, spokenLanguage}` or null; a callback number and email the caller gave come first in `facts`; `spokenLanguage` is the caller's language when it was not English, such as `"Spanish"`, and the summary is then a translation, otherwise null), `transcript` (`[{role: "assistant" | "caller" | "other", text, at}]`, without system and tool messages), `blocked` (whether the number is blocked now) and `contactSuggestion` (`{kind: "new" | "email", name, organization, hasEmail, status: "open" | "done"}` or null: the suggestion made for the number within three hours after the call, since a suggestion stores the number, not the call).
-A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
+A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired`, `cancelled` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
 The guest's and the caller's email addresses never leave the server.
 Every text field is the caller's or a model's words, cleaned as in the emails; clients must show it as text, never as HTML.
 When a detail is opened for a call whose recording copy failed, the copy is retried in the background, as the call page does.
 
-`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting, and `ownHours`, true once the owner saved his own hours, which then replace the quiet hours), `calling.configured`, and `google`: `connected` (the three Google secrets are set), `contacts` (`{count, refreshedAt}` from the contacts cache, or null before the first refresh), `calendar` (`{name}`, where holds go) and `meetings` (`{timeZone, days, callWindow, inPersonWindow, holdExpiryHours}`, the meeting rules). Nothing in it asks Google.
+`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting, and `ownHours`, true once the owner saved his own hours, which then replace the quiet hours), `calling.configured`, and `google`: `connected` (the three Google secrets are set), `contacts` (`{count, refreshedAt}` from the contacts cache, or null before the first refresh), `calendar` (`{name}`, where holds go) and `meetings` (`{timeZone, days, callWindow, inPersonWindow, holdExpiryHours}`, the meeting rules), and `texting` (true only while `TEXTING` is `on`; clients hide every texting screen and button while it is false). Nothing in it asks Google.
 
 ### How the Android app should use it
 
@@ -1172,6 +1355,10 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0015_balance_checks.sql` | Adds `balance_checks` (one row per Los Angeles day: the claim, the balance read in cents, a fixed error word) and `balance_alerts` (one row per low-balance period, so the owner is emailed once per period). |
 | `0016_owner_settings.sql` | Adds `owner_settings` (at most one row: the "receptionist takes everything" switch and the weekly ring schedule as JSON, set from the Android app). |
 | `0017_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
+| `0021_texting.sql` | Adds `text_messages` (one row per text, both directions, Telnyx's message id unique) and `text_opt_outs` (numbers that texted STOP). Apply it only when texting is switched on; nothing reads these tables while `TEXTING` is off, and `/health/deep` checks them only while it is on. 0018 to 0020 belong to other branches. |
+
+| `0019_booking_cancelled.sql` | Widens `bookings.status` to take `cancelled` (the table is rebuilt, every row kept) and adds `bookings.rescheduled_at` (when the owner last moved a confirmed meeting from the app). Number 0018 belongs to another branch, so the numbers rise with a gap until it lands. |
+| `0020_booking_calendar.sql` | Adds `bookings.calendar_id` (the calendar the booking's event is on; null for bookings made before, which the Worker treats as `primary`). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -1195,6 +1382,9 @@ A missing or unusable value falls back to its default and is logged.
 | `RING_APP_SECS`, `RING_CELL_SECS` | `15`, `20` | How long each phone rings, 5 to 45. Keep the cell shorter than its carrier's voicemail delay. |
 | `QUIET_START`, `QUIET_END` | `21:00`, `08:00` | No ringing in this window, America/Los_Angeles, 24-hour. Equal values mean never quiet. |
 | `DND` | `off` | `on` skips ringing always. |
+| `TEXTING` | `off` | The one switch for texting. Anything but `on` is off. See "Texting (built, switched off)". |
+| `TEXT_DAILY_CAP` | `50` | Outgoing texts in any 24 hours, in total (1 to 1000). |
+| `TEXT_HOURLY_PER_NUMBER_CAP` | `10` | Outgoing texts to one number in any hour (1 to 1000). |
 | `CELL_CALLER_ID` | `caller` | `caller` shows the caller's number on the cell, `line` the professional number. |
 | `RING_PROMPT_VOICE` | empty | The prompt's voice; empty means the receptionist's voice. |
 | `LABEL_PERSONAL`, `LABEL_N8BUILDS`, `LABEL_TECHFORPROS` | `Personal`, `N8 Builds`, `TechForPros` | Google contact labels. Personal contacts are `is_personal`; Save contact uses the N8 Builds label. |
@@ -1208,7 +1398,7 @@ A missing or unusable value falls back to its default and is logged.
 | `MEETING_EARLIEST_DAYS_AHEAD`, `MEETING_HORIZON_DAYS` | `1`, `14` | The earliest day offered (1 is tomorrow) and how far ahead anything may be offered or held. |
 | `FIND_TIMES_MAX_PER_CALL`, `HOLD_MAX_PER_CALL`, `HOLD_MAX_PER_NUMBER`, `HOLD_MAX_PENDING` | `2`, `1`, `2`, `5` | The tool limits. |
 | `HOLD_EXPIRY_HOURS` | `24` | A hold nobody decided on is deleted after this. |
-| `GOOGLE_CALENDAR_ID` | `primary` | |
+| `GOOGLE_CALENDAR_ID` | `primary` | The calendar bookings are written to. May be set as a secret instead, which replaces this value; see "Which calendars the receptionist uses". |
 | `BACKUP_TIME` | `03:00` | When the nightly backup is written, America/Los_Angeles, 24-hour. |
 | `BACKUP_KEEP_COPIES` | `14` | How many daily copies are kept, 1 to 90. |
 | `BACKUP_ALERT_AFTER_DAYS` | `2` | Failed days in a row before the owner gets one email, 1 to 30. |
@@ -1244,6 +1434,7 @@ Worker secrets, never committed; names only in `../.env.pass`, values in pass.
 | `GOOGLE_ANDROID_CLIENT_ID` | no | The Google OAuth client of type "Android" for package `dev.n8builds.commshub` and the signing certificate; its id is the token's `azp`. |
 | `BUSINESS_NUMBER` | no | The professional number in E.164 (`+1...`), shown on the app's outgoing calls. Never in the repository. |
 | `FCM_SERVICE_ACCOUNT` | no | The Firebase service account key (the whole JSON file, on one line) that may send FCM messages for the app's Firebase project. Without it, no phone notifications are sent and `/health/deep` shows `push_config: false`. See "Phone notifications". |
+| `TELNYX_MESSAGING_PROFILE_ID` | no | The Telnyx messaging profile texts are sent with (`scripts/telnyx-setup-texting.mjs profile-id` pipes it into pass). Without it, or without `BUSINESS_NUMBER`, `POST /api/texts` answers 503 `texting_not_set_up`. See "Texting (built, switched off)". |
 
 The required ones are listed in `wrangler.jsonc` under `secrets.required`, so a deploy fails while one is missing on the Worker.
 The optional ones are declared once in `src/optional-secrets.d.ts` and switch a feature on when set.

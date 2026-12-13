@@ -284,6 +284,15 @@ class CallController(
 
     // region Telnyx
 
+    /**
+     * Debug builds only (`DebugIncomingCallReceiver` in `app/src/debug`): rings as if an invite had
+     * come over the socket, with no Telnyx call behind it, so the incoming-call screens can be tried on
+     * an emulator without the live server. Answering such a call cannot connect.
+     */
+    internal fun simulateSocketInvite(callerName: String?, callerNumber: String?) {
+        onSessionEvent(SessionEvent.Invite(UUID.randomUUID(), callerName, callerNumber))
+    }
+
     private fun onSessionEvent(event: SessionEvent) {
         val call = _state.value
         when (event) {

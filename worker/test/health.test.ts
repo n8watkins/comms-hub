@@ -29,6 +29,15 @@ describe("GET /health/deep", () => {
     for (const secret of ["test-api-key", "assistant-test-0000", "owner@example.test", TEST_HEALTH_TOKEN]) expect(text).not.toContain(secret);
   });
 
+  it("reports how many calendars count as busy, as a count and never an id", async () => {
+    const one = await deep(TEST_HEALTH_TOKEN);
+    expect((await one.json<{ busy_calendars: number }>()).busy_calendars).toBe(1);
+    const many = await deep(TEST_HEALTH_TOKEN, { ...testEnv, GOOGLE_CALENDAR_ID: "biz-id-fake", GOOGLE_BUSY_CALENDAR_IDS: "a-id-fake, b-id-fake,biz-id-fake" });
+    const text = await many.text();
+    expect((JSON.parse(text) as { busy_calendars: number }).busy_calendars).toBe(3);
+    expect(text).not.toMatch(/id-fake/);
+  });
+
   it("requires the bearer token", async () => {
     expect((await deep(null)).status).toBe(401);
     expect((await deep("wrong")).status).toBe(401);

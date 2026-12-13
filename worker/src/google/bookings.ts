@@ -13,7 +13,7 @@ import type { ExtraPanel } from "../summaryemail";
 import { confirmEvent, deleteEvent, moveEvent } from "./calendar";
 import type { GoogleClient } from "./client";
 import { GoogleError } from "./client";
-import type { MeetingRules } from "./config";
+import { LEGACY_CALENDAR_ID, type MeetingRules } from "./config";
 import { composeHoldExpiredEmail, kindLabel, type HoldEmail } from "./holdemail";
 import type { Tone } from "../emailkit";
 import { detailsPanel, kicker, note, outcome, ownerPage, postButton, simplePage } from "./pages";
@@ -33,13 +33,15 @@ export interface Booking {
   email_is_new: number;
   reason: string;
   event_id: string | null;
+  /** The calendar the event is on; null for a booking made before this was stored (see calendarOf). */
+  calendar_id?: string | null;
   created_at: string;
   expires_at: string | null;
   decided_at: string | null;
 }
 
 const COLUMNS =
-  "id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at, expires_at, decided_at";
+  "id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, calendar_id, created_at, expires_at, decided_at";
 /** A booking stuck in "confirming" longer than this is assumed abandoned and may be retaken. */
 export const CONFIRM_CLAIM_TTL_MS = 2 * 60 * 1000;
 
@@ -57,10 +59,10 @@ export async function getBooking(db: D1Database, id: string): Promise<Booking | 
 export async function insertBooking(db: D1Database, b: Omit<Booking, "decided_at" | "event_id"> & { event_id?: string | null }): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at, expires_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`,
+      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, calendar_id, created_at, expires_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`,
     )
-    .bind(b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.event_id ?? null, b.created_at, b.expires_at)
+    .bind(b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.event_id ?? null, b.calendar_id ?? null, b.created_at, b.expires_at)
     .run();
 }
 
@@ -86,8 +88,17 @@ export async function insertPendingLimited(
   return result.meta.changes === 1;
 }
 
-export async function setEventId(db: D1Database, id: string, eventId: string): Promise<void> {
-  await db.prepare("UPDATE bookings SET event_id = ?2 WHERE id = ?1").bind(id, eventId).run();
+export async function setEventId(db: D1Database, id: string, eventId: string, calendarId: string): Promise<void> {
+  await db.prepare("UPDATE bookings SET event_id = ?2, calendar_id = ?3 WHERE id = ?1").bind(id, eventId, calendarId).run();
+}
+
+/**
+ * The calendar a booking's event is on: the one stored when the event was made. A row from before the id
+ * was stored has null, and its event is on the calendar the Worker used then, "primary", whatever is
+ * configured now.
+ */
+export function calendarOf(b: Pick<Booking, "calendar_id">): string {
+  return b.calendar_id || LEGACY_CALENDAR_ID;
 }
 
 export async function deleteBooking(db: D1Database, id: string): Promise<void> {
@@ -278,7 +289,7 @@ export async function decideBooking(deps: BookingDeps, action: "confirm" | "decl
     if (claim.meta.changes !== 1) return { outcome: "already", booking: await latest() };
     const declined: Booking = { ...b, status: "declined", decided_at: decidedAt };
     try {
-      if (b.event_id) await deleteEvent(deps.google, deps.rules, b.event_id);
+      if (b.event_id) await deleteEvent(deps.google, deps.rules, calendarOf(b), b.event_id);
     } catch (error) {
       deps.log("hold_delete_failed", { id, message: String(error) });
       return { outcome: "hold_not_deleted", booking: declined };
@@ -299,7 +310,7 @@ export async function decideBooking(deps: BookingDeps, action: "confirm" | "decl
     .run();
   if (claim.meta.changes !== 1) return { outcome: "already", booking: await latest() };
   try {
-    await confirmEvent(deps.google, deps.rules, {
+    await confirmEvent(deps.google, deps.rules, calendarOf(b), {
       bookingId: b.id,
       guestName: b.guest_name,
       kindLabel: kindLabel(b.kind),
@@ -353,7 +364,7 @@ export async function cancelBooking(deps: BookingDeps, id: string, nowMs = Date.
   if (b.event_id) {
     if (!deps.google) return { outcome: "no_google" };
     try {
-      await deleteEvent(deps.google, deps.rules, b.event_id);
+      await deleteEvent(deps.google, deps.rules, calendarOf(b), b.event_id);
     } catch (error) {
       deps.log("cancel_failed", { id, message: error instanceof GoogleError ? error.message : String(error) });
       return { outcome: "google_failed", booking: b };
@@ -409,7 +420,7 @@ export async function rescheduleBooking(deps: BookingDeps, id: string, startsAt:
     const putBack = (): Promise<unknown> =>
       deps.db.prepare("UPDATE bookings SET starts_at = ?2, ends_at = ?3, rescheduled_at = NULL WHERE id = ?1 AND starts_at = ?4").bind(id, b.starts_at, b.ends_at, newStart).run();
     try {
-      if (!(await moveEvent(deps.google, deps.rules, b.event_id, startMs, startMs + (oldEnd - oldStart)))) {
+      if (!(await moveEvent(deps.google, deps.rules, calendarOf(b), b.event_id, startMs, startMs + (oldEnd - oldStart)))) {
         await putBack();
         return { outcome: "event_missing", booking: b };
       }
@@ -468,7 +479,7 @@ export async function expireHolds(deps: ExpiryDeps, nowMs = Date.now()): Promise
       .run();
     if (claim.meta.changes !== 1) continue;
     try {
-      if (b.event_id && deps.google) await deleteEvent(deps.google, deps.rules, b.event_id);
+      if (b.event_id && deps.google) await deleteEvent(deps.google, deps.rules, calendarOf(b), b.event_id);
     } catch (error) {
       deps.log("hold_expire_delete_failed", { id: b.id, message: String(error) });
     }

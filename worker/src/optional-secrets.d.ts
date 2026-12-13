@@ -18,6 +18,10 @@ interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   /** Google contacts and calendar: the refresh token shown once by /google/connect. */
   GOOGLE_REFRESH_TOKEN?: string;
+  // GOOGLE_CALENDAR_ID (where bookings are written) is also optional as a secret, but it is already typed
+  // as a var in the generated Env, so it is not declared again here; the deploy script lists it separately.
+  /** Google calendar: comma-separated calendar ids whose busy times all count when offering and holding times. */
+  GOOGLE_BUSY_CALENDAR_IDS?: string;
   /** The Hub and its API (access.ts): the Cloudflare Access team, https://<team>.cloudflareaccess.com. */
   ACCESS_TEAM_DOMAIN?: string;
   /** The Hub and its API: the Access application's audience tag. */

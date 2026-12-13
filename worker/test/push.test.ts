@@ -409,10 +409,11 @@ describe("the app's routes", () => {
     const res = await h.device(created.token, "/api/counts");
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toEqual({ counts: { messages: 2, meetings: 2 } });
+    // Texts are counted only while TEXTING is on (test/texting.test.ts); it is off here.
+    expect(await res.json()).toEqual({ counts: { messages: 2, meetings: 2, texts: 0 } });
     // Reading a message lowers the count.
     expect((await h.device(created.token, "/api/calls/m1/seen", { method: "POST" })).status).toBe(204);
-    expect(await (await h.device(created.token, "/api/counts")).json()).toEqual({ counts: { messages: 1, meetings: 2 } });
+    expect(await (await h.device(created.token, "/api/counts")).json()).toEqual({ counts: { messages: 1, meetings: 2, texts: 0 } });
     expect((await h.device(created.token, "/api/counts", { method: "POST" })).status).toBe(405);
     expect((await h.raw("/api/counts")).status).toBe(401);
   });

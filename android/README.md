@@ -6,7 +6,8 @@ The owner signs in with his Google account, as in the Hub; the Comms Hub Worker 
 It is built on the official Telnyx Android WebRTC SDK (MIT), version 3.8.3, and its call handling started from the SDK's `samples/connection_service_app` (see `NOTICE`).
 
 Version 1 does only this: Google sign-in, registration status, incoming calls, the in-call screen, a dial pad, and the permission and battery checks.
-Texting is built but hidden until the server switches it on (see "Person history and texting"); chat is for a later lane.
+Texting is built on the server and in the app, and switched off (`../docs/texting-api.md`); its screens stay hidden while `GET /api/status` says `texting: false` (see "Person history and texting").
+Chat is for a later lane.
 
 ## Call history
 

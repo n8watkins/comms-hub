@@ -4,7 +4,7 @@
 
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { MIGRATION_PROBES } from "../src/health";
+import { MIGRATION_PROBES, TEXTING_PROBES } from "../src/health";
 
 interface Migration {
   name: string;
@@ -35,6 +35,7 @@ const NAMES = [
   // There is no 0018: the number was set aside for work that ended up needing no migration. The numbers only have to rise.
   "0019_booking_cancelled.sql",
   "0020_booking_calendar.sql",
+  "0021_texting.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -123,6 +124,8 @@ describe("migrations", () => {
         "oauth_states",
         "owner_settings",
         "push_sends",
+        "text_messages",
+        "text_opt_outs",
         "transcript_messages",
         "voicemail_numbers",
       ].sort(),
@@ -138,6 +141,7 @@ describe("migrations", () => {
     expect(await columns("call_digests")).toEqual(["day_key", "claimed_at", "sent_at", "window_start", "window_end", "call_count"]);
     expect(await columns("device_tokens")).toEqual(expect.arrayContaining(["push_token", "push_token_at"]));
     expect(await columns("push_sends")).toEqual(["event_key", "claimed_at", "sent_at"]);
+    expect(await indexes("text_messages")).toEqual(["text_messages_created", "text_messages_number", "text_messages_unread"]);
     expect(await columns("bookings")).toEqual(expect.arrayContaining(["event_id", "email_sent_at", "rescheduled_at"]));
     expect(await indexes("bookings")).toEqual(["bookings_call", "bookings_status_expiry"]);
   });
@@ -174,8 +178,29 @@ describe("migrations", () => {
     expect(await db.prepare("SELECT id, event_id, calendar_id FROM bookings").all()).toMatchObject({ results: [{ id: "b1", event_id: "ev", calendar_id: null }] });
   });
 
+  it("0021 stores a text once per Telnyx id and keeps statuses and directions to their values", async () => {
+    for (const name of NAMES) await apply(name);
+    const insert = (id: string, telnyxId: string | null, direction = "incoming", status = "received") =>
+      db
+        .prepare("INSERT INTO text_messages (id, telnyx_id, direction, other_number, body, status, created_at) VALUES (?1, ?2, ?3, '+15555550123', 'Hi', ?4, '2026-12-13T10:00:00.000Z')")
+        .bind(id, telnyxId, direction, status)
+        .run();
+    await insert("t1", "tx-1");
+    await expect(insert("t2", "tx-1")).rejects.toThrow(/UNIQUE/);
+    // Outgoing texts not yet accepted by Telnyx have no id; any number of them may exist.
+    await insert("t3", null, "outgoing", "sending");
+    await insert("t4", null, "outgoing", "sending");
+    await expect(insert("t5", "tx-5", "sideways")).rejects.toThrow(/CHECK/);
+    await expect(insert("t6", "tx-6", "outgoing", "lost")).rejects.toThrow(/CHECK/);
+    expect(await db.prepare("SELECT media_count, status_rank, read_at FROM text_messages WHERE id = 't1'").first()).toEqual({ media_count: 0, status_rank: 0, read_at: null });
+    await db.prepare("INSERT INTO text_opt_outs (number, keyword, opted_out_at) VALUES ('+15555550123', 'STOP', 'x')").run();
+    await expect(db.prepare("INSERT INTO text_opt_outs (number, keyword, opted_out_at) VALUES ('+15555550123', 'STOP', 'y')").run()).rejects.toThrow(/UNIQUE|PRIMARY/);
+  });
+
   it("are each detected by the deep health check, which fails until the last one is applied", async () => {
-    const probesPass = async () => (await Promise.all(MIGRATION_PROBES.map((sql) => db.prepare(sql).first().then(() => true, () => false)))).every(Boolean);
+    // The texting probes run only while TEXTING is on (src/health.ts); here they are checked with the rest.
+    const probes = [...MIGRATION_PROBES, ...TEXTING_PROBES];
+    const probesPass = async () => (await Promise.all(probes.map((sql) => db.prepare(sql).first().then(() => true, () => false)))).every(Boolean);
     for (const name of NAMES) {
       expect([name, await probesPass()]).toEqual([name, false]);
       await apply(name);

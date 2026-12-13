@@ -105,6 +105,14 @@
     "QUIET_END": "08:00",
     // `on` skips ringing at all times.
     "DND": "off",
+    // Texting (SMS) on the business number (see README, "Texting (built, switched off)"). Built and tested,
+    // and switched off: anything but `on` keeps the messaging webhook from storing anything, answers every
+    // texting API route with 404 texting_off, makes GET /api/status say texting: false (the app then hides
+    // all texting), and nothing can send. Turn it on only after the README's steps, carrier registration first.
+    "TEXTING": "off",
+    // Outgoing texts allowed in any 24 hours in total, and to one number in any hour (1 to 1000).
+    "TEXT_DAILY_CAP": "50",
+    "TEXT_HOURLY_PER_NUMBER_CAP": "10",
     // Caller id on the cell: `caller` (the caller's own number) or `line` (the professional number).
     "CELL_CALLER_ID": "caller",
     // Voice of "Press 1 to accept". Empty means the receptionist's voice.

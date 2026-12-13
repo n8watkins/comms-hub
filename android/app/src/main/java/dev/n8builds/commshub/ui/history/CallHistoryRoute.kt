@@ -35,6 +35,11 @@ import dev.n8builds.commshub.hub.HubResult
 import dev.n8builds.commshub.ui.shell.TabChrome
 import dev.n8builds.commshub.ui.contacts.ContactSearchEntry
 import dev.n8builds.commshub.ui.contacts.ContactsRoute
+import dev.n8builds.commshub.ui.contacts.SaveContactButton
+import dev.n8builds.commshub.ui.contacts.SaveContactController
+import dev.n8builds.commshub.ui.contacts.SaveContactSheet
+import dev.n8builds.commshub.phone.PhoneNumbers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 /**
@@ -173,6 +178,23 @@ internal fun CallDetailRoute(
     }
     val blockState by blocker.state.collectAsStateWithLifecycle()
 
+    // "Save as contact" only for a caller the server says is in none of the contacts. The sheet starts from what the caller told the receptionist.
+    val saveNumber = caller?.takeIf { loaded?.inContacts == false && PhoneNumbers.isE164(it) }
+    var savingContact by rememberSaveable(id) { mutableStateOf(false) }
+    val saver = remember(id, loaded != null) {
+        SaveContactController(
+            scope = scope,
+            api = graph.saveContactApi,
+            session = { graph.sessionStore.load() },
+            onSessionRevoked = graph::sessionRevokedByServer,
+            number = saveNumber.orEmpty(),
+            initialName = loaded?.givenName.orEmpty(),
+            initialCompany = loaded?.givenOrganization.orEmpty(),
+        )
+    }
+    val savedText = stringResource(R.string.savecontact_saved, "%s")
+    val alreadyText = stringResource(R.string.savecontact_already, "%s")
+
     CallDetailScreen(
         state = state,
         player = player,
@@ -189,6 +211,22 @@ internal fun CallDetailRoute(
                     busy = caller in blockState.busy,
                     onToggle = { blocker.toggle(caller) },
                 )
+            }
+            if (saveNumber != null) {
+                SaveContactButton(onClick = { savingContact = true })
+                if (savingContact) {
+                    SaveContactSheet(
+                        controller = saver,
+                        number = saveNumber,
+                        onDismiss = { savingContact = false },
+                        onSaved = { saved ->
+                            // The server accepted it: the thread shows the name from now on.
+                            savingContact = false
+                            loaded?.let { state = DetailState.Loaded(it.copy(inContacts = true, item = it.item.copy(name = saved.name))) }
+                            scope.launch { snackbar.showSnackbar((if (saved.created) savedText else alreadyText).replace("%s", saved.name)) }
+                        },
+                    )
+                }
             }
         },
         note = { BlockError(blockState.error) },

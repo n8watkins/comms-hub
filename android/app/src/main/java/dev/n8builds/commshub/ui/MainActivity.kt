@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
         val backgroundConnection by graph.backgroundConnection.collectAsStateWithLifecycle()
         val handedNumber by pendingDial.collectAsStateWithLifecycle()
         var showSetup by rememberSaveable { mutableStateOf(false) }
+        var showBlocked by rememberSaveable { mutableStateOf(false) }
         var dialed by rememberSaveable { mutableStateOf("") }
         var tab by rememberSaveable { mutableStateOf(MainTab.CALLS) }
         var requirements by remember { mutableStateOf(readiness.check()) }
@@ -184,7 +185,9 @@ class MainActivity : ComponentActivity() {
         // Screens reach the same starter through LocalStartCall (for example the contacts list).
         CompositionLocalProvider(LocalStartCall provides startCall) {
             val missing = requirements.count { !it.satisfied && !it.optional } + if (BuildConfig.PUSH_CONFIGURED) 0 else 1
-            if (showSetup) {
+            if (showSetup && showBlocked) {
+                dev.n8builds.commshub.ui.blocked.BlockedNumbersRoute(graph = graph, onBack = { showBlocked = false })
+            } else if (showSetup) {
                 SetupScreen(
                     requirements = requirements,
                     pushConfigured = BuildConfig.PUSH_CONFIGURED,
@@ -199,6 +202,7 @@ class MainActivity : ComponentActivity() {
                     onBack = { showSetup = false },
                     ringingRows = { dev.n8builds.commshub.ui.call.RingingSettingsRows() },
                     hoursRows = { HoursSettingsRows(hoursController) },
+                    blockedRow = { dev.n8builds.commshub.ui.blocked.BlockedNumbersSettingsRow(onOpen = { showBlocked = true }) },
                 )
             } else {
                 val chrome = TabChrome.standard(

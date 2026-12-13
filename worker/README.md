@@ -507,6 +507,18 @@ They are step 11 of the deploy order below.
 If a token is revoked or expires, `find_times` says the owner will get back to the caller, and the log shows `invalid_grant`.
 Open a new connect link to get a new token.
 
+### If saving a contact says "needs contacts write permission"
+
+The Worker asks Google for the full `https://www.googleapis.com/auth/contacts` scope, which includes writing.
+`POST /api/contacts` answers 403 `needs_contacts_write` only when the stored refresh token was granted less (for example a read-only contacts scope from an earlier consent).
+To grant it, the owner does these steps; the Worker never changes its own scopes:
+
+1. In the Google Cloud console, under "Data access", check that `https://www.googleapis.com/auth/contacts` (not `contacts.readonly`) is listed.
+2. Open https://myaccount.google.com/connections, find the Comms Hub app, and remove its access.
+3. Make a new connect link (step 10 above) and open it on a computer.
+   On the consent screen leave the contacts box ticked ("See, edit, download, and permanently delete your contacts").
+4. Store the new refresh token as `GOOGLE_REFRESH_TOKEN` (step 12 above) and deploy.
+
 ### What the assistant is configured with
 
 `scripts/telnyx-setup-receptionist.mjs` applies all of this to the assistant "N8 Builds Receptionist" from `assistant/receptionist.json` and `assistant/receptionist-instructions.md`, and reads it back (every line must say `OK`).
@@ -890,6 +902,7 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/search?q=&limit=&cursor=` | `{results: [{id, who, when, kind, matched, snippet: {text, start, end}}], nextCursor}`: one search across the calls, newest first, 20 per page by default (1 to 50). `q` is 2 to 100 characters (400 `query_too_short`, `query_too_long` or `bad_query` otherwise), `cursor` is the one `/api/calls` uses. It looks in the contact's name and organization, the name the caller gave, the caller id name, the caller's number (typed in any format, from 3 digits, for a query made only of digits and `+ - ( ) .`), the receptionist's summary (gist, wants, role, next step), the conversation lines (caller and receptionist) and the voicemail's words once they are ready. `matched` is where the first match was, in this order: `name`, `number`, `summary`, `conversation`, `voicemail`. `kind` is `receptionist`, `voicemail`, `answered`, `missed`, `outgoing` or `blocked`. `snippet.start` and `snippet.end` are character offsets into `snippet.text` (end exclusive); the text is plain, never HTML. `%` and `_` are plain text. Matching is `LIKE`, so it ignores case for A to Z only. No email address is sent: no email column is read, and an address in a conversation shows as `[email hidden]`. Read-only. |
 | `GET /api/contacts?q=&limit=` | `{contacts: [{id, name, organization, personal, numbers}], total}`: the owner's Google contacts from `contacts_cache`, one entry per person with all their numbers (E.164), sorted by name. `q` matches the name, organization or number (wildcards are plain text); `limit` is 1 to 1000 (default 500), and `total` counts all matches. `id` is the Google resource name without `people/`. The email address is never sent. Read-only; used by the Android app. |
 | `GET /api/contacts/<id>` | `{contact: {id, name, organization, personal, numbers, blockedNumbers, recentCalls: [{id, startedAt, kind, durationSecs}]}}`: `blockedNumbers` are the contact's numbers on the block list now, `recentCalls` the latest 10 calls from any of the numbers. 404 for an unknown id. |
+| `POST /api/contacts` | Body `{name, number, company?}`: saves a new contact to Google Contacts (label from `LABEL_N8BUILDS`) and puts it in `contacts_cache` at once, so the next call list shows the name. The name is required (up to 100 characters, no links), the number must be E.164 exactly (`+15555550100`), the company is optional (up to 100). Answers 201 `{contact: {name, organization, personal}, created: true}`, or 200 with `created: false` and the existing contact when the number already belongs to one (nothing is sent to Google). 400 `bad_name`, `bad_number`, `bad_company` or `bad_body`; 503 `google_not_connected`; 403 `needs_contacts_write` when Google refuses because the stored token has no contacts write permission (nothing is saved); 502 `google_refused` for any other Google refusal. Used by the Android app, "Save as contact". |
 | `GET /api/status` | `{status: LineStatus}`. Read-only. |
 | `GET /api/settings/ringing`, `PUT /api/settings/ringing` | The owner's ringing hours (see "Ringing hours set from the app"). |
 | `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |

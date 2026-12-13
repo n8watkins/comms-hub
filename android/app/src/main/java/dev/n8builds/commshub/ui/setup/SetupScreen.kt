@@ -76,6 +76,8 @@ fun SetupScreen(
     ringingRows: @Composable () -> Unit = {},
     /** The Hours part (ui/hours); it needs the running app, so the caller supplies it. Null leaves the section out. */
     hoursRows: (@Composable () -> Unit)? = null,
+    /** The "Blocked numbers" row (ui/blocked); null leaves it out. */
+    blockedRow: (@Composable () -> Unit)? = null,
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -143,6 +145,12 @@ fun SetupScreen(
                         onAction = { onFix(state) },
                     )
                 }
+            }
+
+            if (blockedRow != null) {
+                Spacer(Modifier.height(8.dp))
+                SectionHeader(stringResource(R.string.blocked_section))
+                SetupCard { blockedRow() }
             }
 
             Spacer(Modifier.height(8.dp))

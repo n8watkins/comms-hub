@@ -139,6 +139,8 @@ class AppGraph(private val context: Context) {
     val searchApi: SearchApi = HttpSearchApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val contactsApi: ContactsApi = HttpContactsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val blockListApi: BlockListApi = HttpBlockListApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val blockedNumbersApi: dev.n8builds.commshub.data.BlockedNumbersApi = dev.n8builds.commshub.data.HttpBlockedNumbersApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val saveContactApi: dev.n8builds.commshub.data.SaveContactApi = dev.n8builds.commshub.data.HttpSaveContactApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
 
     private val pushTokens = FirebasePushTokens(sessionStore)
 

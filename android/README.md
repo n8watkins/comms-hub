@@ -656,9 +656,24 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - Whether the server answers a `Range` request for `GET /api/app/download/<versionCode>`: the app resumes when it does and starts over when it does not; the first real download shows which.
 - Whether Android 12+ ever skips its install confirm screen for this app: `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` only works when Comms Hub itself installed the current version, so the first in-app update always asks, and later ones may not.
 
+## Save as contact and Blocked numbers
+
+A call from a number that is in none of the owner's contacts shows "Save as contact" beside Call back and Block.
+It opens a small sheet with the number, a name (filled in from what the caller told the receptionist, when known) and an optional company.
+Save sends `POST /api/contacts`; the Worker creates the contact in Google Contacts and in its own contacts cache.
+The sheet closes, and the call shows the new name, only after the server said yes.
+A refusal stays on the sheet in plain words, including "needs contacts write permission" when Google has not allowed the Worker to change contacts (the owner steps are in `worker/README.md`).
+A number that already belongs to a contact is not saved again: the app says so and changes nothing.
+
+Settings has a "Blocked numbers" row.
+It opens the block list from `GET /api/blocked`, newest first, with the date it was blocked, how many calls it made and when it last called.
+Unblock asks first, and a number leaves the list only after the server accepted `DELETE /api/blocked/<number>`.
+Nothing from either screen is kept on the phone.
+
 ## Screenshot tests
 
 `ScreenshotTest` (Robolectric with Roborazzi) draws the main screens with obviously fake data to PNG files in `app/build/screenshots`, in dark and light, at 360 dp wide and at font scale 1.3.
 `HoursScreenshotTest` does the same for the Hours section of Settings (`hours-*.png`: switch off with a schedule, switch on, an empty week, unsaved changes, a refused save, a failed load, and font scale 1.3), on a taller phone so the whole week fits in one picture.
 It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.
 `TabBadgesScreenshotTest` draws the tab bar with the unread badges the same way (`tabbar-*.png`): dark, light, font scale 1.3, a badge on the selected tab, "99+", none, and the whole Messages screen with its badges.
+`SaveBlockedScreenshotTest` draws the Save as contact sheet and the Blocked numbers list (`savecontact-*.png`, `blocked-*.png`): dark, light, font scale 1.3, an empty list, a failed load and a failed save.

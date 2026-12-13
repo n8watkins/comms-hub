@@ -78,7 +78,6 @@
     <string name="person_delete_final_title">This cannot be undone</string>
     <string name="person_delete_final_body">Everything about %1$s goes now, for good.</string>
     <string name="person_delete_confirm">Delete everything</string>
-    <string name="person_delete_working">Deleting…</string>
     <string name="person_delete_done_title">Deleted</string>
     <string name="person_delete_nothing">There was nothing to delete.</string>
     <string name="person_delete_kept_meetings">%1$s kept, because it has not happened yet.</string>

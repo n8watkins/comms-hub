@@ -81,7 +81,11 @@ While texting is on, each text is a bubble in the call thread's style (the perso
 At the bottom: Call, and while texting is on the message box beside it.
 It opens from the name on the call screen ("History" with an arrow), from a number on a contact (the history icon), from a row's avatar on the Messages tab, from a text in search, and from a text notification.
 
-**Hiding.** The app reads `GET /api/status` when it comes to the front and after sign-in, and keeps the answer as two flags in the plain settings file (so nothing flickers at start; signing out forgets them).
+**Delete this person's data.** With a Worker that has data controls, the person screen has a red "Delete data" pill.
+It asks twice (what goes and what stays, then "Delete everything about this number?"), calls `POST /api/people/<number>/delete` until the server says it is done, and then says what was removed, which upcoming meetings were kept, and whether anything failed (`ui/people/PersonDelete.kt`).
+It removes their calls, recordings, transcripts and summaries, and their texts while texting is on; the block and voicemail lists, the Google contact, a STOP and upcoming meetings stay.
+
+**Hiding.** The app reads `GET /api/status` when it comes to the front and after sign-in, and keeps the answer as three flags in the plain settings file (so nothing flickers at start; signing out forgets them).
 `status.texting` true shows texting; false or missing hides every texting screen, chip, badge, notification and channel, and no `/api/texts` request is made.
 A status without the `texting` field at all means a Worker older than the person history, so its ways in are hidden too.
 Any texting route that answers 404 `texting_off` hides texting at once, and a person history that answers 404 closes the screen quietly and hides the ways in; neither shows an error.
@@ -811,7 +815,7 @@ Nothing from either screen is kept on the phone.
 
 ## Settings
 
-The gear opens Settings: a "Search settings" field, then six categories in two cards, each a row with a small icon and one live line of its state (`ui/settings`).
+The gear opens Settings: a "Search settings" field, then the categories in two cards (seven with a Worker that has data controls), each a row with a small icon and one live line of its state (`ui/settings`).
 Every screen uses the same compact rows (`SettingsRows.kt`): cards whose rows are divided by thin lines, a small caption above each card, and the current value under a row's title in the accent color (amber when something needs attention, green when it is done).
 
 | Category | What it holds | Its line |
@@ -820,6 +824,7 @@ Every screen uses the same compact rows (`SettingsRows.kt`): cards whose rows ar
 | Ringing | Ringtone and Test ring; Stay connected in the background and Hide the connected notification | The ringtone's name |
 | Phone setup | Notifications, Microphone, Full-screen calls, Bluetooth headsets, Battery, and the no-push warning | "All set for calls", or "2 things need attention" in amber |
 | Blocked numbers | The block list (opens straight to it) | "3 numbers blocked" |
+| Data and storage | Space used, and how long recordings and transcripts are kept | "16 MB of 20 MB, 380 recordings", amber from 70% of the backup ceiling |
 | Account | Google account, caller ID, Sign out | The email |
 | About | The version, and the update card in direct builds | "Version 0.1.9", or "Version X is ready to install" |
 
@@ -827,6 +832,16 @@ Each category is its own screen with a back arrow; the system back gesture also 
 The Calls tab's "Fix" card opens Phone setup and its hours line opens Hours.
 Search matches the start of any word of a setting's title, the line under it, its category or a few keywords per setting ("quiet", "sign out", "battery"), and tapping a match opens its category with that row scrolled into view and briefly lit.
 The searchable list is data (`SettingsIndex`); `SettingsCoverageTest` draws every category screen and fails when a row has no index entry, an index entry has no row, or something tappable sits outside a `Setting` wrapper.
+
+### Data and storage
+
+The page reads `GET /api/storage` and `GET /api/settings/retention` together each time it opens (`ui/settings/DataStorage*.kt`, `data/DataStorage.kt`).
+"Space used" shows the database against the backup's 20 MB ceiling (in amber from 70%), the audio stored apart from it, and the number of calls with the oldest date.
+"How long to keep" has two rows, Recordings and Transcripts and summaries, each a choice of 30 days, 90 days, 6 months, 1 year, 2 years or Keep forever.
+Until the owner chooses, nothing is deleted, the rows say "Keep forever (not chosen yet)", and a card above them offers the suggestion (recordings 90 days, transcripts and summaries 1 year) with one "Use suggested" button.
+Every choice is counted first (`GET /api/settings/retention/preview`): a choice that deletes nothing is saved at once, and otherwise a dialog says exactly what goes ("This deletes 14 recordings older than 90 days.") with a red Delete and a Cancel.
+The category and its search entries exist only when `/api/status` says `dataControls: true`; an older Worker, or a 404 from these routes, hides them without an error.
+The Worker's README ("Retention and storage") says what each period deletes and what is always kept.
 
 ## Screenshot tests
 
@@ -836,4 +851,5 @@ It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing
 `TabBadgesScreenshotTest` draws the tab bar with the unread badges the same way (`tabbar-*.png`): dark, light, font scale 1.3, a badge on the selected tab, "99+", none, and the whole Messages screen with its badges.
 `SettingsScreenshotTest` draws Settings (`settings-*.png`): the list all good, with attention items, in light and at font scale 1.3, search with matches and with none, and each category screen, all on a 360 x 780 dp phone.
 `SaveBlockedScreenshotTest` draws the Save as contact sheet and the Blocked numbers list (`savecontact-*.png`, `blocked-*.png`): dark, light, font scale 1.3, an empty list, a failed load and a failed save.
-`PersonTextsScreenshotTest` draws the person history and the texting screens (`person-*.png`, `texts-*.png`): calls only (texting off), calls and texts mixed in dark, light and at font scale 1.3, loading, every send state, the message box near its limit, STOP and blocked, the conversations list (also at font scale 1.3), the mixed Messages list, and the call screen's "History" link.
+`PersonTextsScreenshotTest` draws the person history and the texting screens (`person-*.png`, `texts-*.png`): calls only (texting off), calls and texts mixed in dark, light and at font scale 1.3, loading, every send state, the message box near its limit, STOP and blocked, the conversations list (also at font scale 1.3), the mixed Messages list, the call screen's "History" link, and the "Delete data" pill.
+`DataStorageScreenshotTest` draws Settings, Data and storage (`data-storage-*.png`): nothing chosen yet in dark, light and at font scale 1.3, periods chosen, near the backup ceiling, loading, the period picker in dark and light, the confirm dialog (also with both kinds at font scale 1.3), the list with the category, a search match, and the person screen's two questions and the result.

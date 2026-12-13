@@ -19,7 +19,7 @@ import type { GoogleFactory } from "../google/routes";
 import { handleAppBuilds } from "./appbuilds";
 import { block, cleanNote, listBlocked, listVoicemail, normalizeNumber, sendToVoicemail, unblock, unsendToVoicemail } from "./blocks";
 import type { ContactInfo } from "./history";
-import { callIdFor, toApiBooking, upcomingBookings } from "./meetings";
+import { callIdFor, handleBookingChange, toApiBooking, upcomingBookings } from "./meetings";
 import { handleCallingToken, handleOutgoingResult } from "./calling";
 import { DEFAULT_CONTACT_LIMIT, MAX_CONTACT_LIMIT, getContact, isContactId, listContacts, parseNewContact, saveNewContact } from "./contacts";
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
@@ -146,9 +146,11 @@ async function handleBookings(request: Request, env: ApiEnv, deps: ApiDeps, part
   }
   const id = decodeURIComponent(parts[0] ?? "");
   const action = parts[1];
-  if (parts.length !== 2 || (action !== "confirm" && action !== "decline") || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return notFound();
+  if (parts.length !== 2 || (action !== "confirm" && action !== "decline" && action !== "cancel" && action !== "reschedule") || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return notFound();
   if (request.method !== "POST") return methodNotAllowed("POST");
-  const decision = await decideBooking({ db: env.DB, google: deps.makeGoogle(env), rules: readMeetingRules(env), linkSecret: env.LINK_SECRET, log: deps.log }, action, id);
+  const bookingDeps = { db: env.DB, google: deps.makeGoogle(env), rules: readMeetingRules(env), linkSecret: env.LINK_SECRET, log: deps.log };
+  if (action === "cancel" || action === "reschedule") return handleBookingChange(request, bookingDeps, env.DB, action, id);
+  const decision = await decideBooking(bookingDeps, action, id);
   switch (decision.outcome) {
     case "not_found":
       return apiError(404, "no_booking", "This meeting does not exist. Nothing was changed.");
@@ -169,6 +171,7 @@ async function handleBookings(request: Request, env: ApiEnv, deps: ApiDeps, part
       const words: Partial<Record<string, string>> = {
         confirmed: "It was already confirmed and the invitation was sent. Nothing was changed.",
         declined: "It was already declined. Nothing was changed.",
+        cancelled: "It was cancelled. Nothing was changed.",
         expired: "It was not decided in time, so the hold was removed. Nothing was changed.",
         confirming: "This is being confirmed right now. Check your calendar in a minute.",
       };

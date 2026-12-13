@@ -2,6 +2,8 @@ package dev.n8builds.commshub.ui.meetings
 
 import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.data.Meeting
+import dev.n8builds.commshub.data.MeetingChange
+import dev.n8builds.commshub.data.MeetingChangesApi
 import dev.n8builds.commshub.data.MeetingStatus
 import dev.n8builds.commshub.data.MeetingsApi
 import dev.n8builds.commshub.hub.HubError
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.Instant
 
 /** The meetings list as one value. Nothing of it is kept on the phone. */
 data class MeetingsState(
@@ -26,6 +29,12 @@ data class MeetingsState(
     val deciding: Set<String> = emptySet(),
     /** Why the last decision did not go through, with the hold it was about; cleared when the next one starts. */
     val failure: DecisionFailure? = null,
+    /** Confirmed meetings being cancelled or moved right now, until the server answers. */
+    val changing: Set<String> = emptySet(),
+    /** Why the last cancel or move did not go through; cleared when the next one starts. */
+    val changeFailure: ChangeFailure? = null,
+    /** What the server accepted last, until the owner closes it: the caller is not told, so it offers a call back. */
+    val notice: ChangeNotice? = null,
 ) {
     /** The holds waiting for the owner's OK, in the server's order (soonest first). */
     val holds: List<Meeting> get() = items.filter { it.status == MeetingStatus.PENDING }
@@ -37,6 +46,16 @@ data class MeetingsState(
 enum class Decision { CONFIRM, DECLINE }
 
 data class DecisionFailure(val id: String, val decision: Decision, val error: HubError)
+
+enum class ChangeKind { CANCEL, RESCHEDULE }
+
+data class ChangeFailure(val id: String, val kind: ChangeKind, val error: HubError)
+
+/**
+ * A cancel or move the server accepted. [meeting] is the meeting as the server now has it (for a cancel, the one
+ * that is gone); [text] is the server's own sentence about the caller, or null when it sent none.
+ */
+data class ChangeNotice(val kind: ChangeKind, val meeting: Meeting, val text: String?)
 
 /** What the meetings screen shows. */
 sealed interface MeetingsMode {
@@ -79,6 +98,34 @@ object MeetingsReducer {
     fun decisionFailed(state: MeetingsState, id: String, decision: Decision, error: HubError): MeetingsState =
         state.copy(deciding = state.deciding - id, failure = DecisionFailure(id, decision, error))
 
+    fun changeStarted(state: MeetingsState, id: String): MeetingsState =
+        state.copy(changing = state.changing + id, changeFailure = null)
+
+    /**
+     * The server accepted a cancel or a move. A cancelled meeting leaves the list; a moved one takes the server's
+     * time and its place by time. Only what the server answered is shown, never the time the owner asked for.
+     */
+    fun changed(state: MeetingsState, id: String, kind: ChangeKind, change: MeetingChange): MeetingsState {
+        val answered = change.meeting
+        val gone = kind == ChangeKind.CANCEL || answered.status == MeetingStatus.OTHER
+        val items = if (gone) {
+            state.items.filter { it.id != id }
+        } else {
+            state.items.map { if (it.id == id) answered else it }.sortedBy { MeetingText.parse(it.startsAt) ?: Instant.MAX }
+        }
+        return state.copy(items = items, changing = state.changing - id, notice = ChangeNotice(kind, answered, change.callerNotice))
+    }
+
+    fun changeFailed(state: MeetingsState, id: String, kind: ChangeKind, error: HubError): MeetingsState =
+        state.copy(changing = state.changing - id, changeFailure = ChangeFailure(id, kind, error))
+
+    /** Codes that mean the list on screen is out of date: look again. */
+    fun staleAfter(error: HubError): Boolean = when (error) {
+        HubError.Unreachable -> true
+        is HubError.Refused -> error.code in setOf("already_decided", "no_booking", "not_confirmed", "meeting_over", "changed_meanwhile", "event_missing")
+        else -> false
+    }
+
     /** A failed refresh keeps the meetings already shown and says why in a banner. */
     fun failed(state: MeetingsState, error: HubError): MeetingsState =
         state.copy(load = ListLoad.IDLE, error = error, loadedOnce = true)
@@ -91,6 +138,7 @@ object MeetingsReducer {
 class MeetingsLoader(
     private val scope: CoroutineScope,
     private val api: MeetingsApi,
+    private val changes: MeetingChangesApi,
     private val session: () -> AppSession?,
     private val onSessionRevoked: () -> Unit,
 ) {
@@ -138,6 +186,43 @@ class MeetingsLoader(
                     // "Already decided" and "does not exist" mean the list is stale.
                     val stale = (result.error as? HubError.Refused)?.code.let { it == "already_decided" || it == "no_booking" }
                     if (stale) refresh()
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancels a confirmed meeting. Nothing leaves the list until the server accepted it; the server does not tell the
+     * caller, so the answer carries a notice that offers a call back.
+     */
+    fun cancel(id: String) = change(id, ChangeKind.CANCEL) { session -> changes.cancel(session, id) }
+
+    /** Moves a confirmed meeting to [startsAt]. The list shows the time the server answered with. */
+    fun reschedule(id: String, startsAt: Instant) = change(id, ChangeKind.RESCHEDULE) { session -> changes.reschedule(session, id, startsAt.toString()) }
+
+    fun dismissNotice() {
+        _state.value = _state.value.copy(notice = null)
+    }
+
+    fun dismissChangeFailure() {
+        _state.value = _state.value.copy(changeFailure = null)
+    }
+
+    private fun change(id: String, kind: ChangeKind, call: suspend (AppSession) -> HubResult<MeetingChange>) {
+        val current = session() ?: return
+        if (id in _state.value.changing) return
+        _state.value = MeetingsReducer.changeStarted(_state.value, id)
+        scope.launch {
+            when (val result = call(current)) {
+                is HubResult.Ok -> {
+                    _state.value = MeetingsReducer.changed(_state.value, id, kind, result.value)
+                    // The schedule is asked again, so what the server holds is what shows.
+                    refresh()
+                }
+                is HubResult.Failed -> {
+                    if (result.error == HubError.SessionRevoked) onSessionRevoked()
+                    _state.value = MeetingsReducer.changeFailed(_state.value, id, kind, result.error)
+                    if (MeetingsReducer.staleAfter(result.error)) refresh()
                 }
             }
         }

@@ -214,6 +214,23 @@ export async function confirmEvent(google: GoogleClient, rules: MeetingRules, c:
   await google.json("PATCH", `${eventsUrl(rules.calendarId)}/${encodeURIComponent(c.eventId)}?conferenceDataVersion=1&sendUpdates=all`, body);
 }
 
+/**
+ * Moves an event to a new time without telling anyone (sendUpdates=none): the owner tells the guest himself.
+ * Returns false when the event no longer exists (404 or 410), so the caller can say so.
+ */
+export async function moveEvent(google: GoogleClient, rules: MeetingRules, eventId: string, startMs: number, endMs: number): Promise<boolean> {
+  try {
+    await google.json("PATCH", `${eventsUrl(rules.calendarId)}/${encodeURIComponent(eventId)}?sendUpdates=none`, {
+      start: wallTime(startMs, rules.timeZone),
+      end: wallTime(endMs, rules.timeZone),
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) return false;
+    throw error;
+  }
+}
+
 /** Deletes an event without telling anyone. A missing event counts as deleted. */
 export async function deleteEvent(google: GoogleClient, rules: MeetingRules, eventId: string): Promise<void> {
   try {

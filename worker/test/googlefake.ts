@@ -44,6 +44,9 @@ export class FakeGoogle {
   patchEventFails = false;
   /** The token has only the read-only contacts scope: creating a contact is refused with 403. */
   contactsWriteForbidden = false;
+  deleteEventFails = false;
+  /** The query of every event delete, in order. */
+  readonly deleteQueries: URLSearchParams[] = [];
   eventInsertFails = false;
   private nextEvent = 1;
   /** The last body sent to the token endpoint for an authorization code. */
@@ -100,8 +103,10 @@ export class FakeGoogle {
         return ok({ id });
       }
       if (method === "DELETE") {
+        if (this.deleteEventFails) return ok({ error: { message: "boom", status: "INTERNAL" } }, 500);
         this.events.delete(id);
         this.deleted.push(id);
+        this.deleteQueries.push(url.searchParams);
         return new Response(null, { status: 204 });
       }
     }

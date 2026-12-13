@@ -13,19 +13,24 @@ import { KEYS } from "./keys";
 // -- Starting a call -----------------------------------------------------------------------------
 
 let pendingNumber: string | null = null;
+let pendingLine: string | null = null;
 const promptListeners = new Set<() => void>();
-const setPending = (n: string | null) => {
+const setPending = (n: string | null, line: string | null = null) => {
   pendingNumber = n;
+  pendingLine = line;
   for (const l of promptListeners) l();
 };
 
-/** Places a call; the first time, it says why the browser is about to ask for the microphone. */
-export function useStartCall(): (number: string) => void {
+/**
+ * Places a call; the first time, it says why the browser is about to ask for the microphone. `line` is the line
+ * the call goes out on, or null to let the Worker choose (it does with one line).
+ */
+export function useStartCall(): (number: string, line?: string | null) => void {
   const { engine } = useHub();
   const calling = useCalling();
-  return (number: string) => {
-    if (calling.mic === "granted" || calling.simulated) void engine.dial(number);
-    else setPending(number);
+  return (number: string, line: string | null = null) => {
+    if (calling.mic === "granted" || calling.simulated) void (line ? engine.dial(number, { line }) : engine.dial(number));
+    else setPending(number, line);
   };
 }
 
@@ -68,8 +73,9 @@ export function MicPrompt() {
             style={{ minHeight: 52 }}
             disabled={denied}
             onClick={() => {
+              const line = pendingLine;
               setPending(null);
-              void engine.dial(number);
+              void (line ? engine.dial(number, { line }) : engine.dial(number));
             }}
           >
             Continue

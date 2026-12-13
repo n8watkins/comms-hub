@@ -3,10 +3,12 @@
 // are marked until opened. The whole row opens the call. Meetings are not shown here: they have their
 // own page, and a call's page links to its meeting.
 
-import { useDeferredValue, useEffect, useRef, useState, type MouseEvent } from "react";
+import { useDeferredValue, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { CallFilter, CallListItem } from "../api/types";
 import { useCallList, usePrefetchCall } from "../app/data";
 import { useHub } from "../app/hub";
+import { lineWords, useLines } from "../app/lines";
+import { LineMark } from "../ui/LineMark";
 import { ago, clockTime, dayHeading, dayKey, durationWords, formatDuration, formatPhone, listTime } from "../lib/format";
 import { go, hrefFor, navigate } from "../lib/router";
 import { callerSubParts, callerTitle, flagsOf, kindLabel, kindWithType, shownKind } from "../lib/words";
@@ -58,6 +60,7 @@ export function matches(call: CallListItem, query: string): boolean {
 
 export function CallRow({ call, selected }: { call: CallListItem; selected: boolean }) {
   const { assistant } = useHub();
+  const { several } = useLines();
   const prefetch = usePrefetchCall();
   const title = callerTitle(call);
   const sub = callerSubParts(call);
@@ -81,6 +84,7 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
         unseen ? "new" : null,
         call.contact ? "in your contacts" : null,
         kind,
+        several && call.line ? `on ${call.line.name}` : null,
         listTime(call.startedAt),
         length ? durationWords(length) : null,
         flags.length ? `flagged ${flags.map((f) => f.label).join(", ")}` : null,
@@ -108,7 +112,10 @@ export function CallRow({ call, selected }: { call: CallListItem; selected: bool
             {sub.tel ? <span className="tel num">{sub.tel}</span> : null}
           </div>
         ) : null}
-        <span className="row-kind">{kindWithType(call, assistant)}</span>
+        <span className="row-kind">
+          {several && call.line ? <LineMark line={call.line} /> : null}
+          {kindWithType(call, assistant)}
+        </span>
         {call.gist ? <p className="row-gist">{call.gist}</p> : null}
         <Flags flags={flags} limit={2} />
       </div>
@@ -187,8 +194,44 @@ function SearchField({ value, onChange }: { value: string; onChange: (v: string)
   );
 }
 
-export function CallsPane({ filter, selectedId }: { filter: CallFilter; selectedId: string | null }) {
-  const list = useCallList(filter);
+/** All lines, or one: shown only when the account has more than one line. */
+function LineFilter({ filter, line }: { filter: CallFilter; line: string | null }) {
+  const { all, several } = useLines();
+  if (!several) return null;
+  const options: Array<{ id: string | null; label: ReactNode; words: string }> = [
+    { id: null, label: "All lines", words: "All lines" },
+    ...all.map((l) => ({ id: l.id, label: <LineMark line={l} named />, words: lineWords(l) })),
+  ];
+  return (
+    <nav className="chips line-chips" aria-label="Show calls on">
+      {options.map((o) => {
+        const view = { name: "calls" as const, filter, ...(o.id ? { line: o.id } : {}) };
+        return (
+          <a
+            key={o.id ?? "all"}
+            className="chip"
+            href={hrefFor(view)}
+            aria-current={o.id === line ? "true" : undefined}
+            aria-label={o.words}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey) return;
+              e.preventDefault();
+              navigate(hrefFor(view), { replace: true });
+            }}
+          >
+            {o.label}
+          </a>
+        );
+      })}
+    </nav>
+  );
+}
+
+export function CallsPane({ filter, line = null, selectedId }: { filter: CallFilter; line?: string | null; selectedId: string | null }) {
+  const { several, byId } = useLines();
+  // A line filter from a link stays in the address, but with one line (or an unknown line) every call is shown.
+  const shownLine = several && byId(line) ? line : null;
+  const list = useCallList(filter, shownLine);
   const { online } = useHub();
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query);
@@ -205,18 +248,19 @@ export function CallsPane({ filter, selectedId }: { filter: CallFilter; selected
             <a
               key={f.id}
               className="chip"
-              href={hrefFor({ name: "calls", filter: f.id })}
+              href={hrefFor({ name: "calls", filter: f.id, ...(shownLine ? { line: shownLine } : {}) })}
               aria-current={f.id === filter ? "true" : undefined}
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey) return;
                 e.preventDefault();
-                navigate(hrefFor({ name: "calls", filter: f.id }), { replace: true });
+                navigate(hrefFor({ name: "calls", filter: f.id, ...(shownLine ? { line: shownLine } : {}) }), { replace: true });
               }}
             >
               {f.label}
             </a>
           ))}
         </nav>
+        <LineFilter filter={filter} line={shownLine} />
       </div>
       {!online && list.calls ? (
         <Notice icon="offline">

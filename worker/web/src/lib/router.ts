@@ -8,12 +8,13 @@
 import { useSyncExternalStore } from "react";
 import type { CallFilter } from "../api/types";
 
-export type SettingsSection = "line" | "google" | "calling" | "devices" | "data" | "app" | "display" | "account";
+export type SettingsSection = "line" | "lines" | "google" | "calling" | "devices" | "data" | "app" | "display" | "account";
 /** The two screening lists: numbers that are declined, and numbers sent straight to voicemail. */
 export type ScreenList = "blocked" | "voicemail";
 
 export type View =
-  | { name: "calls"; filter: CallFilter }
+  /** `line`: only that line's calls (a line id); missing is every line. */
+  | { name: "calls"; filter: CallFilter; line?: string }
   | { name: "call"; id: string }
   | { name: "voicemail" }
   | { name: "meetings" }
@@ -28,10 +29,12 @@ export interface Route {
 }
 
 export const FILTERS: CallFilter[] = ["all", "missed", "voicemail", "assistant", "human", "blocked", "flagged"];
-export const SECTIONS: SettingsSection[] = ["line", "google", "calling", "devices", "data", "app", "display", "account"];
+export const SECTIONS: SettingsSection[] = ["line", "lines", "google", "calling", "devices", "data", "app", "display", "account"];
 
 const preview = __PREVIEW__;
 const isSection = (s: string | null | undefined): s is SettingsSection => SECTIONS.includes(s as SettingsSection);
+/** A line id as the Worker makes them (migration 0024): lowercase letters, digits and hyphens. */
+const isLineId = (s: string): boolean => /^[a-z0-9-]{1,32}$/.test(s);
 
 // -- Paths (the real app) ----------------------------------------------------------------------------
 
@@ -45,7 +48,8 @@ export function parseRoute(path: string, query: URLSearchParams): Route {
   let view: View;
   if (clean === "/") {
     const f = query.get("filter");
-    view = { name: "calls", filter: f && FILTERS.includes(f as CallFilter) ? (f as CallFilter) : "all" };
+    const line = query.get("line");
+    view = { name: "calls", filter: f && FILTERS.includes(f as CallFilter) ? (f as CallFilter) : "all", ...(line && isLineId(line) ? { line } : {}) };
   } else if (call?.[1]) view = { name: "call", id: call[1] };
   else if (clean === "/voicemail") view = { name: "voicemail" };
   else if (clean === "/meetings") view = { name: "meetings" };
@@ -62,6 +66,7 @@ export function pathFor(view: View): string {
   switch (view.name) {
     case "calls":
       if (view.filter !== "all") query.set("filter", view.filter);
+      if (view.line) query.set("line", view.line);
       break;
     case "call":
       path = `/call/${encodeURIComponent(view.id)}`;
@@ -97,8 +102,11 @@ export function pathFor(view: View): string {
 export function parseHashName(hash: string): View {
   const name = hash.replace(/^#/, "");
   if (name === "" || name === "calls") return { name: "calls", filter: "all" };
-  const filter = /^calls-([a-z]+)$/.exec(name)?.[1];
-  if (filter && FILTERS.includes(filter as CallFilter)) return { name: "calls", filter: filter as CallFilter };
+  // "calls-missed", "calls-line-techforpros", "calls-missed-line-techforpros".
+  const list = /^calls(?:-([a-z]+))?(?:-line-([a-z0-9-]{1,32}))?$/.exec(name);
+  if (list && (list[1] === undefined || FILTERS.includes(list[1] as CallFilter))) {
+    return { name: "calls", filter: (list[1] as CallFilter | undefined) ?? "all", ...(list[2] ? { line: list[2] } : {}) };
+  }
   const call = /^call-([A-Za-z0-9][A-Za-z0-9-]{0,99})$/.exec(name)?.[1];
   if (call) return { name: "call", id: call };
   if (name === "voicemail" || name === "meetings") return { name };
@@ -116,7 +124,7 @@ export function parseHashName(hash: string): View {
 export function hashNameFor(view: View): string {
   switch (view.name) {
     case "calls":
-      return view.filter === "all" ? "#calls" : `#calls-${view.filter}`;
+      return `#calls${view.filter === "all" ? "" : `-${view.filter}`}${view.line ? `-line-${view.line}` : ""}`;
     case "call":
       return `#call-${view.id.replace(/[^A-Za-z0-9-]/g, "-")}`;
     case "blocked":

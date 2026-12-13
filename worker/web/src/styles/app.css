@@ -599,6 +599,49 @@ dd > .line-dot {
   border-color: var(--ink);
   color: var(--bg);
 }
+/* The line filter sits under the kind filters, as a second, smaller row. */
+.chips.line-chips {
+  margin-top: 6px;
+}
+.line-chips .chip {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+/* -- Lines ------------------------------------------------------------------------------------- */
+
+/* A line's icon tile (rounded, as the Worker draws it), or its name in the line's own colors. */
+.line-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  vertical-align: middle;
+}
+.line-icon {
+  display: block;
+  border-radius: 4px;
+}
+.line-mark.named .line-name {
+  font-weight: 650;
+}
+.line-chip {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.row-kind .line-mark {
+  margin-right: 6px;
+  vertical-align: -3px;
+}
+.row-kind .line-chip {
+  vertical-align: 1px;
+}
 /* -- Search ------------------------------------------------------------------------------------ */
 
 .search {
@@ -1036,6 +1079,14 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   color: var(--ink-3);
   font-size: 14px;
 }
+.detail-head .line-note {
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.detail-head .line-note .line-mark {
+  vertical-align: -3px;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -1437,6 +1488,48 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   background: var(--card);
   font-size: 16px;
 }
+.field .field-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.group-body > .line-fields {
+  max-width: none;
+  margin: 14px 0;
+  gap: 18px;
+}
+.line-fields .seg {
+  justify-self: start;
+  flex-wrap: wrap;
+}
+.line-fields select {
+  max-width: 420px;
+}
+.line-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--ink);
+  font-size: 15px;
+}
+.line-title .quiet {
+  font-size: 13px;
+  font-weight: 600;
+}
+.spend-lines {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.spend-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
 .field .err,
 .add-form > .err {
   font-size: 13px;
@@ -1506,6 +1599,21 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   .keypad-wrap {
     padding-top: 48px;
   }
+}
+/* Which line the call goes out on, above the number. */
+.from-line {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+.from-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+.from-line .seg button {
+  padding: 0 12px;
+  font-size: 14px;
 }
 .dial-display {
   min-height: 64px;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dialable, durationWords, formatDuration, formatPhone, formatTyping, ago, dayHeading, dollars, dollarsPerMinute, meetingTime, untilWords } from "./format";
-import { hrefFor, parseRoute } from "./router";
+import { hashNameFor, hrefFor, parseHashName, parseRoute } from "./router";
 import { callerSubParts, callerSubtitle, callerTitle, kindLabel, tidyName, whyWords } from "./words";
 
 describe("round 4 words", () => {
@@ -118,6 +118,20 @@ describe("router", () => {
     expect(p("/settings").view).toEqual({ name: "settings", section: null });
     expect(p("/settings/google").view).toEqual({ name: "settings", section: "google" });
     expect(p("/settings/nope").view).toEqual({ name: "notFound" });
+    expect(p("/settings/lines").view).toEqual({ name: "settings", section: "lines" });
+    expect(p("/", "line=techforpros").view).toEqual({ name: "calls", filter: "all", line: "techforpros" });
+    expect(p("/", "filter=missed&line=techforpros").view).toEqual({ name: "calls", filter: "missed", line: "techforpros" });
+    expect(p("/", "line=Not%20A%20Line").view).toEqual({ name: "calls", filter: "all" });
+  });
+
+  it("reads and writes a line in the preview's hash names", () => {
+    expect(parseHashName("#calls-line-techforpros")).toEqual({ name: "calls", filter: "all", line: "techforpros" });
+    expect(parseHashName("#calls-missed-line-techforpros")).toEqual({ name: "calls", filter: "missed", line: "techforpros" });
+    expect(parseHashName("#calls-missed")).toEqual({ name: "calls", filter: "missed" });
+    expect(parseHashName("#calls-bogus-line-techforpros")).toEqual({ name: "notFound" });
+    expect(hashNameFor({ name: "calls", filter: "missed", line: "techforpros" })).toBe("#calls-missed-line-techforpros");
+    expect(hashNameFor({ name: "calls", filter: "all", line: "techforpros" })).toBe("#calls-line-techforpros");
+    expect(hashNameFor({ name: "calls", filter: "all" })).toBe("#calls");
   });
 
   it("opens Settings as a page from links made when it was a dialog", () => {
@@ -128,6 +142,7 @@ describe("router", () => {
   it("writes URLs that read back the same", () => {
     for (const view of [
       { name: "calls", filter: "missed" },
+      { name: "calls", filter: "flagged", line: "techforpros" },
       { name: "call", id: "abc" },
       { name: "blocked", list: "blocked" },
       { name: "blocked", list: "voicemail" },

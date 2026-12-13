@@ -5,6 +5,61 @@ export type CallFilter = "all" | "missed" | "voicemail" | "assistant" | "human" 
 export type CallKind = "assistant" | "human" | "voicemail" | "missed" | "blocked" | "outgoing";
 export type AudioStatus = "ready" | "saving" | "none";
 
+/**
+ * The phone line a call, meeting or text belongs to (worker/src/lines.ts, apiLine). `icon` holds the addresses of
+ * the line's icon tile at 1x, 2x and 3x on the Worker, or null when the line has none: the name is shown instead.
+ */
+export interface ApiLine {
+  id: string;
+  name: string;
+  numberLast4: string | null;
+  icon: { x1: string; x2: string; x3: string } | null;
+}
+
+/** One line as GET /api/lines lists it. */
+export interface LineSummary extends ApiLine {
+  isDefault: boolean;
+  position: number;
+  /** The colors the name is drawn in when there is no icon. */
+  chip: { bg: string; fg: string };
+  /** What is set on the server for this line; the values themselves stay there. */
+  configured: { number: boolean; assistant: boolean; bookingCalendar: boolean; summaryEmail: boolean };
+  texting: boolean;
+}
+
+export interface RingSchedule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** 1 = Monday ... 7 = Sunday. */
+  days: number[];
+  /** Minutes after midnight, Pacific. */
+  start: number;
+  end: number;
+}
+
+export interface MeetingView {
+  minutes: number;
+  bufferMinutes: number;
+  /** Minutes after midnight. */
+  callWindow: [number, number];
+  inPersonWindow: [number, number];
+  /** 1 = Monday ... 7 = Sunday. */
+  days: number[];
+}
+
+/** GET /api/lines/:id/settings: the line's own settings (null = "Same as all lines") and what applies. */
+export interface LineSettings {
+  line: LineSummary;
+  ringing: {
+    takeAll: boolean | null;
+    schedules: RingSchedule[] | null;
+    effective: { takeAll: boolean; schedules: RingSchedule[]; ringsNow: boolean; message: string };
+  };
+  meetings: { own: Partial<MeetingView> | null; shared: MeetingView; effective: MeetingView };
+  updatedAt: string | null;
+}
+
 export interface FlagItem {
   code: string;
   label: string;
@@ -52,6 +107,8 @@ export interface CallListItem {
   direction?: "incoming" | "outgoing";
   /** How an outgoing call ended (worker/src/outbound.ts, Outcome), or null. */
   outgoingResult?: string | null;
+  /** The line the call came in on, or was placed from (migration 0024). Missing on an older Worker. */
+  line?: ApiLine;
 }
 
 /** A Google contact as the app shows it. The email address stays on the server. */
@@ -94,6 +151,8 @@ export interface Booking {
   /** The call it came from, when known. */
   callId: string | null;
   callerNumber: string | null;
+  /** The line of the call it came from. Missing on an older Worker. */
+  line?: ApiLine;
 }
 
 export interface GoogleStatus {
@@ -151,6 +210,12 @@ export interface SpendView {
   over: boolean;
 }
 
+export interface LineSpendView {
+  calls: number;
+  minutes: number;
+  cents: number;
+}
+
 export interface LineStatus {
   worker: { versionId: string | null; versionTag: string | null; deployedAt: string | null };
   telnyx: { lastEventAt: string | null; seenRecently: boolean };
@@ -160,6 +225,8 @@ export interface LineStatus {
     today: SpendView;
     month: SpendView;
     limitReached: "daily_limit" | "monthly_limit" | null;
+    /** What each line spent (the limit is one total). Missing on an older Worker. */
+    byLine?: Array<{ line: { id: string; name: string }; today: LineSpendView; month: LineSpendView }>;
   } | null;
   ringing: { mode: string | null; quietStart: string | null; quietEnd: string | null; doNotDisturb: boolean | null; ownHours?: boolean };
   calling: { configured: boolean };

@@ -12,7 +12,10 @@ import {
   type CallPage,
   type CallingToken,
   type Device,
+  type LineSettings,
   type LineStatus,
+  type LineSummary,
+  type MeetingView,
   type Retention,
   type RetentionPeriod,
   type RetentionPreview,
@@ -23,7 +26,16 @@ import {
 export interface Api {
   session(): Promise<Session>;
   status(): Promise<LineStatus>;
-  calls(filter: CallFilter, cursor?: string | null): Promise<CallPage>;
+  /** `line` narrows the list to one line's calls (a line id); null or missing is every line. */
+  calls(filter: CallFilter, cursor?: string | null, line?: string | null): Promise<CallPage>;
+  /** The account's lines, default first; null on a Worker without lines. */
+  lines(): Promise<LineSummary[] | null>;
+  /** One line's own settings and what applies to it. */
+  lineSettings(id: string): Promise<LineSettings>;
+  /** The line's own "receptionist takes every call" (null: same as all lines); its schedules are kept as they are. */
+  saveLineTakeAll(id: string, takeAll: boolean | null, schedules: LineSettings["ringing"]["schedules"]): Promise<LineSettings>;
+  /** The line's own meeting settings, or null for "Same as all lines". */
+  saveLineMeetings(id: string, meetings: Partial<MeetingView> | null): Promise<LineSettings>;
   call(id: string): Promise<CallDetail>;
   /** The URL an <audio> element plays for a call. */
   audioUrl(id: string): string;
@@ -144,9 +156,10 @@ export function otherPartyAsFrom<T extends { kind: string; from: string | null; 
 export const httpApi: Api = {
   session: () => request<Session>("/api/session"),
   status: async () => (await request<{ status: LineStatus }>("/api/status")).status,
-  calls: async (filter, cursor) => {
+  calls: async (filter, cursor, line) => {
     const q = new URLSearchParams({ filter });
     if (cursor) q.set("cursor", cursor);
+    if (line) q.set("line", line);
     const page = await request<CallPage>(`/api/calls?${q.toString()}`);
     return Array.isArray(page.calls) ? { ...page, calls: page.calls.map(otherPartyAsFrom) } : page;
   },
@@ -195,4 +208,10 @@ export const httpApi: Api = {
       return (await request<{ preview: RetentionPreview }>(`/api/settings/retention/preview?${q.toString()}`)).preview;
     }),
   storage: () => planned(async () => (await request<{ storage: StorageUse }>("/api/storage")).storage),
+  lines: () => planned(async () => (await request<{ lines: LineSummary[] }>("/api/lines")).lines),
+  lineSettings: (id) => request<LineSettings>(`/api/lines/${encodeURIComponent(id)}/settings`),
+  saveLineTakeAll: (id, takeAll, schedules) =>
+    plannedWrite(() => request<LineSettings>(`/api/lines/${encodeURIComponent(id)}/settings/ringing`, { method: "PUT", ...json({ takeAll, schedules }) })),
+  saveLineMeetings: (id, meetings) =>
+    plannedWrite(() => request<LineSettings>(`/api/lines/${encodeURIComponent(id)}/settings/meetings`, { method: "PUT", ...json({ meetings }) })),
 };

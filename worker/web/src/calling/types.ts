@@ -60,7 +60,11 @@ export interface CallingEngine {
   getSnapshot: () => CallingSnapshot;
   start(): Promise<void>;
   stop(): void;
-  dial(number: string): Promise<void>;
+  /**
+   * Places a call. `line` is the line it goes out on (a line id, sent to the Worker as the X-Hub-Line SIP header);
+   * without one the Worker picks it (the line the person last called, else the main line).
+   */
+  dial(number: string, opts?: { line?: string | null }): Promise<void>;
   answer(): Promise<void>;
   decline(): void;
   hangup(): void;

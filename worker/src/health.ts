@@ -3,6 +3,7 @@
 // check and never a secret value. The bearer token is HEALTH_TOKEN.
 
 import { limitConfigValid } from "./limits";
+import { parseServiceAccount } from "./push/fcm";
 import { ringConfigValid } from "./ring";
 import { transcriptionOn } from "./transcribe";
 
@@ -31,6 +32,8 @@ export const MIGRATION_PROBES = [
   "SELECT day_key, status, attempts, object_key, error_code, alerted_at FROM db_backups LIMIT 1", // 0014
   "SELECT day_key, status, attempts, balance_cents, error_code, alerted_at FROM balance_checks LIMIT 1", // 0015
   "SELECT opened_day, emailed_at, closed_day FROM balance_alerts LIMIT 1", // 0015
+  "SELECT push_token, push_token_at FROM device_tokens LIMIT 1", // 0016
+  "SELECT event_key, claimed_at, sent_at FROM push_sends LIMIT 1", // 0016
 ] as const;
 
 /** Compares two strings in constant time by comparing their SHA-256 digests. */
@@ -77,5 +80,7 @@ export async function handleDeepHealth(request: Request, env: Env): Promise<Resp
   };
   for (const name of REQUIRED_SECRETS) checks[name] = typeof env[name] === "string" && env[name].length > 0;
   const ok = Object.values(checks).every(Boolean);
+  // Phone notifications are optional: reported, never part of `ok`, so the failover Worker ignores them.
+  checks.push_config = parseServiceAccount(env.FCM_SERVICE_ACCOUNT) !== null;
   return new Response(JSON.stringify({ ok, checks }), { status: ok ? 200 : 503, headers });
 }

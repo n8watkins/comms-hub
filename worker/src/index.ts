@@ -20,6 +20,7 @@ import { createTelnyxClient, type TelnyxClient } from "./telnyx";
 import { transcriptionOn, whisper } from "./transcribe";
 import { API_PREFIX, handleApi } from "./api/router";
 import { serveApp } from "./api/shell";
+import { notifyAfterInsight, notifyVoicemail, type PushDeps } from "./push/notify";
 import type { JWTVerifyGetKey } from "jose";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -39,6 +40,13 @@ export interface Deps {
   accessKeys?: JWTVerifyGetKey;
   /** Google's signing keys for the Android app's sign-in; tests inject their own. */
   googleKeys?: JWTVerifyGetKey;
+  /** fetch for phone notifications (Google's token endpoint and FCM); tests inject a fake. */
+  pushFetch?: typeof fetch;
+}
+
+/** What push/notify.ts needs, from the Worker's env. */
+function pushDeps(env: Env, deps: Deps): PushDeps {
+  return { db: env.DB, serviceAccount: env.FCM_SERVICE_ACCOUNT, fetch: deps.pushFetch ?? ((input, init) => fetch(input, init)), log };
 }
 
 /** Every job the cron trigger runs, each on its own (see scheduled.ts). */
@@ -170,6 +178,7 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
         ring: readRingConfig(env, log),
         // Voicemail transcripts cost money past the free allowance, so they run only when switched on.
         transcription: transcriptionOn(env.VOICEMAIL_TRANSCRIPTION) && env.AI ? { speechToText: whisper(env.AI), waitMs: deps.transcriptWaitMs } : null,
+        notifyVoicemail: (callId, recordingSecs) => notifyVoicemail(pushDeps(env, deps), callId, recordingSecs),
         background,
         log,
       },
@@ -203,21 +212,28 @@ async function handleOutboundRoute(env: Env, deps: Deps, event: CallEvent, origi
   }
 }
 
-async function handleInsightRoute(env: Env, raw: string, origin: string): Promise<Response> {
+async function handleInsightRoute(env: Env, deps: Deps, raw: string, origin: string, ctx: Background | undefined): Promise<Response> {
   const body = parseJson(raw);
   if (body === undefined) return text(400, "invalid json");
   const event = parseInsightEvent(body);
   if (event === "ignore") return text(200, "ignored");
   if (event === null) return text(400, "unrecognized payload");
+  let response: Response;
   try {
     const outcome = await handleInsight(env, event, origin);
     log("insight", { conversationId: event.conversationId, outcome });
-    return text(200, outcome);
+    response = text(200, outcome);
   } catch (error) {
     // 5xx makes Telnyx redeliver; the email claim is released so the retry can send it.
     log("insight_error", { conversationId: event.conversationId, message: String(error) });
-    return text(500, "try again");
+    response = text(500, "try again");
   }
+  // The phone is told whatever happened to the email (the insight is stored before the email is tried);
+  // its own claim keeps a redelivery from notifying twice. It never throws.
+  const push = notifyAfterInsight(pushDeps(env, deps), event.conversationId);
+  if (ctx) ctx.waitUntil(push);
+  else await push;
+  return response;
 }
 
 export function createWorker(deps: Deps): {
@@ -307,7 +323,7 @@ export function createWorker(deps: Deps): {
         const event = parseCallEvent(parseJson(raw));
         return event ? handleOutboundRoute(env, deps, event, origin) : text(400, "unrecognized payload");
       }
-      return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw, origin, ctx) : handleInsightRoute(env, raw, origin);
+      return pathname === "/telnyx/events" ? handleEventsRoute(env, deps, raw, origin, ctx) : handleInsightRoute(env, deps, raw, origin, ctx);
     },
   };
 }

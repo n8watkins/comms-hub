@@ -108,10 +108,11 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0015 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0016 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`) and `0015` (`balance_checks`, `balance_alerts`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`) and `0016` (`device_tokens.push_token`, `push_sends`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
 
@@ -709,6 +710,58 @@ If Whisper's words turn out poor on phone audio, Workers AI also offers Deepgram
 
 To switch it off, set it back to `off` and deploy; stored transcripts stay and still show.
 
+## Phone notifications
+
+The Android app wakes by itself only for incoming calls, through Telnyx's own push.
+For everything else the owner had only email, so the Worker also tells his phone, through Firebase Cloud Messaging (FCM), in three places (`src/push/notify.ts`):
+
+| When | Where in the code | Payload `hub_event` |
+| --- | --- | --- |
+| The receptionist's summary of a call where the caller spoke arrives, and the owner has not opened the call yet | `handleInsightRoute` in `src/index.ts`, after `handleInsight` | `message` with `call_id` |
+| The same moment, for each meeting hold of that call still waiting for his OK (the summary email is where its Confirm and Decline live today) | the same | `meeting_hold` with `call_id` and `booking_id` |
+| A voicemail of two seconds or more is saved | `onRecordingSaved` in `src/events.ts`, beside `emailVoicemail` | `voicemail` with `call_id` |
+
+"The caller spoke" is the Messages rule of `GET /api/calls?filter=messages` (a transcript line from the caller), so a silent call notifies nothing.
+The phone is told whatever `CALL_EMAILS` says: the daily list replaces the emails, not the notifications.
+
+What is sent:
+
+- A data message with the type and ids only, `{"hub_event", "call_id", "booking_id"}`, never a name, a number or words from the call.
+  The app fetches what it shows over its authenticated API, so nothing private rides through Google.
+- Android priority `HIGH` (the app always shows a notification for it) and a time to live of one day.
+- To every signed-in phone that registered its FCM id (`PUT /api/push/token`, stored in `device_tokens.push_token`, migration 0016).
+  Signing the phone out, or removing it in the Hub, deletes the row and the id with it.
+
+Once only: each event is claimed in `push_sends` before anything is sent (`message:<call>`, `voicemail:<call>`, `hold:<booking>`), as the emails are claimed, so a redelivered webhook notifies once.
+If FCM fails for every phone, the claim is released so a redelivery tries again; a claim older than two minutes counts as abandoned.
+Rows older than 30 days are deleted when a new event is claimed.
+
+Unregistered ids: an answer of 404 `UNREGISTERED` ("App instance was unregistered from FCM") or 403 `SENDER_ID_MISMATCH` deletes that phone's id; the app registers a new one the next time it opens.
+
+Authentication (`src/push/fcm.ts`), checked against Google's "Using OAuth 2.0 for Server to Server Applications" and the FCM v1 reference on 2026-12-12:
+
+1. The secret `FCM_SERVICE_ACCOUNT` is the service account JSON key; the Worker reads `client_email`, `private_key` and `project_id` from it.
+2. It signs a JWT with RS256 (WebCrypto): `iss` the account's email, `scope` `https://www.googleapis.com/auth/firebase.messaging`, `aud` `https://oauth2.googleapis.com/token`, `iat`, and `exp` one hour later.
+3. It trades it at `https://oauth2.googleapis.com/token` (`grant_type` `urn:ietf:params:oauth:grant-type:jwt-bearer`) for an access token, kept in memory until five minutes before it expires.
+4. It sends `POST https://fcm.googleapis.com/v1/projects/<project_id>/messages:send` with `{"message": {"token", "data", "android": {"priority": "HIGH", "ttl": "86400s"}}}`.
+   FCM marks `token` deprecated in favor of `fid` (Firebase Installation IDs), and says `token` also accepts a FID during the move, so it works for either kind of id the app sends.
+
+Neither the key nor the access token is ever logged; the logs say `push_sent`, `push_failed` or `push_token_removed` with the type and a device id.
+Without the secret nothing is sent or claimed, and `/health/deep` shows `push_config: false` without failing.
+
+### Switching it on
+
+These change live systems, so the owner runs them.
+
+1. Firebase console, the project the app's `google-services.json` comes from: gear icon, "Project settings", "Service accounts", "Generate new private key".
+   This can be the same kind of key Telnyx was given for call pushes, but a key of its own is better, so either can be revoked alone.
+2. Store it on one line, then delete the downloaded file: `jq -c . <file> | pass-env set comms-hub/FCM_SERVICE_ACCOUNT`.
+   Uncomment its line in `../.env.pass`.
+3. Apply migration 0016: `npx wrangler d1 migrations apply comms-hub-calls --remote`.
+4. Deploy with the secrets (step 8 of "Deploy the whole batch"); the script sends `FCM_SERVICE_ACCOUNT` once it is in pass.
+5. Check `/health/deep`: `ok` true with `migrations` and `push_config` true.
+6. Install the app build from the same pull request and open it once, so it registers its id.
+
 ## Routes
 
 | Route | Purpose |
@@ -830,6 +883,9 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
 | `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
 | `GET /api/app/latest` | The newest Android app build: `{versionCode, versionName, sizeBytes, sha256, notes, publishedAt}`, or 404 `{"error": "no_build"}` when none is published. See "App builds". |
+| `PUT /api/push/token` | Body `{token}`: this phone's Firebase Cloud Messaging id, for phone notifications. 204. Device session only (403 `device_required` for the browser); 400 `bad_token`. The same id on another device row moves to this one. See "Phone notifications". |
+| `DELETE /api/push/token` | 204. This phone gets no more notifications; its session stays. |
+| `GET /api/counts` | `{counts: {messages, meetings}}`: Messages not opened yet (receptionist calls where the caller spoke and recorded voicemails, as `filter=messages`, with `seen` false) and holds waiting for the owner's decision. Read-only; the app's tab badges. |
 | `GET`, `HEAD /api/app/download/<versionCode>` | The APK from R2 (`application/vnd.android.package-archive`, `Content-Length`, `Content-Disposition: attachment; filename="comms-hub-<versionName>.apk"`), with range requests. 404 for an unknown version. |
 
 Filters: `all`, `missed` (the voicemail route, with or without a message), `voicemail` (with a recording), `assistant`, `human` (answered by the owner, once the human-first routing is deployed), `blocked`, `flagged` (any flag in `insight_flags`).
@@ -1087,6 +1143,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0013_app_builds.sql` | Adds `app_builds` (one row per published Android build: versionCode, versionName, size, SHA-256, notes, time, R2 key). |
 | `0014_db_backups.sql` | Adds `db_backups` (one row per Los Angeles day: the claim, its result, the copy's key and size, and when the failing-backup email went out). |
 | `0015_balance_checks.sql` | Adds `balance_checks` (one row per Los Angeles day: the claim, the balance read in cents, a fixed error word) and `balance_alerts` (one row per low-balance period, so the owner is emailed once per period). |
+| `0016_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -1158,6 +1215,7 @@ Worker secrets, never committed; names only in `../.env.pass`, values in pass.
 | `GOOGLE_SERVER_CLIENT_ID` | no | The Google OAuth client of type "Web application" made for the Android app's sign-in; its id is the `aud` of the app's Google ID tokens. Not the client Access uses, and not `GOOGLE_CLIENT_ID` (contacts and calendar). |
 | `GOOGLE_ANDROID_CLIENT_ID` | no | The Google OAuth client of type "Android" for package `dev.n8builds.commshub` and the signing certificate; its id is the token's `azp`. |
 | `BUSINESS_NUMBER` | no | The professional number in E.164 (`+1...`), shown on the app's outgoing calls. Never in the repository. |
+| `FCM_SERVICE_ACCOUNT` | no | The Firebase service account key (the whole JSON file, on one line) that may send FCM messages for the app's Firebase project. Without it, no phone notifications are sent and `/health/deep` shows `push_config: false`. See "Phone notifications". |
 
 The required ones are listed in `wrangler.jsonc` under `secrets.required`, so a deploy fails while one is missing on the Worker.
 The optional ones are declared once in `src/optional-secrets.d.ts` and switch a feature on when set.

@@ -203,7 +203,7 @@ function LineFilter({ filter, line }: { filter: CallFilter; line: string | null 
     ...all.map((l) => ({ id: l.id, label: <LineMark line={l} named />, words: lineWords(l) })),
   ];
   return (
-    <nav className="chips line-chips" aria-label="Show calls on">
+    <nav className="chip-group line-chips" aria-label="Show calls on">
       {options.map((o) => {
         const view = { name: "calls" as const, filter, ...(o.id ? { line: o.id } : {}) };
         return (
@@ -243,24 +243,27 @@ export function CallsPane({ filter, line = null, selectedId }: { filter: CallFil
       <div className="pane-head">
         <h1>Calls</h1>
         <SearchField value={query} onChange={setQuery} />
-        <nav className="chips" aria-label="Filter calls">
-          {FILTERS.map((f) => (
-            <a
-              key={f.id}
-              className="chip"
-              href={hrefFor({ name: "calls", filter: f.id, ...(shownLine ? { line: shownLine } : {}) })}
-              aria-current={f.id === filter ? "true" : undefined}
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey) return;
-                e.preventDefault();
-                navigate(hrefFor({ name: "calls", filter: f.id, ...(shownLine ? { line: shownLine } : {}) }), { replace: true });
-              }}
-            >
-              {f.label}
-            </a>
-          ))}
-        </nav>
-        <LineFilter filter={filter} line={shownLine} />
+        {/* One chip row (it scrolls on a phone): the kinds, then, with several lines, the lines. */}
+        <div className="chips">
+          <nav className="chip-group" aria-label="Filter calls">
+            {FILTERS.map((f) => (
+              <a
+                key={f.id}
+                className="chip"
+                href={hrefFor({ name: "calls", filter: f.id, ...(shownLine ? { line: shownLine } : {}) })}
+                aria-current={f.id === filter ? "true" : undefined}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey) return;
+                  e.preventDefault();
+                  navigate(hrefFor({ name: "calls", filter: f.id, ...(shownLine ? { line: shownLine } : {}) }), { replace: true });
+                }}
+              >
+                {f.label}
+              </a>
+            ))}
+          </nav>
+          <LineFilter filter={filter} line={shownLine} />
+        </div>
       </div>
       {!online && list.calls ? (
         <Notice icon="offline">

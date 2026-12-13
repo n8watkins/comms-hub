@@ -517,6 +517,15 @@ dd > .line-dot {
     -webkit-mask-image: none;
     mask-image: none;
   }
+  /* There the lines take a row of their own under the kinds. */
+  .pane-list .chip-group {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  .pane-list .chip-group.line-chips {
+    padding: 0;
+    border-left: 0;
+  }
   .pane-list {
     border-right: 1px solid var(--line);
     background: var(--surface);
@@ -599,14 +608,15 @@ dd > .line-dot {
   border-color: var(--ink);
   color: var(--bg);
 }
-/* The line filter sits under the kind filters, as a second, smaller row. */
-.chips.line-chips {
-  margin-top: 6px;
+/* The kinds and, with several lines, the lines share the row; a thin rule parts the two groups. */
+.chip-group {
+  flex: none;
+  display: flex;
+  gap: 8px;
 }
-.line-chips .chip {
-  min-height: 36px;
-  padding: 0 12px;
-  font-size: 13px;
+.chip-group.line-chips {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
 }
 
 /* -- Lines ------------------------------------------------------------------------------------- */
@@ -1600,20 +1610,30 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     padding-top: 48px;
   }
 }
-/* Which line the call goes out on, above the number. */
+/* Which line the call goes out on, in one short row above the number. */
 .from-line {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
+  grid-area: from;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 .from-label {
   font-size: 13px;
   font-weight: 700;
   color: var(--ink-3);
 }
+.from-line .seg {
+  padding: 2px;
+}
 .from-line .seg button {
-  padding: 0 12px;
-  font-size: 14px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+/* With the picker shown, the number takes less height, so the keys stay where they were. */
+.keypad-wrap:has(.from-line) .dial-display {
+  min-height: 44px;
 }
 .dial-display {
   min-height: 64px;
@@ -1707,7 +1727,8 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     gap: 6px;
     padding-top: 0;
   }
-  .dial-display {
+  .dial-display,
+  .keypad-wrap:has(.from-line) .dial-display {
     min-height: 40px;
   }
   .dial-hint:empty {
@@ -1817,10 +1838,11 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
+      "from keys"
       "display keys"
       "hint keys"
       "row keys";
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto 1fr;
     column-gap: 28px;
     row-gap: 4px;
     padding: 0 8px 8px;

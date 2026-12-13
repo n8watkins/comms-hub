@@ -1,5 +1,6 @@
 package dev.n8builds.commshub.ui.history
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +35,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,11 +47,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -94,6 +99,10 @@ fun CallDetailScreen(
     extra: @Composable () -> Unit = {},
     note: @Composable () -> Unit = {},
     previewPlayer: PlayerState? = null,
+    /** Where short messages ("could not mark this as read") appear; null shows none. */
+    snackbarHostState: SnackbarHostState? = null,
+    /** The summary card's starting state; the screenshot tests draw it open. */
+    summaryExpanded: Boolean = false,
 ) {
     val loaded = (state as? DetailState.Loaded)?.call
     // A voicemail's player sits at the top of the screen; the other recordings are pinned at the bottom.
@@ -118,6 +127,7 @@ fun CallDetailScreen(
                 }
             }
         },
+        snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         when (state) {
@@ -146,7 +156,7 @@ fun CallDetailScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = 24.dp),
             ) {
-                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, note, previewPlayer, pinnedAudio)
+                DetailBody(state.call, player, playbackBlockedByCall, onRetry, onCallBack, extra, note, previewPlayer, pinnedAudio, summaryExpanded)
             }
         }
     }
@@ -163,6 +173,7 @@ private fun DetailBody(
     note: @Composable () -> Unit,
     previewPlayer: PlayerState?,
     pinnedAudio: Boolean,
+    summaryExpanded: Boolean,
 ) {
     val item = call.item
     val locale = LocalConfiguration.current.locales[0]
@@ -238,7 +249,7 @@ private fun DetailBody(
     }
 
     if (call.summary != null || call.nextStep != null || call.facts.isNotEmpty()) {
-        SummaryCard(call)
+        SummaryCard(call, summaryExpanded)
     }
 
     val hasThread = call.transcript.isNotEmpty() || item.kind == CallKind.VOICEMAIL
@@ -275,36 +286,75 @@ private fun DetailBody(
     }
 }
 
-/** The receptionist's summary, the next step and the details as one card above the thread. */
+/**
+ * The receptionist's summary as a compact card above the thread: at most three lines, so the conversation starts on the
+ * first screen. "More" opens the whole summary with the next step and the details; "Less" folds them again.
+ */
 @Composable
-private fun SummaryCard(call: CallDetail) {
+private fun SummaryCard(call: CallDetail, startExpanded: Boolean = false) {
+    var expanded by rememberSaveable { mutableStateOf(startExpanded) }
+    var overflows by remember { mutableStateOf(false) }
+    val lead = call.summary ?: call.nextStep
+    val hasMore = overflows || (call.summary != null && call.nextStep != null) || call.facts.isNotEmpty()
+    val toggleLabel = stringResource(if (expanded) R.string.detail_less else R.string.detail_more)
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
-        SelectionContainer {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                call.summary?.let { Labeled(stringResource(R.string.detail_summary), it) }
-                call.nextStep?.let { Labeled(stringResource(R.string.detail_next_step), it) }
-                if (call.facts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            stringResource(R.string.detail_details),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        call.facts.forEach { fact ->
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Text(fact.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
-                                Text(fact.value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(0.6f))
+        val content: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (expanded) {
+                    call.summary?.let { Labeled(stringResource(R.string.detail_summary), it) }
+                    call.nextStep?.let { Labeled(stringResource(R.string.detail_next_step), it) }
+                    if (call.facts.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                stringResource(R.string.detail_details),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            call.facts.forEach { fact ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Text(fact.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
+                                    Text(fact.value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(0.6f))
+                                }
                             }
                         }
                     }
+                } else if (lead != null) {
+                    Text(
+                        lead,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = SUMMARY_COLLAPSED_LINES,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { overflows = it.hasVisualOverflow },
+                    )
+                }
+                if (hasMore) {
+                    Text(
+                        toggleLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
+        if (hasMore) {
+            // The whole card is the target, so "More" is easy to hit without a tall button taking room from the thread.
+            Column(modifier = Modifier.clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }) {
+                if (expanded) SelectionContainer { content() } else content()
+            }
+        } else {
+            SelectionContainer { content() }
+        }
     }
 }
+
+private const val SUMMARY_COLLAPSED_LINES = 3
 
 @Composable
 private fun Labeled(label: String, text: String) {
@@ -388,7 +438,7 @@ private fun Header(text: String) {
         text = text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
     )
 }
 
@@ -424,7 +474,7 @@ private fun AudioSection(
 private fun PlayerCard(player: CallAudioPlayer?, blockedByCall: Boolean, preview: PlayerState?) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
     ) {
         if (preview != null) {
             PlayerControls(preview, blockedByCall, onPlay = {}, onPause = {}, onSeekTo = {}, onToggleEarpiece = {})
@@ -468,7 +518,7 @@ private fun PlayerControls(
     val seekLabel = stringResource(R.string.detail_seek)
     val fraction = if (dragging) dragFraction else PlaybackMath.fraction(state.positionMs, state.durationMs)
     val shownPosition = if (dragging) PlaybackMath.position(dragFraction, state.durationMs) else state.positionMs
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val playing = state.phase == PlaybackPhase.PLAYING
             FilledIconButton(

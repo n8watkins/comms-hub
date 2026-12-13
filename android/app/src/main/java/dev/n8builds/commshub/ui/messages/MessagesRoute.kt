@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.SupportAgent
@@ -21,7 +21,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,21 +58,11 @@ import java.util.Locale
  * [onCallBack] hands a number to the dial pad; null hides the button.
  */
 @Composable
-fun MessagesRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> Unit)?) {
+fun MessagesRoute(graph: AppGraph, chrome: TabChrome, loader: CallListLoader, listState: LazyListState, onCallBack: ((String) -> Unit)?) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf(MessageFilter.ALL) }
-    val scope = rememberCoroutineScope()
-    val loader = remember {
-        CallListLoader(
-            scope = scope,
-            api = graph.messagesApi,
-            cache = graph.messagesListCache,
-            session = { graph.sessionStore.load() },
-            onSessionRevoked = graph::sessionRevokedByServer,
-        )
-    }
-    LaunchedEffect(loader) { loader.start() }
-    val listState = rememberLazyListState()
+    // The loader and the scroll position belong to the main screen; showing the tab again refreshes quietly.
+    LaunchedEffect(loader) { loader.show() }
 
     // On the list itself Back is the tab shell's; only an open message is closed here.
     BackHandler(enabled = openId != null) { openId = null }
@@ -139,7 +128,7 @@ fun MessagesScreen(
 }
 
 /**
- * One message as a card: avatar, who, the clock time, a labeled type ("Receptionist" or "Voicemail") with its own
+ * One message as a card: avatar, who with the clock time at the right, a labeled type on its own line ("Receptionist" or "Voicemail") with its own
  * icon, two lines of preview, an unread dot, and the call button.
  */
 @Composable
@@ -167,36 +156,51 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
             modifier = Modifier.clearAndSetSemantics { contentDescription = description },
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    title,
-                    fontSize = 20.sp,
-                    lineHeight = 26.sp,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (unread) {
-                    Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-                }
-            }
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Who, with the unread dot and the time at the right edge of the same row. When a large font leaves the
+            // name too little room beside them, the dot and time drop to a line of their own instead of cutting the name.
+            NameAndTime(
+                name = {
+                    Text(
+                        // A number used as the title never breaks inside itself.
+                        if (call.name == null) title.replace(' ', '\u00A0') else title,
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (unread) {
+                            Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                        }
+                        if (time != null) {
+                            Text(
+                                time.replace(' ', '\u00A0'),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                },
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(
                     if (type == MessageType.VOICEMAIL) Icons.Outlined.Voicemail else Icons.Outlined.SupportAgent,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 2.dp).size(18.dp),
+                    modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    // Non-breaking spaces keep "9:12 AM" whole when a large font wraps the line.
-                    listOfNotNull(typeLabel, time?.replace(' ', '\u00A0')).joinToString(" · "),
+                    typeLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
             Text(
@@ -206,6 +210,40 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/**
+ * [name] on the left and [trailing] (the unread dot and the time) at the right edge of the same row. When the name's
+ * natural width plus the trailing part does not fit, the trailing part moves to its own line, right-aligned, and the
+ * name keeps the full width, so a large font never wraps the time or cuts the name beside the dot.
+ */
+@Composable
+private fun NameAndTime(name: @Composable () -> Unit, trailing: @Composable () -> Unit) {
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+    androidx.compose.ui.layout.Layout(content = {
+        Box { name() }
+        Box { trailing() }
+    }) { measurables, constraints ->
+        val nameM = measurables[0]
+        val trailM = measurables[1]
+        val trail = trailM.measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val natural = nameM.maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity)
+        val sideBySide = natural + gap + trail.width <= constraints.maxWidth
+        val nameWidth = if (sideBySide) natural else constraints.maxWidth
+        val nameP = nameM.measure(constraints.copy(minWidth = 0, minHeight = 0, maxWidth = nameWidth))
+        if (sideBySide) {
+            val height = maxOf(nameP.height, trail.height)
+            layout(constraints.maxWidth, height) {
+                nameP.placeRelative(0, (height - nameP.height) / 2)
+                trail.placeRelative(constraints.maxWidth - trail.width, (height - trail.height) / 2)
+            }
+        } else {
+            layout(constraints.maxWidth, nameP.height + trail.height) {
+                nameP.placeRelative(0, 0)
+                trail.placeRelative(constraints.maxWidth - trail.width, nameP.height)
+            }
         }
     }
 }

@@ -50,6 +50,7 @@ import dev.n8builds.commshub.ui.home.CallsHeader
 import dev.n8builds.commshub.ui.home.HomeStatus
 import dev.n8builds.commshub.ui.home.ReadyVia
 import dev.n8builds.commshub.ui.keypad.KeypadScreen
+import dev.n8builds.commshub.ui.call.PreviewRingingSettingsRows
 import dev.n8builds.commshub.ui.setup.SetupScreen
 import dev.n8builds.commshub.ui.shell.MainTab
 import dev.n8builds.commshub.ui.shell.TabChrome
@@ -215,6 +216,7 @@ class ScreenshotTest {
         call("m5", CallKind.VOICEMAIL, ago(3, 12, 5), "Dana Demo", "+15555550106", true, AudioStatus.READY, "Just checking in, nothing urgent. Talk to you next week.", 18),
         call("m6", CallKind.ASSISTANT, ago(3, 9, 30), null, "+15555550112", true, gist = "Left a question about opening hours. The receptionist gave the hours and the address."),
         call("m7", CallKind.VOICEMAIL, ago(12, 10, 15), "Eli Fakename", "+15555550108", true, AudioStatus.READY, null, 9),
+        call("m8", CallKind.ASSISTANT, ago(14, 9, 45), "Alexandria Examplesworth-Longname", "+15555550114", false, gist = "Asked about the schedule for the spring installation."),
     )
 
     @Composable
@@ -247,8 +249,9 @@ class ScreenshotTest {
             ContactItem("k4", "Dana Demo", null, false, listOf("+15555550106")),
             ContactItem("k5", "Eli Fakename", "Fakename and Sons", false, listOf("+15555550108")),
             ContactItem("k6", "Frankie Test", null, false, listOf("+15555550109")),
+            ContactItem("k7", "Gale Longcompany", "Example International Holdings and Sons Limited", false, listOf("+15555550115", "+15555550116")),
         ),
-        total = 6,
+        total = 7,
         loadedOnce = true,
     )
 
@@ -279,6 +282,7 @@ class ScreenshotTest {
             onSignOut = {},
             onBack = {},
             versionText = "Version 0.1.4 (5)",
+            ringingRows = { PreviewRingingSettingsRows(ringtone = "Default (Example Tone)") },
         )
     }
 
@@ -394,7 +398,7 @@ class ScreenshotTest {
     private val paused = PlayerState(phase = PlaybackPhase.PAUSED, positionMs = 18_000, durationMs = 190_000, earpieceAvailable = true)
 
     @Composable
-    private fun Detail(call: CallDetail, player: PlayerState) {
+    private fun Detail(call: CallDetail, player: PlayerState, summaryExpanded: Boolean = false) {
         CallDetailScreen(
             state = DetailState.Loaded(call),
             player = null,
@@ -403,6 +407,7 @@ class ScreenshotTest {
             onBack = {},
             onRetry = {},
             onCallBack = {},
+            summaryExpanded = summaryExpanded,
             extra = {
                 BlockButton(number = "+15555550101", blocked = false, busy = false, onToggle = {})
             },
@@ -411,6 +416,8 @@ class ScreenshotTest {
 
     @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
     @Test fun thread() = shot("thread-dark") { Detail(thread, paused) }
+
+    @Test fun threadSummaryOpen() = shot("thread-dark-summary-open") { Detail(thread, paused, summaryExpanded = true) }
 
     @Config(qualifiers = "w360dp-h1900dp-xxhdpi")
     @Test fun threadLargeFont() = shot("thread-dark-font1.3", fontScale = 1.3f) { Detail(thread, paused) }

@@ -3,7 +3,7 @@ package dev.n8builds.commshub.ui.history
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,11 +16,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.SnackbarHostState
 import dev.n8builds.commshub.AppGraph
+import dev.n8builds.commshub.R
 import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.data.AudioStatus
 import dev.n8builds.commshub.data.CallAudio
@@ -36,8 +39,8 @@ import kotlinx.coroutines.delay
 
 /**
  * The Calls tab: the plain call log (All and Missed), the "Search contacts" field that opens the contacts list, and one call
- * opened from the log. Everything it holds (the loaded pages, the
- * open call, the player) belongs to this composition and is dropped when the tab is left.
+ * opened from the log. The loaded pages and the scroll position ([loader], [listState]) are kept by the
+ * main screen while the app is open; the open call and the player belong to this composition.
  *
  * [header] is the connection status and the update card above the list. [onCallBack] hands a number
  * to the dial pad; null hides the button.
@@ -46,24 +49,17 @@ import kotlinx.coroutines.delay
 fun CallHistoryRoute(
     graph: AppGraph,
     chrome: TabChrome,
+    loader: CallListLoader,
+    listState: LazyListState,
     header: @Composable () -> Unit,
     onCallBack: ((String) -> Unit)?,
 ) {
     var filter by rememberSaveable { mutableStateOf(CallFilter.ALL) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var showContacts by rememberSaveable { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val loader = remember {
-        CallListLoader(
-            scope = scope,
-            api = graph.callHistoryApi,
-            cache = graph.callListCache,
-            session = { graph.sessionStore.load() },
-            onSessionRevoked = graph::sessionRevokedByServer,
-        )
-    }
-    LaunchedEffect(loader) { loader.start() }
-    val listState = rememberLazyListState()
+    // The loader and the scroll position belong to the main screen, so they survive a switch to another tab;
+    // showing the tab again refreshes the list quietly.
+    LaunchedEffect(loader) { loader.show() }
 
     // On the list itself Back is the tab shell's; only an open call or the contacts list is closed here.
     BackHandler(enabled = openId != null) { openId = null }
@@ -104,6 +100,8 @@ internal fun CallDetailRoute(
     onCallBack: ((String) -> Unit)?,
 ) {
     val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    val seenFailedText = stringResource(R.string.detail_seen_failed)
     var state by remember(id) { mutableStateOf<DetailState>(DetailState.Loading) }
     var attempt by remember(id) { mutableIntStateOf(0) }
     val call by graph.callController.state.collectAsStateWithLifecycle()
@@ -117,9 +115,16 @@ internal fun CallDetailRoute(
             is HubResult.Ok -> {
                 state = DetailState.Loaded(result.value)
                 if (!result.value.item.seen) {
-                    // The first opening counts, as in the Hub; a failure here changes nothing on screen.
-                    graph.callHistoryApi.markSeen(session, id)
-                    onSeen(id)
+                    // The first opening counts, as in the Hub. The lists show it as read only once the server agreed;
+                    // a refusal says so in a snackbar (a signed-out session already sends the owner to sign-in).
+                    when (val marked = graph.callHistoryApi.markSeen(session, id)) {
+                        is HubResult.Ok -> onSeen(id)
+                        is HubResult.Failed -> if (HistoryText.seenFailureShown(marked.error)) {
+                            snackbar.showSnackbar(seenFailedText)
+                        } else {
+                            graph.sessionRevokedByServer()
+                        }
+                    }
                 }
             }
             is HubResult.Failed -> {
@@ -175,6 +180,7 @@ internal fun CallDetailRoute(
         onBack = onBack,
         onRetry = { attempt++ },
         onCallBack = onCallBack,
+        snackbarHostState = snackbar,
         extra = {
             if (caller != null) {
                 BlockButton(

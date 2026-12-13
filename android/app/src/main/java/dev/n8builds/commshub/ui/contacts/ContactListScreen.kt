@@ -183,16 +183,26 @@ private fun ContactCard(contact: ContactItem, onClick: () -> Unit) {
                 lineHeight = 26.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle.isNotEmpty()) {
+            // The organization and the number each get a line, so a long company name never splits the number.
+            contact.organization?.takeIf { it.isNotBlank() }?.let {
                 Text(
-                    subtitle,
+                    it,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ContactText.numberLine(contact)?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
             if (contact.personal) {

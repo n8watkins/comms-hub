@@ -186,6 +186,9 @@
     <string name="detail_summary">Summary</string>
     <string name="detail_next_step">Next step</string>
     <string name="detail_details">Details</string>
+    <string name="detail_more">More</string>
+    <string name="detail_less">Less</string>
+    <string name="detail_seen_failed">Could not mark this as read, so it still shows as new. Try opening it again later.</string>
     <string name="detail_voicemail">Voicemail</string>
     <string name="detail_transcript">Conversation</string>
     <string name="detail_speaker_receptionist">Receptionist</string>

@@ -313,6 +313,20 @@ class CallController(
         onSessionEvent(SessionEvent.Invite(UUID.randomUUID(), callerName, callerNumber))
     }
 
+    /**
+     * Debug builds only, with [simulateSocketInvite]: answers the made-up call as if Telnyx had connected
+     * it (Telecom answers and the call shows as connected), so the in-call keys can be tried on an emulator.
+     * No audio flows, because no Telnyx call exists.
+     */
+    internal fun simulateAnswered() {
+        val call = _state.value ?: return
+        if (!call.isIncoming || !call.isRinging) return
+        reduce(CallEvent.AnswerRequested)
+        CallService.start(context)
+        telecomActions?.trySend(TelecomAction.Answer)
+        reduce(CallEvent.MediaActive(clock()))
+    }
+
     private fun onSessionEvent(event: SessionEvent) {
         val call = _state.value
         when (event) {

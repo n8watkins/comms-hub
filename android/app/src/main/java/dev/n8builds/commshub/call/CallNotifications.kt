@@ -17,6 +17,7 @@ import dev.n8builds.commshub.R
 import dev.n8builds.commshub.phone.PhoneNumbers
 import dev.n8builds.commshub.ui.MainActivity
 import dev.n8builds.commshub.ui.call.CallActivity
+import dev.n8builds.commshub.ui.launch.RequestTrampolineActivity
 
 /**
  * Builds the call notifications.
@@ -203,9 +204,8 @@ class CallNotifications(private val context: Context) {
             val callBack = PendingIntent.getActivity(
                 context,
                 REQUEST_MISSED_CALL_BACK + e164.hashCode(),
-                Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    .putExtra(MainActivity.EXTRA_DIAL_NUMBER, e164),
+                // Fills the keypad; the owner taps Call. Only the app can reach the trampoline.
+                RequestTrampolineActivity.dialIntent(context, e164, place = false),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             builder.addAction(R.drawable.ic_stat_call, context.getString(R.string.action_call_back), callBack)

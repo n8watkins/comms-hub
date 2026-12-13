@@ -138,7 +138,8 @@ The app rings by itself, like the system phone app, instead of leaving the sound
 - It stops both the moment the call stops ringing, whatever stopped it: Answer or Decline here, a headset or car kit answering through Telecom, the caller hanging up, a "Missed call!" or "Answered Elsewhere" push, a failure.
 - It follows the phone's settings (`call/RingPolicy.kt`): ringer on rings, and vibrates when "vibrate while ringing" is on; vibrate mode only vibrates; silent mode stays quiet.
 - Do Not Disturb stays quiet unless it lets calls from anyone through, because the app cannot tell whether a caller is a contact without the contacts permission.
-- Changing the ringer switch or Do Not Disturb while it rings takes effect at once, and a volume key on the call screen quiets the current call.
+- Changing the ringer switch or Do Not Disturb while it rings takes effect at once.
+- A volume key or the power button silences the ring and leaves the call ringing (below, "Volume keys and the power button").
 - The ringtone plays through Android's `Ringtone` with ringtone audio attributes, so the ring volume applies; the vibration uses the ringtone vibration usage, so the phone's ring vibration strength applies.
 - Neither takes audio focus or changes the audio mode, and both end with the process, since the player and the vibration belong to it.
 - The incoming-call notification (channel `incoming_calls_v2`, "Incoming calls") is silent and does not vibrate; it only shows the call and opens the full-screen call screen.
@@ -164,6 +165,37 @@ If the chosen sound can no longer be opened (deleted, or its app removed), the p
 
 "Test ring" in Settings counts down five seconds, so the phone can be locked first, then rings for eight seconds exactly as a call does (the ringtone, the vibration and the incoming call on the one surface below), with "Test caller".
 It never touches Telnyx or Telecom and places no call; Answer, Decline and Stop end it, and a real call takes over at once.
+
+### Volume keys and the power button
+
+Like the system phone app:
+
+- While a call rings, volume up, volume down and the power button silence the ringtone and the vibration at once (`RingingController.silence`).
+  The call keeps ringing silently: the caller notices nothing, Answer and Decline still work, and the server's ring timeout still hands it to the receptionist.
+  Silencing changes no volume, and the next call rings as usual.
+- Once a call is answered (and for outgoing calls), the volume keys change the call volume (the voice call stream, `CallKeys.volumeStream`), and the power button only turns the screen off; the call goes on.
+
+What the app can see, and where:
+
+| While it rings | Volume key | Power button |
+|---|---|---|
+| The call screen, app open | Silences | Silences |
+| The call screen over the lock screen | Silences | Silences |
+| The banner over another app | Not seen by the app: the ring goes on | Silences |
+
+- Android keeps both keys from the app while Telecom has a call ringing: `PhoneWindowManager` logs "VOLUME key-down while ringing: Silence ringer!" and asks Telecom to silence it.
+  Telecom only passes that on to a `ConnectionService` call ("silence() request on a call without a connection service" for this app's calls), and Core-Telecom 1.1.0 has no silence callback, so for an app that rings by itself it silenced nothing.
+- On the call screen the key release still reaches the app, so `CallActivity` silences on the press (the test ring, which Telecom does not know) and on the release.
+- Over another app the release goes to that app, and no other signal reaches Comms Hub (the volume does not change), so there a volume key cannot silence the ring; Answer, Decline or the power button can.
+- The power key never reaches an app; the screen going off does (`AndroidRingEnvironment.watchScreenOff`, about half a second after the press).
+  The call screen keeps the screen on while it rings, so there the screen goes off only for the power button or a cover; over another app a screen timeout during the ring would also silence it.
+- The power button never ends a ringing call: Android only silences it.
+  With "power button ends call" switched on (on a Samsung "Press Side key to end calls", under "Answering and ending calls" in the Phone app's settings or in Accessibility), Android itself ends a connected call when the power button is pressed with the screen on; Telecom tells the app (`onDisconnect`) and the app cannot refuse it.
+  On the emulator, with that setting, the power button still only silenced a ringing call.
+
+Why: on the owner's Samsung (version 0.1.11), a volume key during a ringing call changed nothing and the call then ended.
+Checked on an Android 16 emulator with the debug seam below: neither volume keys nor the power button ended the call or silenced the ring, in all three places; the call kept ringing, and no volume changed.
+The server record for that call (the app rang, nobody answered, the receptionist took it after about 20 seconds) fits the ring timeout ending it, not a key.
 
 ### One Answer on screen: where a ringing call shows
 
@@ -201,6 +233,9 @@ Sources:
 Checking it on an emulator without the live server: debug builds have `DebugIncomingCallReceiver` (`app/src/debug`), which rings a made-up call as if its invite had come over the socket.
 `adb shell am broadcast -n dev.n8builds.commshub/.call.DebugIncomingCallReceiver --es name Caller --es number +15555550123`
 Only adb can send it (it is guarded by `android.permission.DUMP`); Decline ends the made-up call, and Answer cannot connect because no Telnyx call exists.
+`--es action answer` instead answers the ringing made-up call as if Telnyx had connected it (Telecom shows it active, no audio flows), to try the in-call keys.
+For a locked phone or another app in front, set a PIN (`adb shell locksettings set-pin 1234`) and allow the app to start its call service from the background as a call push does (`adb shell cmd deviceidle tempwhitelist -d 120000 dev.n8builds.commshub`) before sending it.
+Then `adb shell input keyevent KEYCODE_VOLUME_DOWN` or `KEYCODE_POWER`, and `adb shell dumpsys audio | grep RINGTONE` shows whether the ringtone still plays (`state:started`) and `adb shell dumpsys telecom | grep state=` that the call still rings.
 "Test ring" follows the same table when it starts ringing, but leaving its call screen does not bring a banner back.
 
 ### The full-screen call screen on a locked phone
@@ -234,7 +269,7 @@ Sources:
 ## Outgoing calls
 
 The dial pad, Call back and (later) the contacts list all start a call through one function, `rememberStartCall` in `ui/dialer/StartCall.kt`.
-Inside the app's screens it is `LocalStartCall.current`; from outside them (a notification, a widget) it is `StartCall.intent(context, number)`.
+Inside the app's screens it is `LocalStartCall.current`; from outside them (a notification, a widget) it is `StartCall.intent(context, number)`, wrapped in an immutable PendingIntent (see "Which parts other apps can reach").
 Each path gets the same checks, in this order:
 
 1. `call/DialPolicy.kt` checks the number: US and Canadian numbers (toll-free included) are placed; emergency numbers (911, 112, 988 and others) open the phone's own dialer with the number filled in and are never placed through the business line; international, Caribbean, premium, star and service codes are refused with one plain sentence.
@@ -352,7 +387,23 @@ How signing in works:
 
 The sign-in screen's states (ready, signing in, cancelled, not the allowed account, no network, server unreachable, no Google account, too many tries, not set up, signed out from the Hub) can all be seen without an account in debug builds:
 `adb shell am start -n dev.n8builds.commshub/.ui.signin.SignInPreviewActivity --es state not_allowed` (states: `working`, `cancelled`, `revoked`, `not_allowed`, `offline`, `unreachable`, `no_account`, `rate_limited`, `not_set_up`, `other`).
-That screen exists only in debug builds (`app/src/debug`).
+That screen exists only in debug builds (`app/src/debug`), and only adb can open it (see the next section).
+
+## Which parts other apps can reach
+
+The app is the owner's business phone, so no other app on the phone, and no web page, may make it call, text, block, save a contact or change anything.
+`MainActivity` is the only component of ours that any app can start, because it is the launcher.
+It never acts on its intent's extras or data: any app could put a number and "call it now" there.
+Requests from the app's own notifications (Call back fills the keypad, a message, a meeting and its decline question, a person's texts) go to `ui/launch/RequestTrampolineActivity`, which is not exported.
+Only the app's own explicit, immutable PendingIntents reach it; it hands the request to `MainActivity` inside the process (`InAppRequests`, taken once and dropped after 10 seconds) and opens it with a plain intent.
+The trampoline runs in a task of its own that stays out of Recents and ignores a relaunch from history, so a request is never repeated.
+`StartCall.intent` (call a number at once) goes through the same trampoline.
+Every other activity, service and receiver of ours is not exported; boot and package-replaced broadcasts and Firebase messages reach theirs because the system delivers them.
+The debug-only `SignInPreviewActivity` and `DebugIncomingCallReceiver` are exported but need `android.permission.DUMP`, which adb's shell holds and no app can, so `adb shell am start` and `adb shell am broadcast` still work.
+Debug builds give Compose tooling's `PreviewActivity` the same DUMP guard, because it runs any composable named in its extras.
+Library parts that the system reaches keep their own permissions (Firebase, Telecom, WorkManager, profile installer).
+Two library parts stay open to every app and do nothing with what they are sent: core-telecom's `MuteStateReceiver` (reads the mute state from the system) and, in debug builds only, the empty `ComponentActivity` from Compose's test manifest.
+`RequestTrampolineTest` checks all of this against the merged manifest and fails if anything else becomes reachable without a permission.
 
 ## How the app is put together
 
@@ -679,7 +730,13 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] One Answer on screen, phone unlocked in another app (or on the home screen): call; only the banner shows (no call screen takes over), and it rings; Answer on the banner answers.
 - [ ] One Answer on screen, phone locked: call; the call screen fills the locked screen with no banner, and it rings.
 - [ ] While it rings on the call screen, press Home: the banner comes back with Answer; tap the banner: the call screen returns without a banner.
-- [ ] While it rings on the call screen, press the power button: the screen stays off until pressed again (it keeps ringing), then the call screen is back.
+- [ ] While it rings on the call screen, press the power button: the ringtone and vibration stop at once and the screen stays off until pressed again; then the call screen is back, still ringing silently, and Answer works.
+- [ ] Comms Hub open, call: press volume down: the ring and vibration stop, the call screen stays with Answer and Decline, and the ring volume is unchanged; press volume up: nothing more happens.
+- [ ] Phone locked, call: press volume up on the full-screen call screen: the ring stops and the call keeps ringing; Decline sends the caller to the receptionist right away.
+- [ ] Phone locked, call: press the power button: the ring stops, the call is not declined; let it ring out: the receptionist takes it and a missed call shows.
+- [ ] Unlocked in another app, call: press the power button: the ring stops; wake the phone: the call still shows in the shade with Answer. (A volume key there does not silence it: Android keeps that key from the app.)
+- [ ] After a silenced call, call again: it rings with sound and vibration.
+- [ ] In a call, press volume up and down: the call volume changes (the in-call volume slider shows); press the power button: the screen goes off and the call goes on, unless "Press Side key to end calls" is on, which ends it (Android's own setting).
 - [ ] Settings, Test ring, stay in Settings: the call screen opens with no banner; again, then go to the home screen during the countdown: only the banner.
 - [ ] After a call has ended, another app's notification plays its normal sound (the phone is not left "in a call").
 - [ ] Settings, Hide the connected notification: switch off "Background connection": the notice is gone, the status line still says connected in the background, and a call still rings at once.

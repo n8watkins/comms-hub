@@ -199,6 +199,31 @@ class AndroidRingEnvironment(private val context: Context) {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
+
+    /**
+     * Calls [onScreenOff] whenever the screen goes off, for the life of the process, so the power button
+     * silences a ringing call ([RingingController.silence]) in every place it shows: the call screen, the
+     * call screen over the lock screen, and the banner over another app.
+     *
+     * The app cannot see the power key itself: Android keeps it, and for a ringing call it only asks
+     * Telecom to silence the ringer, which reaches nothing in an app that rings by itself (Telecom logs
+     * "silence() request on a call without a connection service"). The screen going off is what the app
+     * can see. While the call screen shows a ringing call it keeps the screen on, so there the screen only
+     * goes off for the power button (or a cover); Android sends this broadcast only to receivers
+     * registered at run time.
+     */
+    fun watchScreenOff(onScreenOff: () -> Unit) {
+        ContextCompat.registerReceiver(
+            context,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action == Intent.ACTION_SCREEN_OFF) onScreenOff()
+                }
+            },
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
 }
 
 /**

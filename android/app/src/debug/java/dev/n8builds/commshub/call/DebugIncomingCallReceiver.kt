@@ -11,13 +11,20 @@ import dev.n8builds.commshub.CommsHubApp
  *
  * `adb shell am broadcast -n dev.n8builds.commshub/.call.DebugIncomingCallReceiver --es name "Test caller" --es number +15555550123`
  *
+ * With `--es action answer` instead, it answers that ringing call as if Telnyx had connected it, so the
+ * in-call keys (volume, power) can be tried; no audio flows.
+ *
  * Only adb can send it: the manifest guards it with `android.permission.DUMP`, which apps cannot hold.
- * Decline ends the made-up call; Answer cannot connect, because no Telnyx call exists.
+ * Decline ends the made-up call; Answer on the screen cannot connect, because no Telnyx call exists.
  */
 class DebugIncomingCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val graph = (context.applicationContext as CommsHubApp).graph
-        graph.callController.simulateSocketInvite(
+        val controller = (context.applicationContext as CommsHubApp).graph.callController
+        if (intent.getStringExtra(EXTRA_ACTION) == ACTION_ANSWER) {
+            controller.simulateAnswered()
+            return
+        }
+        controller.simulateSocketInvite(
             callerName = intent.getStringExtra(EXTRA_NAME),
             callerNumber = intent.getStringExtra(EXTRA_NUMBER),
         )
@@ -26,5 +33,7 @@ class DebugIncomingCallReceiver : BroadcastReceiver() {
     private companion object {
         const val EXTRA_NAME = "name"
         const val EXTRA_NUMBER = "number"
+        const val EXTRA_ACTION = "action"
+        const val ACTION_ANSWER = "answer"
     }
 }

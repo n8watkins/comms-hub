@@ -312,6 +312,10 @@ class AppGraph(private val context: Context) {
             }
         }
         ringEnvironment.watch(ringing::onRingerSettingsChanged)
+        // The power button silences a ringing call and leaves it ringing, like the system phone app.
+        ringEnvironment.watchScreenOff {
+            if (ringing.silence()) Log.i(TAG, "Screen off while ringing: ring silenced, the call still rings")
+        }
         callController.onCallCleared = {
             disconnectIfUnwanted()
             // A call push may have woken the app; this is a chance to start holding the socket.

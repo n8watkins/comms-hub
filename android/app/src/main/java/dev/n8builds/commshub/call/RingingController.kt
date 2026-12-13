@@ -66,12 +66,27 @@ class RingingController(
         update()
     }
 
-    /** The owner pressed a volume key on the call screen: quiet this call, like the system phone app. */
-    fun silence() {
-        if (current == null) return
+    /**
+     * Silences the ring now, like the system phone app does for a volume key or the power button: the
+     * ringtone and the vibration stop, and the call itself goes on ringing (Answer and Decline still work,
+     * and the caller notices nothing). The one "silence this ring" action: the call screen calls it for a
+     * volume key, and the screen-off watcher for the power button.
+     *
+     * It acts only on an incoming call that rings here (or the test ring), never on an outgoing call or a
+     * call in progress. Calling it again changes nothing, and the next call rings again as usual.
+     *
+     * Returns true while an incoming call (or the test ring) rings, silenced now or before, so a volume key
+     * can be kept from changing a volume as well; false when nothing rings here.
+     */
+    fun silence(): Boolean {
+        if (current == null) return false
         silenced = true
         stopOutputs()
+        return true
     }
+
+    /** True once [silence] quieted the ringing call; false again for the next call. */
+    val isSilenced: Boolean get() = current != null && silenced
 
     /** The ringer switch or Do Not Disturb changed while ringing: follow it. */
     fun onRingerSettingsChanged() {

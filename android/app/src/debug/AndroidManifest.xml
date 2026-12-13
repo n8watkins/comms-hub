@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Debug builds only: a screen that shows the sign-in screen in any of its states, for screenshots
      and design review, without a Google account. Release builds do not contain it. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application>
+        <!-- Compose tooling's PreviewActivity (debugImplementation) runs any composable named in its extras and is
+             exported with no permission. Android Studio starts it through adb, which holds DUMP; no app can. -->
+        <activity
+            android:name="androidx.compose.ui.tooling.PreviewActivity"
+            android:permission="android.permission.DUMP"
+            tools:node="merge" />
+
         <!-- Exported for `adb shell am start` only: DUMP is held by adb's shell and never by an app. -->
         <activity
             android:name=".ui.signin.SignInPreviewActivity"

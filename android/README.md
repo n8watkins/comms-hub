@@ -269,7 +269,7 @@ Sources:
 ## Outgoing calls
 
 The dial pad, Call back and (later) the contacts list all start a call through one function, `rememberStartCall` in `ui/dialer/StartCall.kt`.
-Inside the app's screens it is `LocalStartCall.current`; from outside them (a notification, a widget) it is `StartCall.intent(context, number)`.
+Inside the app's screens it is `LocalStartCall.current`; from outside them (a notification, a widget) it is `StartCall.intent(context, number)`, wrapped in an immutable PendingIntent (see "Which parts other apps can reach").
 Each path gets the same checks, in this order:
 
 1. `call/DialPolicy.kt` checks the number: US and Canadian numbers (toll-free included) are placed; emergency numbers (911, 112, 988 and others) open the phone's own dialer with the number filled in and are never placed through the business line; international, Caribbean, premium, star and service codes are refused with one plain sentence.
@@ -387,7 +387,23 @@ How signing in works:
 
 The sign-in screen's states (ready, signing in, cancelled, not the allowed account, no network, server unreachable, no Google account, too many tries, not set up, signed out from the Hub) can all be seen without an account in debug builds:
 `adb shell am start -n dev.n8builds.commshub/.ui.signin.SignInPreviewActivity --es state not_allowed` (states: `working`, `cancelled`, `revoked`, `not_allowed`, `offline`, `unreachable`, `no_account`, `rate_limited`, `not_set_up`, `other`).
-That screen exists only in debug builds (`app/src/debug`).
+That screen exists only in debug builds (`app/src/debug`), and only adb can open it (see the next section).
+
+## Which parts other apps can reach
+
+The app is the owner's business phone, so no other app on the phone, and no web page, may make it call, text, block, save a contact or change anything.
+`MainActivity` is the only component of ours that any app can start, because it is the launcher.
+It never acts on its intent's extras or data: any app could put a number and "call it now" there.
+Requests from the app's own notifications (Call back fills the keypad, a message, a meeting and its decline question, a person's texts) go to `ui/launch/RequestTrampolineActivity`, which is not exported.
+Only the app's own explicit, immutable PendingIntents reach it; it hands the request to `MainActivity` inside the process (`InAppRequests`, taken once and dropped after 10 seconds) and opens it with a plain intent.
+The trampoline runs in a task of its own that stays out of Recents and ignores a relaunch from history, so a request is never repeated.
+`StartCall.intent` (call a number at once) goes through the same trampoline.
+Every other activity, service and receiver of ours is not exported; boot and package-replaced broadcasts and Firebase messages reach theirs because the system delivers them.
+The debug-only `SignInPreviewActivity` and `DebugIncomingCallReceiver` are exported but need `android.permission.DUMP`, which adb's shell holds and no app can, so `adb shell am start` and `adb shell am broadcast` still work.
+Debug builds give Compose tooling's `PreviewActivity` the same DUMP guard, because it runs any composable named in its extras.
+Library parts that the system reaches keep their own permissions (Firebase, Telecom, WorkManager, profile installer).
+Two library parts stay open to every app and do nothing with what they are sent: core-telecom's `MuteStateReceiver` (reads the mute state from the system) and, in debug builds only, the empty `ComponentActivity` from Compose's test manifest.
+`RequestTrampolineTest` checks all of this against the merged manifest and fails if anything else becomes reachable without a permission.
 
 ## How the app is put together
 

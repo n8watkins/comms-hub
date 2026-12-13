@@ -11,6 +11,7 @@ import android.content.pm.ComponentInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
+import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.call.CallNotifications
 import dev.n8builds.commshub.notify.HoldContent
 import dev.n8builds.commshub.notify.HubNotifications
@@ -25,6 +26,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,7 +71,7 @@ class RequestTrampolineTest {
     // What other apps can reach.
 
     @Test
-    fun `the trampoline cannot be started by another app, MainActivity can and is the only one of ours`() {
+    fun `the trampoline cannot be started by another app, and only MainActivity and two harmless library parts are open to all`() {
         val pm = context.packageManager
         assertFalse(pm.getActivityInfo(ComponentName(context, RequestTrampolineActivity::class.java), 0).exported)
         assertTrue(pm.getActivityInfo(ComponentName(context, MainActivity::class.java), 0).exported)
@@ -78,26 +80,40 @@ class RequestTrampolineTest {
             context.packageName,
             PackageManager.GET_ACTIVITIES or PackageManager.GET_RECEIVERS or PackageManager.GET_SERVICES or PackageManager.GET_PROVIDERS,
         )
-        val ours = listOfNotNull(info.activities, info.receivers, info.services, info.providers)
-            .flatMap { it.toList() }
-            .filter { it.name.startsWith("dev.n8builds.commshub.") }
         fun ComponentInfo.permission(): String? = when (this) {
             is android.content.pm.ActivityInfo -> permission
             is android.content.pm.ServiceInfo -> permission
             is android.content.pm.ProviderInfo -> readPermission
             else -> null
         }
-        val openToAnyApp = ours.filter { it.exported && it.permission() == null }.map { it.name }
-        assertEquals(listOf(MainActivity::class.java.name), openToAnyApp)
+        val openToAnyApp = listOfNotNull(info.activities, info.receivers, info.services, info.providers)
+            .flatMap { it.toList() }
+            .filter { it.exported && it.permission() == null }
+            .map { it.name }
+            .toSet()
+        val allowed = setOf(
+            MainActivity::class.java.name,
+            // core-telecom: told by the system that the microphone mute changed; it reads the state from AudioManager.
+            "androidx.core.telecom.internal.MuteStateReceiver",
+        ) + if (BuildConfig.DEBUG) {
+            // compose ui-test-manifest (debug builds only): an empty activity for Compose tests.
+            setOf("androidx.activity.ComponentActivity")
+        } else {
+            emptySet()
+        }
+        assertEquals(allowed, openToAnyApp)
     }
 
     @Test
     fun `the debug-only screens and receivers need DUMP, which only adb's shell holds`() {
+        assumeTrue("release builds do not contain them", BuildConfig.DEBUG)
         val pm = context.packageManager
         val preview = ComponentName(context.packageName, "dev.n8builds.commshub.ui.signin.SignInPreviewActivity")
         assertEquals(android.Manifest.permission.DUMP, pm.getActivityInfo(preview, 0).permission)
         val ring = ComponentName(context.packageName, "dev.n8builds.commshub.call.DebugIncomingCallReceiver")
         assertEquals(android.Manifest.permission.DUMP, pm.getReceiverInfo(ring, 0).permission)
+        val tooling = ComponentName(context.packageName, "androidx.compose.ui.tooling.PreviewActivity")
+        assertEquals(android.Manifest.permission.DUMP, pm.getActivityInfo(tooling, 0).permission)
     }
 
     // The app's own paths still work.

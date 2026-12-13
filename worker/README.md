@@ -517,6 +517,32 @@ They are step 11 of the deploy order below.
 12. On the computer run `pass-env set comms-hub/GOOGLE_REFRESH_TOKEN` and paste it, uncomment its line in `../.env.pass`, then `cd worker && pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN`.
 13. In Google Contacts make the three labels if they do not exist: Personal, N8 Builds, TechForPros (the names are the `LABEL_` vars).
 
+### Which calendars the receptionist uses
+
+Two settings, both optional secrets, because a calendar id is an account identifier and this repository is public.
+Without them nothing changes: bookings go to `primary` and only `primary` is checked.
+
+- `GOOGLE_CALENDAR_ID` is the calendar the receptionist writes to: holds, confirmed meetings, moves and deletes.
+  It is always counted as busy too, even when it is not in the list below.
+- `GOOGLE_BUSY_CALENDAR_IDS` is a comma-separated list of calendar ids whose busy times all count when times are offered and when a hold is made.
+  Google answers all of them in one free/busy request, at most 50 calendars in one request (`calendarExpansionMax`), and the Worker refuses to offer times for a longer list.
+
+If any listed calendar cannot be read (not found, no access), no times are offered, the same as when free/busy fails today.
+The log line `find_times_failed` or `hold_time_failed` says which position failed, never the id.
+Position 1 is the events calendar, positions 2 and up are the listed ones in order.
+A booking remembers the calendar its event is on (`bookings.calendar_id`), so changing `GOOGLE_CALENDAR_ID` later never strands an existing booking.
+A booking made before migration 0020 is treated as being on `primary`.
+`/health/deep` reports `busy_calendars`, a count only.
+
+To set them:
+
+1. In Google Calendar, open the business calendar's settings and copy its calendar id from "Integrate calendar".
+2. Run `pass-env set comms-hub/GOOGLE_CALENDAR_ID` and paste the id.
+3. Run `pass-env set comms-hub/GOOGLE_BUSY_CALENDAR_IDS` and paste the ids separated by commas, the business calendar and the personal ones.
+4. Uncomment both lines in `../.env.pass` and check with `pass-env check`.
+5. Run `pass-env run -- node scripts/check-google-connection.mjs`: it says how many calendars answered free/busy and whether the events calendar accepts a write.
+6. Deploy with `pass-env run -- node scripts/worker-deploy-with-secrets.mjs`, which sends both, after migration 0020 is applied.
+
 If a token is revoked or expires, `find_times` says the owner will get back to the caller, and the log shows `invalid_grant`.
 Open a new connect link to get a new token.
 
@@ -1202,6 +1228,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0017_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
 
 | `0019_booking_cancelled.sql` | Widens `bookings.status` to take `cancelled` (the table is rebuilt, every row kept) and adds `bookings.rescheduled_at` (when the owner last moved a confirmed meeting from the app). Number 0018 belongs to another branch, so the numbers rise with a gap until it lands. |
+| `0020_booking_calendar.sql` | Adds `bookings.calendar_id` (the calendar the booking's event is on; null for bookings made before, which the Worker treats as `primary`). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -1238,7 +1265,7 @@ A missing or unusable value falls back to its default and is logged.
 | `MEETING_EARLIEST_DAYS_AHEAD`, `MEETING_HORIZON_DAYS` | `1`, `14` | The earliest day offered (1 is tomorrow) and how far ahead anything may be offered or held. |
 | `FIND_TIMES_MAX_PER_CALL`, `HOLD_MAX_PER_CALL`, `HOLD_MAX_PER_NUMBER`, `HOLD_MAX_PENDING` | `2`, `1`, `2`, `5` | The tool limits. |
 | `HOLD_EXPIRY_HOURS` | `24` | A hold nobody decided on is deleted after this. |
-| `GOOGLE_CALENDAR_ID` | `primary` | |
+| `GOOGLE_CALENDAR_ID` | `primary` | The calendar bookings are written to. May be set as a secret instead, which replaces this value; see "Which calendars the receptionist uses". |
 | `BACKUP_TIME` | `03:00` | When the nightly backup is written, America/Los_Angeles, 24-hour. |
 | `BACKUP_KEEP_COPIES` | `14` | How many daily copies are kept, 1 to 90. |
 | `BACKUP_ALERT_AFTER_DAYS` | `2` | Failed days in a row before the owner gets one email, 1 to 30. |

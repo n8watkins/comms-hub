@@ -34,6 +34,7 @@ const NAMES = [
   "0017_push_notifications.sql",
   // There is no 0018: the number was set aside for work that ended up needing no migration. The numbers only have to rise.
   "0019_booking_cancelled.sql",
+  "0020_booking_calendar.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -159,6 +160,18 @@ describe("migrations", () => {
     ]);
     await db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = 'b1'").run();
     await expect(db.prepare("UPDATE bookings SET status = 'gone' WHERE id = 'b1'").run()).rejects.toThrow(/CHECK/);
+  });
+
+  it("0020 adds the booking's calendar and leaves existing rows with none", async () => {
+    for (const name of NAMES.slice(0, NAMES.indexOf("0020_booking_calendar.sql"))) await apply(name);
+    await db
+      .prepare(
+        "INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at) VALUES ('b1', 'confirmed', 'call', 's', 'e', '+15555550100', 'cc', 'Avery Sample', 'a@example.test', 1, 'why', 'ev', 'c')",
+      )
+      .run();
+    await apply("0020_booking_calendar.sql");
+    expect(await columns("bookings")).toContain("calendar_id");
+    expect(await db.prepare("SELECT id, event_id, calendar_id FROM bookings").all()).toMatchObject({ results: [{ id: "b1", event_id: "ev", calendar_id: null }] });
   });
 
   it("are each detected by the deep health check, which fails until the last one is applied", async () => {

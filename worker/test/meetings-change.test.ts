@@ -167,6 +167,31 @@ describe("cancel", () => {
   });
 });
 
+describe("a booking keeps the calendar its event is on", () => {
+  const BIZ = "biz-calendar-fake@example.test";
+
+  beforeEach(async () => {
+    google = new FakeGoogle();
+    h = await makeHarness({ GOOGLE_CALENDAR_ID: BIZ }, { google });
+  });
+
+  it("moves and cancels an older booking on the main calendar, though the business calendar is configured", async () => {
+    google.events.set("ev1", { id: "ev1", calendar: "primary", body: {}, query: new URLSearchParams() });
+    await insertBooking(env.DB, booking({ id: "old" }));
+    expect((await post("/api/bookings/old/reschedule", { startsAt: at(Date.now() + 72 * HOUR) })).status).toBe(200);
+    expect((await post("/api/bookings/old/cancel")).status).toBe(200);
+    expect(google.eventCalendars).toEqual(["PATCH primary", "DELETE primary"]);
+  });
+
+  it("uses the stored calendar of a newer booking", async () => {
+    google.events.set("ev1", { id: "ev1", calendar: "stored-fake", body: {}, query: new URLSearchParams() });
+    await insertBooking(env.DB, booking({ id: "new", calendar_id: "stored-fake" }));
+    expect((await post("/api/bookings/new/reschedule", { startsAt: at(Date.now() + 72 * HOUR) })).status).toBe(200);
+    expect((await post("/api/bookings/new/cancel")).status).toBe(200);
+    expect(google.eventCalendars).toEqual(["PATCH stored-fake", "DELETE stored-fake"]);
+  });
+});
+
 describe("reschedule", () => {
   const newStart = (): string => at(Date.now() + 72 * HOUR);
 

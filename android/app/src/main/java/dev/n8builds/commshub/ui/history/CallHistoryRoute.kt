@@ -210,6 +210,7 @@ internal fun CallDetailRoute(
                     blocked = caller in blockState.blocked,
                     busy = caller in blockState.busy,
                     onToggle = { blocker.toggle(caller) },
+                    pill = true,
                 )
             }
             if (saveNumber != null) {

@@ -10,6 +10,20 @@ const NOW = Date.UTC(2026, 11, 7, 18, 0);
 const la = (month: number, day: number, hour: number, minute = 0): number => zonedTimeToUtc(2026, month, day, hour, minute, "America/Los_Angeles");
 const starts = (slots: Array<{ startMs: number }>): number[] => slots.map((s) => s.startMs);
 
+describe("calendar settings", () => {
+  it("defaults to the main calendar alone when neither secret is set", () => {
+    expect(rules.calendarId).toBe("primary");
+    expect(rules.busyCalendarIds).toEqual(["primary"]);
+    expect(readMeetingRules({ GOOGLE_CALENDAR_ID: "  ", GOOGLE_BUSY_CALENDAR_IDS: " , " }).busyCalendarIds).toEqual(["primary"]);
+  });
+
+  it("always counts the events calendar first, and drops blanks and repeats from the list", () => {
+    const r = readMeetingRules({ GOOGLE_CALENDAR_ID: "biz-fake", GOOGLE_BUSY_CALENDAR_IDS: "one-fake, ,two-fake,one-fake,biz-fake" });
+    expect(r.calendarId).toBe("biz-fake");
+    expect(r.busyCalendarIds).toEqual(["biz-fake", "one-fake", "two-fake"]);
+  });
+});
+
 describe("phone numbers", () => {
   it("normalizes to E.164 assuming US when there is no country code", () => {
     expect(normalizePhone("(555) 555-0142")).toBe("+15555550142");

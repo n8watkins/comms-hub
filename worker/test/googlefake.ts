@@ -5,6 +5,8 @@ import { createGoogleClient, type GoogleClient } from "../src/google/client";
 
 export interface FakeEvent {
   id: string;
+  /** The calendar the event was made on; unset for an event a test seeds by hand. */
+  calendar?: string;
   body: Record<string, unknown>;
   query: URLSearchParams;
 }
@@ -34,6 +36,14 @@ export class FakeGoogle {
   pageSize = 1000;
   busy: Array<{ start: string; end: string }> = [];
   freeBusyFails = false;
+  /** Busy ranges of one calendar, by id; a calendar not listed here answers with `busy`. */
+  busyByCalendar: Record<string, Array<{ start: string; end: string }>> = {};
+  /** Calendars that answer free/busy with an error (not found, no access). */
+  readonly freeBusyErrors = new Set<string>();
+  /** The calendar ids asked in each free/busy request, in order. */
+  readonly freeBusyRequests: string[][] = [];
+  /** The calendar of every event request (decoded from the path), as "METHOD calendar". */
+  readonly eventCalendars: string[] = [];
   /** Delay (ms) before the connections list answers. */
   connectionsDelayMs = 0;
   readonly events = new Map<string, FakeEvent>();
@@ -82,19 +92,30 @@ export class FakeGoogle {
     if (url.origin === "https://www.googleapis.com" && url.pathname === "/calendar/v3/freeBusy") {
       if (this.freeBusyFails) return ok({ error: { message: "boom", status: "INTERNAL" } }, 500);
       const req = JSON.parse(body) as { items: Array<{ id: string }> };
-      return ok({ calendars: { [req.items[0]?.id ?? "primary"]: { busy: this.busy } } });
+      const ids = req.items.map((i) => i.id);
+      this.freeBusyRequests.push(ids);
+      // A calendar with its own busy list answers with it; any other answers with `busy`.
+      const calendars: Record<string, { busy?: Array<{ start: string; end: string }>; errors?: Array<{ reason: string }> }> = {};
+      for (const id of ids) {
+        if (this.freeBusyErrors.has(id)) calendars[id] = { errors: [{ reason: "notFound" }] };
+        else calendars[id] = { busy: this.busyByCalendar[id] ?? this.busy };
+      }
+      return ok({ calendars });
     }
-    const ev = /^\/calendar\/v3\/calendars\/[^/]+\/events(?:\/([^/]+))?$/.exec(url.pathname);
+    const ev = /^\/calendar\/v3\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/.exec(url.pathname);
     if (url.origin === "https://www.googleapis.com" && ev) {
-      const id = ev[1];
+      const calendar = decodeURIComponent(ev[1] as string);
+      this.eventCalendars.push(`${method} ${calendar}`);
+      const id = ev[2];
       if (method === "POST") {
         if (this.eventInsertFails) return ok({ error: { message: "boom", status: "INTERNAL" } }, 500);
         const eventId = `ev${this.nextEvent++}`;
-        this.events.set(eventId, { id: eventId, body: JSON.parse(body) as Record<string, unknown>, query: url.searchParams });
+        this.events.set(eventId, { id: eventId, calendar, body: JSON.parse(body) as Record<string, unknown>, query: url.searchParams });
         return ok({ id: eventId });
       }
       const existing = id ? this.events.get(id) : undefined;
-      if (!id || !existing) return ok({ error: { message: "Not Found", status: "NOT_FOUND" } }, 404);
+      // An event is found only on the calendar it was made on (a seeded event with no calendar is found on any).
+      if (!id || !existing || (existing.calendar !== undefined && existing.calendar !== calendar)) return ok({ error: { message: "Not Found", status: "NOT_FOUND" } }, 404);
       if (method === "PATCH") {
         if (this.patchEventFails) return ok({ error: { message: "boom", status: "INTERNAL" } }, 500);
         const patch: FakeEvent = { id, body: JSON.parse(body) as Record<string, unknown>, query: url.searchParams };

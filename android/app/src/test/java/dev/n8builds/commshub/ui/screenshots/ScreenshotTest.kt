@@ -375,7 +375,7 @@ class ScreenshotTest {
             onCallBack = {},
             summaryExpanded = summaryExpanded,
             extra = {
-                BlockButton(number = "+15555550101", blocked = false, busy = false, onToggle = {})
+                BlockButton(number = "+15555550101", blocked = false, busy = false, onToggle = {}, pill = true)
             },
         )
     }

@@ -56,6 +56,9 @@ fun MeetingsRoute(graph: AppGraph, chrome: TabChrome, loader: MeetingsLoader, li
             onDecline = { loader.decide(it.id, Decision.DECLINE) },
             declineRequest = declineRequest,
             onDeclineRequestShown = { declineRequest = null },
+            onCancelMeeting = { loader.cancel(it.id) },
+            onReschedule = { meeting, start -> loader.reschedule(meeting.id, start) },
+            onDismissNotice = loader::dismissNotice,
         )
     } else {
         CallDetailRoute(graph = graph, id = id, onBack = { openId = null }, onSeen = {}, onCallBack = onCallBack)

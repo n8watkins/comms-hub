@@ -53,6 +53,11 @@ The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit t
 Holds waiting for the owner come first under "Waiting for your OK", each with Confirm and Decline: `POST /api/bookings/:id/confirm` and `POST /api/bookings/:id/decline`, the routes the Hub's summary-email links use (`decideBooking`).
 Confirm sends the invitation; Decline asks first and removes the hold from the calendar; the card changes only after the server accepted, and a refusal ("Google did not accept the confirmation", "already declined") is shown on the card.
 Below, the confirmed meetings still to come, under day headings with time, length, reason and a call button; a tap opens the call that produced the meeting.
+Each confirmed meeting also carries Reschedule and Cancel meeting.
+Reschedule opens a Material 3 date picker, then a time picker, both on the meeting's current day and time, then a summary that shows the old and the new time and the unchanged length; only its "Move meeting" button sends `POST /api/bookings/:id/reschedule`.
+Cancel meeting asks first, then sends `POST /api/bookings/:id/cancel`.
+Neither the server nor the app tells the caller or the guest, so after either one a notice says "The caller is not told automatically. Call them back to let them know." with a Call back button that uses the same call starter as every other call button.
+A meeting changes on screen only after the server accepted it (a moved one shows the time the server answered with), the list is asked again afterwards, and a refusal such as "Another meeting or hold is already at that time" is shown on the card in the server's words.
 Nothing of the meetings is kept on the phone.
 The spinner shows only for a pull to refresh; opening a tab loads quietly.
 
@@ -634,6 +639,9 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Hang up on the receptionist without a word: no notification.
 - [ ] Ask the receptionist for a meeting: a "Meeting request" notification pops up with who and when, Confirm and Decline; the Meetings badge shows one.
 - [ ] Tap Confirm with the app closed: "Confirming…", then "Confirmed"; the invitation arrives and the badge clears.
+- [ ] Open Meetings, tap Reschedule on a confirmed meeting: the pickers open on its day and time, the summary shows old and new, Move meeting changes the card, and the notice offers Call back.
+- [ ] Reschedule onto the time of another meeting: the card says another meeting is already there and the old time stays.
+- [ ] Tap Cancel meeting, keep it, then cancel it: it leaves the list, the calendar event is gone, and the notice offers Call back.
 - [ ] Another hold, tap Decline: the app opens on Meetings with "Decline?" for that hold; cancel keeps it, Decline releases it and the notification goes away.
 - [ ] Confirm from the notification in airplane mode: it says no connection and the buttons come back.
 - [ ] Turn the app's notifications off in Android settings, then leave a voicemail: no notification, but the badge still counts it when the app opens.

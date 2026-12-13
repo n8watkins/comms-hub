@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
             CallListLoader(tabScope, graph.messagesApi, graph.messagesListCache, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
         }
         val meetingsLoader = remember {
-            MeetingsLoader(tabScope, graph.meetingsApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
+            MeetingsLoader(tabScope, graph.meetingsApi, graph.meetingChangesApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
         }
         val hoursController = rememberHoursController(graph)
         val callsListState = rememberLazyListState()

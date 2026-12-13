@@ -251,21 +251,26 @@ The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, Am
 ### Ringing hours set from the app
 
 The owner sets when calls ring him from the Android app (Settings, Hours), so changing them needs no deploy.
-One row in D1 (`owner_settings`, migration 0016) holds the switch `takeAll` ("the receptionist takes everything until I turn this off") and a weekly schedule: for each weekday, zero to four ring windows.
+One row in D1 (`owner_settings`, migration 0016) holds the switch `takeAll` ("the receptionist takes everything until I turn this off") and a list of named schedules, stored in the `schedule` JSON column as `{"schedules": [...]}`.
+A schedule is `{id, name, days, start, end, enabled}`: `days` are the days it starts on (0 Monday to 6 Sunday), and `enabled` is its own on/off switch.
 Times are minutes after midnight, America/Los_Angeles wall clock, so 9:00 to 17:00 stays 9:00 to 17:00 on the days the clocks change.
-A window includes its start and excludes its end; an end of 1440 means midnight at the end of the day.
+A schedule includes its start and excludes its end; an end of 1440 means midnight at the end of the day.
+A schedule whose end is at or before its start runs past midnight: Friday 22:00 to 02:00 rings from Friday 22:00 to Saturday 02:00 (Sunday runs into Monday).
+Schedules may overlap; the enabled ones add up, and any one of them rings.
 At `call.initiated` the Worker reads the row with one query.
-When `takeAll` is on, or the moment is outside every window of its weekday, the call skips ringing and goes to the receptionist, as it does in quiet hours.
-With a row saved, the schedule replaces `QUIET_START` and `QUIET_END`; an empty week means the owner is never rung.
+When `takeAll` is on, or the moment is outside every enabled schedule, the call skips ringing and goes to the receptionist, as it does in quiet hours.
+With a row saved, the schedules replace `QUIET_START` and `QUIET_END`; no enabled schedule means the owner is never rung.
+A row saved by the first app builds holds seven lists of ring windows instead; it is still read, as one schedule per distinct window, so no data conversion or new migration is needed.
 With no row, the variables decide exactly as before, so deploying this changes nothing until he saves something.
 `RING_MODE` `off` and `DND` `on` always win over the saved hours, and the row is not read at all in those cases.
 When the row cannot be read (for example before migration 0016 is applied), the call is handled by the variables and the Worker logs `ring_hours_read_failed`.
 
 `GET /api/settings/ringing` and `PUT /api/settings/ringing` need the same sign-in as the rest of the owner API.
-`PUT` takes `{takeAll: boolean, days: [...]}` with exactly seven days, Monday first, each a list of `{start, end}` in whole minutes.
-It answers 400 with `bad_settings` and one plain sentence, and changes nothing, when a window is outside the day, does not start before it ends, overlaps another in the same day, or when a day has more than four.
-Both routes answer `{takeAll, days, saved, updatedAt, ringsNow, reason, message}`.
-`saved` is false while nothing is stored; `days` then holds the server's quiet hours as ring windows, as a starting point.
+`PUT` takes `{takeAll: boolean, schedules: [...]}`, at most 28 schedules, each with a unique `id` (letters, digits, `-` or `_`), a name of 1 to 40 characters, at least one day with none repeated, `start` 0 to 1439 and `end` 1 to 1440 in whole minutes, not equal, and `enabled`.
+It answers 400 with `bad_settings` and one plain sentence, and changes nothing, when any of that does not hold.
+For the first app builds it still takes `{takeAll, days: [...]}` (seven days, Monday first, each up to four `{start, end}` windows that do not overlap) and saves it as schedules.
+Both routes answer `{takeAll, schedules, days, saved, updatedAt, ringsNow, reason, message}`, where `days` are the ring windows of each weekday that the enabled schedules add up to.
+`saved` is false while nothing is stored; `schedules` then holds one suggested schedule, "Ring me", every day, from the end of the server's quiet hours to their start.
 `reason` is one of `off`, `dnd`, `take_all`, `in_hours`, `outside_hours`, `quiet_hours` or `open_hours`, and `message` is a sentence the app can show as it is, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
 
 When the owner accepts, the call row gets route `human`, `answered_by` (`app` or `cell`), `app_ring_secs` and `cell_ring_secs`, and the usual final status and length from the caller's `call.hangup`.

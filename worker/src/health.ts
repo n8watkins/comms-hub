@@ -2,6 +2,7 @@
 // The safety-net Worker (failover/) calls it every five minutes. The answer holds one boolean per
 // check and never a secret value. The bearer token is HEALTH_TOKEN.
 
+import { readMeetingRules } from "./google/config";
 import { limitConfigValid } from "./limits";
 import { parseServiceAccount } from "./push/fcm";
 import { ringConfigValid } from "./ring";
@@ -35,6 +36,8 @@ export const MIGRATION_PROBES = [
   "SELECT take_all, schedule, updated_at FROM owner_settings LIMIT 1", // 0016
   "SELECT push_token, push_token_at FROM device_tokens LIMIT 1", // 0017
   "SELECT event_key, claimed_at, sent_at FROM push_sends LIMIT 1", // 0017
+  "SELECT rescheduled_at FROM bookings LIMIT 1", // 0019 (also widens bookings.status to take 'cancelled')
+  "SELECT calendar_id FROM bookings LIMIT 1", // 0020
 ] as const;
 
 /** Compares two strings in constant time by comparing their SHA-256 digests. */
@@ -83,5 +86,7 @@ export async function handleDeepHealth(request: Request, env: Env): Promise<Resp
   const ok = Object.values(checks).every(Boolean);
   // Phone notifications are optional: reported, never part of `ok`, so the failover Worker ignores them.
   checks.push_config = parseServiceAccount(env.FCM_SERVICE_ACCOUNT) !== null;
-  return new Response(JSON.stringify({ ok, checks }), { status: ok ? 200 : 503, headers });
+  // How many calendars count as busy (the events calendar plus the listed ones): a count, never an id.
+  const busyCalendars = readMeetingRules(env).busyCalendarIds.length;
+  return new Response(JSON.stringify({ ok, checks, busy_calendars: busyCalendars }), { status: ok ? 200 : 503, headers });
 }

@@ -38,7 +38,6 @@ import dev.n8builds.commshub.ui.call.CallActivity
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
 import dev.n8builds.commshub.ui.dialer.rememberStartCall
 import dev.n8builds.commshub.ui.home.CallsHeader
-import dev.n8builds.commshub.ui.hours.HoursSettingsRows
 import dev.n8builds.commshub.ui.hours.HoursStatusLine
 import dev.n8builds.commshub.ui.hours.rememberHoursController
 import dev.n8builds.commshub.ui.keypad.KeypadScreen
@@ -51,7 +50,10 @@ import dev.n8builds.commshub.ui.history.CallHistoryRoute
 import dev.n8builds.commshub.ui.history.CallListLoader
 import dev.n8builds.commshub.ui.meetings.MeetingsLoader
 import dev.n8builds.commshub.ui.home.rememberSnackbarHostState
-import dev.n8builds.commshub.ui.setup.SetupScreen
+import dev.n8builds.commshub.ui.settings.SettingsActions
+import dev.n8builds.commshub.ui.settings.SettingsCategory
+import dev.n8builds.commshub.ui.settings.SettingsRoute
+import dev.n8builds.commshub.ui.settings.SettingsSummary
 import dev.n8builds.commshub.ui.signin.SignInScreen
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
 import dev.n8builds.commshub.ui.messages.MessagesRoute
@@ -101,10 +103,15 @@ class MainActivity : ComponentActivity() {
     private fun MainContent() {
         val status by graph.session.status.collectAsStateWithLifecycle()
         val call by graph.callController.state.collectAsStateWithLifecycle()
-        val stayConnected by graph.stayConnected.collectAsStateWithLifecycle()
         val backgroundConnection by graph.backgroundConnection.collectAsStateWithLifecycle()
         val handedNumber by pendingDial.collectAsStateWithLifecycle()
         var showSetup by rememberSaveable { mutableStateOf(false) }
+        // Which Settings screen is open: null is the list of categories.
+        var settingsPage by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+        fun openSettings(at: SettingsCategory?) {
+            settingsPage = at
+            showSetup = true
+        }
         var dialed by rememberSaveable { mutableStateOf("") }
         var tab by rememberSaveable { mutableStateOf(MainTab.CALLS) }
         var requirements by remember { mutableStateOf(readiness.check()) }
@@ -120,7 +127,7 @@ class MainActivity : ComponentActivity() {
             CallListLoader(tabScope, graph.messagesApi, graph.messagesListCache, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
         }
         val meetingsLoader = remember {
-            MeetingsLoader(tabScope, graph.meetingsApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
+            MeetingsLoader(tabScope, graph.meetingsApi, graph.meetingChangesApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
         }
         val hoursController = rememberHoursController(graph)
         val callsListState = rememberLazyListState()
@@ -183,29 +190,30 @@ class MainActivity : ComponentActivity() {
 
         // Screens reach the same starter through LocalStartCall (for example the contacts list).
         CompositionLocalProvider(LocalStartCall provides startCall) {
-            val missing = requirements.count { !it.satisfied && !it.optional } + if (BuildConfig.PUSH_CONFIGURED) 0 else 1
+            val missing = SettingsSummary.needsAttention(requirements, BuildConfig.PUSH_CONFIGURED)
             if (showSetup) {
-                SetupScreen(
+                SettingsRoute(
+                    graph = graph,
                     requirements = requirements,
-                    pushConfigured = BuildConfig.PUSH_CONFIGURED,
-                    stayConnected = stayConnected,
-                    onStayConnectedChange = graph::setStayConnected,
-                    account = graph.sessionStore.load(),
-                    onFix = ::fix,
-                    onSignOut = {
-                        showSetup = false
-                        graph.signOut()
-                    },
-                    onBack = { showSetup = false },
-                    ringingRows = { dev.n8builds.commshub.ui.call.RingingSettingsRows() },
-                    hoursRows = { HoursSettingsRows(hoursController) },
+                    hoursController = hoursController,
+                    page = settingsPage,
+                    onPageChange = { settingsPage = it },
+                    actions = SettingsActions(
+                        onFix = ::fix,
+                        onStayConnectedChange = graph::setStayConnected,
+                        onSignOut = {
+                            showSetup = false
+                            graph.signOut()
+                        },
+                    ),
+                    onClose = { showSetup = false },
                 )
             } else {
                 val chrome = TabChrome.standard(
                     selected = tab,
                     onSelect = { tab = it },
                     setupItemsMissing = missing,
-                    onOpenSetup = { showSetup = true },
+                    onOpenSetup = { openSettings(null) },
                     activeCall = call,
                     onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
                     snackbarHostState = snackbar,
@@ -231,9 +239,10 @@ class MainActivity : ComponentActivity() {
                                     callerIdNumber = graph.sessionStore.load()?.businessNumber,
                                     setupItemsMissing = missing,
                                     onRetry = graph::reconnect,
-                                    onOpenSetup = { showSetup = true },
+                                    // The "Fix" card opens the permission checks; the hours line opens the Hours editor.
+                                    onOpenSetup = { openSettings(SettingsCategory.PHONE_SETUP) },
                                     updateRow = { UpdateRow(graph.updates) },
-                                    hoursRow = { HoursStatusLine(hoursController, onOpen = { showSetup = true }) },
+                                    hoursRow = { HoursStatusLine(hoursController, onOpen = { openSettings(SettingsCategory.HOURS) }) },
                                 )
                             },
                             // "Call back" calls the number at once, from the business number.

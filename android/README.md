@@ -34,25 +34,30 @@ Typing waits 300 ms after the last key before asking, and a new letter cancels t
 It asks only from 2 characters; the screen says so, says "Nothing found", and shows the failure with a Try again button.
 Nothing from search is kept: no recent searches, no saved results, nothing written to the log, and the typed text is held in memory only and dropped when the screen closes.
 
-**The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, when and how long, "Booked: <when>" when the call produced a meeting, Call back and Block, then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
+**The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, then how it ended and, on the next line, when and how long, "Booked: <when>" when the call produced a meeting, then the actions as pills of one height (Call back filled, Block or Unblock and Save outlined, the block pill in the error color), a small card saying "Missed call. The caller left no message." for a missed call with nothing recorded (or "Blocked call. It never rang."), then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
 A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
 
-**Hours** (Settings, first section) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
-The big switch "The receptionist takes every call" is one tap and saves at once, with the week as the server holds it, never with unsaved edits; while it is on, the week stays visible and says it applies again when the switch is turned off.
-Under it, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
-The week is seven rows, Monday first, each with its ring windows as chips such as "9:00 AM to 5:00 PM".
-Tap a chip to change it with Material 3's time picker, tap its cross to remove it, tap the plus to add one (up to four a day, never overlapping, the end after the start; an end at 12:00 AM means the end of the day).
-"Copy Monday to weekdays" gives Tuesday to Friday Monday's windows.
-Saving the week is explicit: Save and Discard appear only while something differs from what the server holds.
-A refused or failed save says so in plain words and keeps the edits on screen as unsaved; the saved value shown is always the last one the server accepted.
-Until the owner saves once, the server's own quiet hours are shown as the starting week and the section says nothing is saved yet.
-While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings.
-The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` draws it) and `data/RingHours.kt`.
+**Hours** (Settings, the first category) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
+At the top, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
+The switch "Receptionist takes every call" is one tap and saves at once; while it is on, the schedules stay visible and say they are paused.
+Under "When calls ring you" each named schedule is one row: its name, its days and times in the accent color ("Weekdays, 9 AM to 5 PM", "Fri, 10 PM to 2 AM next day"), a thin line, and its own switch, which also saves at once.
+Schedules may overlap (any one that is on rings) and may run past midnight: an end at or before the start is on the next day, and the row says "next day".
+"Add schedule" and a tap on a row open the schedule editor: a name, seven day circles (S M T W T F S), Start and End with Material 3's time picker, "Delete this schedule", and Cancel and Save pinned at the bottom.
+Nothing in the editor is saved until Save; Back is Cancel; a refused or failed save says so in plain words and keeps the editor open with the edits.
+Until the owner saves once, the server suggests one schedule from its quiet hours ("Ring me", every day, 8 AM to 9 PM) and the screen says nothing is saved yet; the first change saves it with the rest.
+While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings, Hours.
+The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` and `ScheduleEditorScreen` draw it) and `data/RingHours.kt`.
+The app reads an answer from a Worker older than schedules (seven lists of windows) as schedules, but saves only in the new shape, so the Worker must be deployed before an app build with schedules goes out.
 
 **Meetings** is a schedule (`GET /api/bookings?upcoming=1`).
 Holds waiting for the owner come first under "Waiting for your OK", each with Confirm and Decline: `POST /api/bookings/:id/confirm` and `POST /api/bookings/:id/decline`, the routes the Hub's summary-email links use (`decideBooking`).
 Confirm sends the invitation; Decline asks first and removes the hold from the calendar; the card changes only after the server accepted, and a refusal ("Google did not accept the confirmation", "already declined") is shown on the card.
 Below, the confirmed meetings still to come, under day headings with time, length, reason and a call button; a tap opens the call that produced the meeting.
+Each confirmed meeting also carries Reschedule and Cancel meeting.
+Reschedule opens a Material 3 date picker, then a time picker, both on the meeting's current day and time, then a summary that shows the old and the new time and the unchanged length; only its "Move meeting" button sends `POST /api/bookings/:id/reschedule`.
+Cancel meeting asks first, then sends `POST /api/bookings/:id/cancel`.
+Neither the server nor the app tells the caller or the guest, so after either one a notice says "The caller is not told automatically. Call them back to let them know." with a Call back button that uses the same call starter as every other call button.
+A meeting changes on screen only after the server accepted it (a moved one shows the time the server answered with), the list is asked again afterwards, and a refusal such as "Another meeting or hold is already at that time" is shown on the card in the server's words.
 Nothing of the meetings is kept on the phone.
 The spinner shows only for a pull to refresh; opening a tab loads quietly.
 
@@ -293,7 +298,7 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. `AppSettings`: the Settings switches, in a separate plain file. |
 | `phone` | `PhoneNumbers`: E.164 conversion and US display form. |
 | `system` | `DeviceReadiness` (permissions, full-screen intent, battery) and `NetworkMonitor`. |
-| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Messages, Meetings, Keypad), Setup with the version, settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
+| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Messages, Meetings, Keypad), Settings (a searchable list of categories, each on its own screen), and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
 | `update` | The in-app updater, `direct` flavor only (`src/direct`): `UpdatePolicy` (every decision, pure and unit tested), `UpdateServer` (the two server routes), `UpdateInstaller` and `UpdateInstallReceiver` (Android's PackageInstaller), `AppUpdates` (wires them together) and `UpdateRow` (the home screen card). `src/store` has a no-op `AppUpdates` and an empty `UpdateRow` with the same names. |
 
 Connection policy (`ConnectionPolicy`):
@@ -634,6 +639,9 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Hang up on the receptionist without a word: no notification.
 - [ ] Ask the receptionist for a meeting: a "Meeting request" notification pops up with who and when, Confirm and Decline; the Meetings badge shows one.
 - [ ] Tap Confirm with the app closed: "Confirming…", then "Confirmed"; the invitation arrives and the badge clears.
+- [ ] Open Meetings, tap Reschedule on a confirmed meeting: the pickers open on its day and time, the summary shows old and new, Move meeting changes the card, and the notice offers Call back.
+- [ ] Reschedule onto the time of another meeting: the card says another meeting is already there and the old time stays.
+- [ ] Tap Cancel meeting, keep it, then cancel it: it leaves the list, the calendar event is gone, and the notice offers Call back.
 - [ ] Another hold, tap Decline: the app opens on Meetings with "Decline?" for that hold; cancel keeps it, Decline releases it and the notification goes away.
 - [ ] Confirm from the notification in airplane mode: it says no connection and the buttons come back.
 - [ ] Turn the app's notifications off in Android settings, then leave a voicemail: no notification, but the badge still counts it when the app opens.
@@ -656,9 +664,44 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - Whether the server answers a `Range` request for `GET /api/app/download/<versionCode>`: the app resumes when it does and starts over when it does not; the first real download shows which.
 - Whether Android 12+ ever skips its install confirm screen for this app: `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` only works when Comms Hub itself installed the current version, so the first in-app update always asks, and later ones may not.
 
+## Save as contact and Blocked numbers
+
+A call from a number that is in none of the owner's contacts shows a "Save" pill (person-add icon, described as "Save as contact") beside Call back and Block.
+It opens a small sheet with the number, a name (filled in from what the caller told the receptionist, when known) and an optional company.
+Save sends `POST /api/contacts`; the Worker creates the contact in Google Contacts and in its own contacts cache.
+The sheet closes, and the call shows the new name, only after the server said yes.
+A refusal stays on the sheet in plain words, including "needs contacts write permission" when Google has not allowed the Worker to change contacts (the owner steps are in `worker/README.md`).
+A number that already belongs to a contact is not saved again: the app says so and changes nothing.
+
+Settings has a "Blocked numbers" category, whose line shows how many numbers are blocked.
+It opens the block list from `GET /api/blocked`, newest first, with the date it was blocked, how many calls it made and when it last called.
+Unblock asks first, and a number leaves the list only after the server accepted `DELETE /api/blocked/<number>`.
+Nothing from either screen is kept on the phone.
+
+## Settings
+
+The gear opens Settings: a "Search settings" field, then six categories in two cards, each a row with a small icon and one live line of its state (`ui/settings`).
+Every screen uses the same compact rows (`SettingsRows.kt`): cards whose rows are divided by thin lines, a small caption above each card, and the current value under a row's title in the accent color (amber when something needs attention, green when it is done).
+
+| Category | What it holds | Its line |
+| --- | --- | --- |
+| Hours | The receptionist switch and the schedules (`ui/hours`) | "Ringing you now. Weekdays, 9 AM to 5 PM", or "Ringing you now. 2 schedules on" |
+| Ringing | Ringtone and Test ring; Stay connected in the background and Hide the connected notification | The ringtone's name |
+| Phone setup | Notifications, Microphone, Full-screen calls, Bluetooth headsets, Battery, and the no-push warning | "All set for calls", or "2 things need attention" in amber |
+| Blocked numbers | The block list (opens straight to it) | "3 numbers blocked" |
+| Account | Google account, caller ID, Sign out | The email |
+| About | The version, and the update card in direct builds | "Version 0.1.9", or "Version X is ready to install" |
+
+Each category is its own screen with a back arrow; the system back gesture also returns to the list, and back on the list clears a search first.
+The Calls tab's "Fix" card opens Phone setup and its hours line opens Hours.
+Search matches the start of any word of a setting's title, the line under it, its category or a few keywords per setting ("quiet", "sign out", "battery"), and tapping a match opens its category with that row scrolled into view and briefly lit.
+The searchable list is data (`SettingsIndex`); `SettingsCoverageTest` draws every category screen and fails when a row has no index entry, an index entry has no row, or something tappable sits outside a `Setting` wrapper.
+
 ## Screenshot tests
 
 `ScreenshotTest` (Robolectric with Roborazzi) draws the main screens with obviously fake data to PNG files in `app/build/screenshots`, in dark and light, at 360 dp wide and at font scale 1.3.
-`HoursScreenshotTest` does the same for the Hours section of Settings (`hours-*.png`: switch off with a schedule, switch on, an empty week, unsaved changes, a refused save, a failed load, and font scale 1.3), on a taller phone so the whole week fits in one picture.
+`HoursScreenshotTest` does the same for the Hours screen and the schedule editor (`hours-*.png`: three schedules in dark, light and font scale 1.3, nothing saved, no schedules, outside the hours, the switch on, a switch saving, a failed switch, a failed load, loading, and the editor for a schedule past midnight, a new one, one with problems, and at font scale 1.3), on a 360 x 780 dp phone so what falls below the fold shows.
 It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.
 `TabBadgesScreenshotTest` draws the tab bar with the unread badges the same way (`tabbar-*.png`): dark, light, font scale 1.3, a badge on the selected tab, "99+", none, and the whole Messages screen with its badges.
+`SettingsScreenshotTest` draws Settings (`settings-*.png`): the list all good, with attention items, in light and at font scale 1.3, search with matches and with none, and each category screen, all on a 360 x 780 dp phone.
+`SaveBlockedScreenshotTest` draws the Save as contact sheet and the Blocked numbers list (`savecontact-*.png`, `blocked-*.png`): dark, light, font scale 1.3, an empty list, a failed load and a failed save.

@@ -40,10 +40,25 @@ fun HoursSettingsRows(controller: HoursController) {
     HoursSection(
         state = state,
         onTakeAll = controller::setTakeAll,
-        onEdit = controller::edit,
-        onSave = controller::save,
-        onDiscard = controller::discard,
+        onToggle = controller::setEnabled,
+        onOpen = controller::open,
+        onAdd = controller::openNew,
         onRetry = controller::refresh,
+    )
+}
+
+/** The schedule editor, while one is open (see [HoursState.editor]). */
+@Composable
+fun ScheduleEditorRoute(controller: HoursController) {
+    val state by controller.state.collectAsState()
+    val editor = state.editor ?: return
+    ScheduleEditorScreen(
+        editor = editor,
+        state = state,
+        onChange = controller::edit,
+        onCancel = controller::close,
+        onSave = controller::save,
+        onDelete = controller::delete,
     )
 }
 

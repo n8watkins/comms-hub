@@ -1,84 +1,64 @@
 package dev.n8builds.commshub.ui.hours
 
-import dev.n8builds.commshub.data.RingWindow
+import dev.n8builds.commshub.data.RingSchedule
 import dev.n8builds.commshub.data.RingWindow.Companion.DAY_MINUTES
+import kotlin.random.Random
 
-/** Why a ring window cannot be kept as typed; the server enforces the same rules. */
-enum class WindowProblem { ENDS_BEFORE_START, OVERLAPS, TOO_MANY }
+/** Why a schedule cannot be saved as typed; the server enforces the same rules. */
+enum class ScheduleProblem { NO_NAME, NO_DAYS, SAME_TIMES, TOO_MANY }
 
 /**
- * Editing the weekly schedule: seven days, Monday first, each a list of ring windows sorted by start.
- * Everything returns a new list; nothing changes in place. Pure, so it is unit tested.
+ * Editing the list of schedules. Everything returns a new value; nothing changes in place. Pure, so it is unit tested.
+ * A schedule may run past midnight (10 PM to 2 AM): the end is then on the next day, as the server reads it.
  */
 object ScheduleEditing {
-    const val MAX_PER_DAY = 4
-    const val DAYS = 7
-
     /** Monday to Friday, as indexes. */
-    val WEEKDAYS: IntRange = 0..4
+    val WEEKDAYS: List<Int> = listOf(0, 1, 2, 3, 4)
+    val WEEKEND: List<Int> = listOf(5, 6)
+    val EVERY_DAY: List<Int> = (0 until RingSchedule.DAYS).toList()
 
-    fun empty(): List<List<RingWindow>> = List(DAYS) { emptyList() }
-
-    /** The window a new row starts with: 9:00 AM to 5:00 PM on an empty day, else the free stretch after the last window. Null when there is no room. */
-    fun suggestion(windows: List<RingWindow>): RingWindow? {
-        if (windows.size >= MAX_PER_DAY) return null
-        if (windows.isEmpty()) return RingWindow(9 * 60, 17 * 60)
-        val gaps = gaps(windows).filter { it.end - it.start >= MIN_SUGGESTED }
-        val gap = gaps.lastOrNull() ?: return null
-        return RingWindow(gap.start, minOf(gap.end, gap.start + SUGGESTED_LENGTH))
+    /** A new schedule: weekdays, 9 AM to 5 PM, on, named "Schedule N" with the first number no other schedule uses. */
+    fun newSchedule(existing: List<RingSchedule>, random: Random = Random.Default): RingSchedule {
+        val names = existing.map { it.name }.toSet()
+        val n = generateSequence(existing.size + 1) { it + 1 }.first { "Schedule $it" !in names }
+        val ids = existing.map { it.id }.toSet()
+        val id = generateSequence { newId(random) }.first { it !in ids }
+        return RingSchedule(id = id, name = "Schedule $n", days = WEEKDAYS, start = 9 * 60, end = 17 * 60, enabled = true)
     }
 
-    /** The free stretches of the day between the given windows. */
-    fun gaps(windows: List<RingWindow>): List<RingWindow> {
-        val out = mutableListOf<RingWindow>()
-        var cursor = 0
-        for (w in windows.sortedBy { it.start }) {
-            if (w.start > cursor) out += RingWindow(cursor, w.start)
-            cursor = maxOf(cursor, w.end)
-        }
-        if (cursor < DAY_MINUTES) out += RingWindow(cursor, DAY_MINUTES)
-        return out
+    /** What stops [schedule] from being saved into [existing], or null when it is fine. */
+    fun problem(existing: List<RingSchedule>, schedule: RingSchedule): ScheduleProblem? = when {
+        schedule.name.isBlank() -> ScheduleProblem.NO_NAME
+        schedule.days.isEmpty() -> ScheduleProblem.NO_DAYS
+        schedule.start == schedule.end -> ScheduleProblem.SAME_TIMES
+        existing.none { it.id == schedule.id } && existing.size >= RingSchedule.MAX_SCHEDULES -> ScheduleProblem.TOO_MANY
+        else -> null
     }
 
-    /**
-     * What is wrong with [window] as the [index]th window of [windows] (null [index]: a new one), or null when it is fine.
-     * An end of 0 is read as the end of the day, as a time picker gives it for midnight.
-     */
-    fun problem(windows: List<RingWindow>, index: Int?, window: RingWindow): WindowProblem? {
-        val fixed = normalized(window)
-        if (index == null && windows.size >= MAX_PER_DAY) return WindowProblem.TOO_MANY
-        if (fixed.start >= fixed.end) return WindowProblem.ENDS_BEFORE_START
-        val others = windows.filterIndexed { i, _ -> i != index }
-        return if (others.any { fixed.start < it.end && it.start < fixed.end }) WindowProblem.OVERLAPS else null
+    /** Turns a day on or off in the schedule. */
+    fun toggleDay(schedule: RingSchedule, day: Int): RingSchedule =
+        schedule.copy(days = if (day in schedule.days) schedule.days - day else (schedule.days + day).sorted())
+
+    /** The name as typed, cut to the length the server takes. */
+    fun rename(schedule: RingSchedule, name: String): RingSchedule = schedule.copy(name = name.take(RingSchedule.MAX_NAME_LENGTH))
+
+    fun withStart(schedule: RingSchedule, minute: Int): RingSchedule = schedule.copy(start = minute % DAY_MINUTES)
+
+    /** A picked end of midnight (0) is the end of the day, so 8 PM to midnight stays on one day. */
+    fun withEnd(schedule: RingSchedule, minute: Int): RingSchedule = schedule.copy(end = if (minute == 0) DAY_MINUTES else minute)
+
+    /** Replaces the schedule with the same id, or adds it at the end. The name is trimmed. */
+    fun upsert(list: List<RingSchedule>, schedule: RingSchedule): List<RingSchedule> {
+        val clean = schedule.copy(name = schedule.name.trim())
+        return if (list.any { it.id == clean.id }) list.map { if (it.id == clean.id) clean else it } else list + clean
     }
 
-    fun normalized(window: RingWindow): RingWindow = if (window.end == 0) window.copy(end = DAY_MINUTES) else window
+    fun remove(list: List<RingSchedule>, id: String): List<RingSchedule> = list.filterNot { it.id == id }
 
-    fun add(days: List<List<RingWindow>>, day: Int, window: RingWindow): List<List<RingWindow>> =
-        change(days, day) { (it + normalized(window)).sortedBy(RingWindow::start) }
+    fun setEnabled(list: List<RingSchedule>, id: String, on: Boolean): List<RingSchedule> =
+        list.map { if (it.id == id) it.copy(enabled = on) else it }
 
-    fun replace(days: List<List<RingWindow>>, day: Int, index: Int, window: RingWindow): List<List<RingWindow>> =
-        change(days, day) { list -> list.mapIndexed { i, w -> if (i == index) normalized(window) else w }.sortedBy(RingWindow::start) }
+    private fun newId(random: Random): String = "s" + (1..8).map { ID_CHARS[random.nextInt(ID_CHARS.length)] }.joinToString("")
 
-    fun remove(days: List<List<RingWindow>>, day: Int, index: Int): List<List<RingWindow>> =
-        change(days, day) { list -> list.filterIndexed { i, _ -> i != index } }
-
-    /** Gives every day in [to] the same windows as day [from]. */
-    fun copy(days: List<List<RingWindow>>, from: Int, to: Iterable<Int>): List<List<RingWindow>> {
-        val source = days[from]
-        val targets = to.toSet()
-        return days.mapIndexed { i, list -> if (i in targets) source else list }
-    }
-
-    /** "Copy Monday to weekdays". */
-    fun copyMondayToWeekdays(days: List<List<RingWindow>>): List<List<RingWindow>> = copy(days, 0, WEEKDAYS)
-
-    /** True when Tuesday to Friday already hold Monday's windows, so the copy would change nothing. */
-    fun weekdaysAlreadyMatchMonday(days: List<List<RingWindow>>): Boolean = copyMondayToWeekdays(days) == days
-
-    private fun change(days: List<List<RingWindow>>, day: Int, edit: (List<RingWindow>) -> List<RingWindow>): List<List<RingWindow>> =
-        days.mapIndexed { i, list -> if (i == day) edit(list) else list }
-
-    private const val MIN_SUGGESTED = 30
-    private const val SUGGESTED_LENGTH = 120
+    private const val ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 }

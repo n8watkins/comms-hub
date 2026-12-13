@@ -108,10 +108,10 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0017 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0019 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) and `0017` (`device_tokens.push_token`, `push_sends`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`) and `0019` (`bookings.rescheduled_at`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
@@ -251,21 +251,26 @@ The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, Am
 ### Ringing hours set from the app
 
 The owner sets when calls ring him from the Android app (Settings, Hours), so changing them needs no deploy.
-One row in D1 (`owner_settings`, migration 0016) holds the switch `takeAll` ("the receptionist takes everything until I turn this off") and a weekly schedule: for each weekday, zero to four ring windows.
+One row in D1 (`owner_settings`, migration 0016) holds the switch `takeAll` ("the receptionist takes everything until I turn this off") and a list of named schedules, stored in the `schedule` JSON column as `{"schedules": [...]}`.
+A schedule is `{id, name, days, start, end, enabled}`: `days` are the days it starts on (0 Monday to 6 Sunday), and `enabled` is its own on/off switch.
 Times are minutes after midnight, America/Los_Angeles wall clock, so 9:00 to 17:00 stays 9:00 to 17:00 on the days the clocks change.
-A window includes its start and excludes its end; an end of 1440 means midnight at the end of the day.
+A schedule includes its start and excludes its end; an end of 1440 means midnight at the end of the day.
+A schedule whose end is at or before its start runs past midnight: Friday 22:00 to 02:00 rings from Friday 22:00 to Saturday 02:00 (Sunday runs into Monday).
+Schedules may overlap; the enabled ones add up, and any one of them rings.
 At `call.initiated` the Worker reads the row with one query.
-When `takeAll` is on, or the moment is outside every window of its weekday, the call skips ringing and goes to the receptionist, as it does in quiet hours.
-With a row saved, the schedule replaces `QUIET_START` and `QUIET_END`; an empty week means the owner is never rung.
+When `takeAll` is on, or the moment is outside every enabled schedule, the call skips ringing and goes to the receptionist, as it does in quiet hours.
+With a row saved, the schedules replace `QUIET_START` and `QUIET_END`; no enabled schedule means the owner is never rung.
+A row saved by the first app builds holds seven lists of ring windows instead; it is still read, as one schedule per distinct window, so no data conversion or new migration is needed.
 With no row, the variables decide exactly as before, so deploying this changes nothing until he saves something.
 `RING_MODE` `off` and `DND` `on` always win over the saved hours, and the row is not read at all in those cases.
 When the row cannot be read (for example before migration 0016 is applied), the call is handled by the variables and the Worker logs `ring_hours_read_failed`.
 
 `GET /api/settings/ringing` and `PUT /api/settings/ringing` need the same sign-in as the rest of the owner API.
-`PUT` takes `{takeAll: boolean, days: [...]}` with exactly seven days, Monday first, each a list of `{start, end}` in whole minutes.
-It answers 400 with `bad_settings` and one plain sentence, and changes nothing, when a window is outside the day, does not start before it ends, overlaps another in the same day, or when a day has more than four.
-Both routes answer `{takeAll, days, saved, updatedAt, ringsNow, reason, message}`.
-`saved` is false while nothing is stored; `days` then holds the server's quiet hours as ring windows, as a starting point.
+`PUT` takes `{takeAll: boolean, schedules: [...]}`, at most 28 schedules, each with a unique `id` (letters, digits, `-` or `_`), a name of 1 to 40 characters, at least one day with none repeated, `start` 0 to 1439 and `end` 1 to 1440 in whole minutes, not equal, and `enabled`.
+It answers 400 with `bad_settings` and one plain sentence, and changes nothing, when any of that does not hold.
+For the first app builds it still takes `{takeAll, days: [...]}` (seven days, Monday first, each up to four `{start, end}` windows that do not overlap) and saves it as schedules.
+Both routes answer `{takeAll, schedules, days, saved, updatedAt, ringsNow, reason, message}`, where `days` are the ring windows of each weekday that the enabled schedules add up to.
+`saved` is false while nothing is stored; `schedules` then holds one suggested schedule, "Ring me", every day, from the end of the server's quiet hours to their start.
 `reason` is one of `off`, `dnd`, `take_all`, `in_hours`, `outside_hours`, `quiet_hours` or `open_hours`, and `message` is a sentence the app can show as it is, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
 
 When the owner accepts, the call row gets route `human`, `answered_by` (`app` or `cell`), `app_ring_secs` and `cell_ring_secs`, and the usual final status and length from the caller's `call.hangup`.
@@ -460,6 +465,19 @@ Until the owner connects Google, every part degrades: callers are "unknown", and
    The emails and the call page also show it beside the caller type ("Recruiter · Talent partner · Example Recruiting").
    Both are signed links: GET shows a page, only POST acts, and nothing is ever saved automatically.
 
+### Cancel and reschedule from the app
+
+The owner can cancel a confirmed meeting or move it to another time from the Meetings tab.
+Both are owner API routes behind the same sign-in as Confirm and Decline (`cancelBooking` and `rescheduleBooking` in `src/google/bookings.ts`).
+Neither one contacts the caller or the guest: Google is asked with `sendUpdates=none`, and no email, text or call goes out.
+The answer carries `callerNotice`, "The caller is not told automatically. Call them back to let them know.", which the app shows with a Call back button.
+The summary email is not sent again, and the owner gets no email from these routes.
+Cancel deletes the calendar event (an event that is already gone counts as deleted) and then marks the booking `cancelled`, so a retry after a Google failure finishes the job.
+Reschedule keeps the meeting's length, needs a start in the future, and refuses a time that overlaps another pending, confirming or confirmed booking (back to back is fine, and the buffer the assistant keeps is not applied to a time the owner picks).
+It claims the new time with one `UPDATE` that also checks for a clash, then moves the event, and puts the old time back if Google refuses.
+It does not look at the rest of the owner's Google calendar, only at the Hub's own bookings.
+Asking for the time the meeting already has answers 200 and does nothing.
+
 ### What the assistant is given, and what it is not
 
 Caller ID can be faked and an AI can be talked around, so the limits live in the Worker, not in the assistant's instructions.
@@ -504,8 +522,46 @@ They are step 11 of the deploy order below.
 12. On the computer run `pass-env set comms-hub/GOOGLE_REFRESH_TOKEN` and paste it, uncomment its line in `../.env.pass`, then `cd worker && pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN`.
 13. In Google Contacts make the three labels if they do not exist: Personal, N8 Builds, TechForPros (the names are the `LABEL_` vars).
 
+### Which calendars the receptionist uses
+
+Two settings, both optional secrets, because a calendar id is an account identifier and this repository is public.
+Without them nothing changes: bookings go to `primary` and only `primary` is checked.
+
+- `GOOGLE_CALENDAR_ID` is the calendar the receptionist writes to: holds, confirmed meetings, moves and deletes.
+  It is always counted as busy too, even when it is not in the list below.
+- `GOOGLE_BUSY_CALENDAR_IDS` is a comma-separated list of calendar ids whose busy times all count when times are offered and when a hold is made.
+  Google answers all of them in one free/busy request, at most 50 calendars in one request (`calendarExpansionMax`), and the Worker refuses to offer times for a longer list.
+
+If any listed calendar cannot be read (not found, no access), no times are offered, the same as when free/busy fails today.
+The log line `find_times_failed` or `hold_time_failed` says which position failed, never the id.
+Position 1 is the events calendar, positions 2 and up are the listed ones in order.
+A booking remembers the calendar its event is on (`bookings.calendar_id`), so changing `GOOGLE_CALENDAR_ID` later never strands an existing booking.
+A booking made before migration 0020 is treated as being on `primary`.
+`/health/deep` reports `busy_calendars`, a count only.
+
+To set them:
+
+1. In Google Calendar, open the business calendar's settings and copy its calendar id from "Integrate calendar".
+2. Run `pass-env set comms-hub/GOOGLE_CALENDAR_ID` and paste the id.
+3. Run `pass-env set comms-hub/GOOGLE_BUSY_CALENDAR_IDS` and paste the ids separated by commas, the business calendar and the personal ones.
+4. Uncomment both lines in `../.env.pass` and check with `pass-env check`.
+5. Run `pass-env run -- node scripts/check-google-connection.mjs`: it says how many calendars answered free/busy and whether the events calendar accepts a write.
+6. Deploy with `pass-env run -- node scripts/worker-deploy-with-secrets.mjs`, which sends both, after migration 0020 is applied.
+
 If a token is revoked or expires, `find_times` says the owner will get back to the caller, and the log shows `invalid_grant`.
 Open a new connect link to get a new token.
+
+### If saving a contact says "needs contacts write permission"
+
+The Worker asks Google for the full `https://www.googleapis.com/auth/contacts` scope, which includes writing.
+`POST /api/contacts` answers 403 `needs_contacts_write` only when the stored refresh token was granted less (for example a read-only contacts scope from an earlier consent).
+To grant it, the owner does these steps; the Worker never changes its own scopes:
+
+1. In the Google Cloud console, under "Data access", check that `https://www.googleapis.com/auth/contacts` (not `contacts.readonly`) is listed.
+2. Open https://myaccount.google.com/connections, find the Comms Hub app, and remove its access.
+3. Make a new connect link (step 10 above) and open it on a computer.
+   On the consent screen leave the contacts box ticked ("See, edit, download, and permanently delete your contacts").
+4. Store the new refresh token as `GOOGLE_REFRESH_TOKEN` (step 12 above) and deploy.
 
 ### What the assistant is configured with
 
@@ -890,6 +946,7 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/search?q=&limit=&cursor=` | `{results: [{id, who, when, kind, matched, snippet: {text, start, end}}], nextCursor}`: one search across the calls, newest first, 20 per page by default (1 to 50). `q` is 2 to 100 characters (400 `query_too_short`, `query_too_long` or `bad_query` otherwise), `cursor` is the one `/api/calls` uses. It looks in the contact's name and organization, the name the caller gave, the caller id name, the caller's number (typed in any format, from 3 digits, for a query made only of digits and `+ - ( ) .`), the receptionist's summary (gist, wants, role, next step), the conversation lines (caller and receptionist) and the voicemail's words once they are ready. `matched` is where the first match was, in this order: `name`, `number`, `summary`, `conversation`, `voicemail`. `kind` is `receptionist`, `voicemail`, `answered`, `missed`, `outgoing` or `blocked`. `snippet.start` and `snippet.end` are character offsets into `snippet.text` (end exclusive); the text is plain, never HTML. `%` and `_` are plain text. Matching is `LIKE`, so it ignores case for A to Z only. No email address is sent: no email column is read, and an address in a conversation shows as `[email hidden]`. Read-only. |
 | `GET /api/contacts?q=&limit=` | `{contacts: [{id, name, organization, personal, numbers}], total}`: the owner's Google contacts from `contacts_cache`, one entry per person with all their numbers (E.164), sorted by name. `q` matches the name, organization or number (wildcards are plain text); `limit` is 1 to 1000 (default 500), and `total` counts all matches. `id` is the Google resource name without `people/`. The email address is never sent. Read-only; used by the Android app. |
 | `GET /api/contacts/<id>` | `{contact: {id, name, organization, personal, numbers, blockedNumbers, recentCalls: [{id, startedAt, kind, durationSecs}]}}`: `blockedNumbers` are the contact's numbers on the block list now, `recentCalls` the latest 10 calls from any of the numbers. 404 for an unknown id. |
+| `POST /api/contacts` | Body `{name, number, company?}`: saves a new contact to Google Contacts (label from `LABEL_N8BUILDS`) and puts it in `contacts_cache` at once, so the next call list shows the name. The name is required (up to 100 characters, no links), the number must be E.164 exactly (`+15555550100`), the company is optional (up to 100). Answers 201 `{contact: {name, organization, personal}, created: true}`, or 200 with `created: false` and the existing contact when the number already belongs to one (nothing is sent to Google). 400 `bad_name`, `bad_number`, `bad_company` or `bad_body`; 503 `google_not_connected`; 403 `needs_contacts_write` when Google refuses because the stored token has no contacts write permission (nothing is saved); 502 `google_refused` for any other Google refusal. Used by the Android app, "Save as contact". |
 | `GET /api/status` | `{status: LineStatus}`. Read-only. |
 | `GET /api/settings/ringing`, `PUT /api/settings/ringing` | The owner's ringing hours (see "Ringing hours set from the app"). |
 | `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |
@@ -901,6 +958,8 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `POST /api/calls/<id>/contact` | Saves the call's "Save contact" (or "Add this email") suggestion to Google, as the email's link does. 200 `{contact: {name, organization, personal}}`, also when it was saved before. 409 `no_suggestion` or `in_progress`, 503 `google_not_connected`, 502 `google_refused`. |
 | `GET /api/bookings?upcoming=1` | `{bookings: Booking[]}`: holds waiting for a decision and confirmed meetings still to come, soonest first. Interview requests are left out. 400 without `upcoming=1`. |
 | `POST /api/bookings/<id>/confirm`, `/decline` | 200 `{booking}`, also when the same decision was made before. The same steps as the email's Confirm and Decline links (`decideBooking` in `src/google/bookings.ts`). 404 `no_booking`, 409 `already_decided` or `cannot_confirm`, 503 `google_not_connected`, 502 `google_refused` or `hold_not_deleted` (declined, but the hold is still on the calendar). |
+| `POST /api/bookings/<id>/cancel` | Cancels a confirmed meeting that has not ended: the calendar event is deleted with `sendUpdates=none` and the booking becomes `cancelled`. 200 `{booking, callerNotice}`, also when it was cancelled before (Google is not asked again). 404 `no_booking`, 409 `not_confirmed` (a hold is declined, not cancelled) or `meeting_over`, 503 `google_not_connected`, 502 `google_refused` (nothing changed, retry). See "Cancel and reschedule from the app". |
+| `POST /api/bookings/<id>/reschedule` | Body `{startsAt}`, an ISO 8601 time with `Z` or an offset. Moves a confirmed meeting that has not ended to that start, with the same length. 200 `{booking, callerNotice}`, also for a repeat of the same request. 400 `bad_body`, `bad_time` or `time_in_past`; 404 `no_booking`; 409 `not_confirmed`, `meeting_over`, `time_taken` (another held or confirmed meeting overlaps), `changed_meanwhile` or `event_missing`; 503 `google_not_connected`; 502 `google_refused` (the old time is put back). |
 | `GET /api/voicemail-list` | `{numbers: [{number, note, createdAt, lastCallAt, calls}]}`: numbers sent straight to voicemail. |
 | `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
 | `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
@@ -920,7 +979,7 @@ The cursor is opaque; it encodes the last row's time and id, so pages never repe
 
 A `CallListItem` has: `id`, `from` (E.164), `callerIdName`, `name` (the name the caller gave, else the caller id name), `organization`, `callerType` and `callerTypeLabel`, `gist`, `startedAt`, `durationSecs`, `route`, `kind` (`assistant`, `human`, `voicemail`, `missed`, `blocked` or `outgoing`), `direction` (`incoming` or `outgoing`), `to` (the number called, on an outgoing call), `outgoingResult` (the outcome of an outgoing call, or null), `fallbackReason`, `flags` (`[{code, label}]`, empty when there are none), `isSpam`, `audio` (`ready`, `saving` or `none`), `recordingSecs`, `contact` (the Google contact for the number from `contacts_cache`, `{name, organization, personal}`, or null), `booking` (the meeting the assistant proposed or held on the call, matched by call control id, or null), `seen` (false until the owner opens the call; a call he answered himself is seen), `callerAttestation` (`A`, `B`, `C` or null) with `callerAttestationValidated`, and `voicemailTranscript` (the voicemail's words, or null).
 A `CallDetail` adds `to`, `answeredAt`, `screening`, `endedBy`, `summary` (`{gist, nextStep, facts: [{label, value}], missing, blockFirst, spokenLanguage}` or null; a callback number and email the caller gave come first in `facts`; `spokenLanguage` is the caller's language when it was not English, such as `"Spanish"`, and the summary is then a translation, otherwise null), `transcript` (`[{role: "assistant" | "caller" | "other", text, at}]`, without system and tool messages), `blocked` (whether the number is blocked now) and `contactSuggestion` (`{kind: "new" | "email", name, organization, hasEmail, status: "open" | "done"}` or null: the suggestion made for the number within three hours after the call, since a suggestion stores the number, not the call).
-A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
+A `Booking` has `id`, `status` (`pending`, `confirmed`, `declined`, `expired`, `cancelled` or `interview`; one being confirmed reads `pending`), `kind` (`call`, `in_person` or `interview`), `startsAt`, `endsAt`, `guestName`, `hasGuestEmail`, `emailIsNew`, `reason`, `expiresAt` (while it is a hold), `callId` and `callerNumber`.
 The guest's and the caller's email addresses never leave the server.
 Every text field is the caller's or a model's words, cleaned as in the emails; clients must show it as text, never as HTML.
 When a detail is opened for a call whose recording copy failed, the copy is retried in the background, as the call page does.
@@ -1173,6 +1232,9 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0016_owner_settings.sql` | Adds `owner_settings` (at most one row: the "receptionist takes everything" switch and the weekly ring schedule as JSON, set from the Android app). |
 | `0017_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
 
+| `0019_booking_cancelled.sql` | Widens `bookings.status` to take `cancelled` (the table is rebuilt, every row kept) and adds `bookings.rescheduled_at` (when the owner last moved a confirmed meeting from the app). Number 0018 belongs to another branch, so the numbers rise with a gap until it lands. |
+| `0020_booking_calendar.sql` | Adds `bookings.calendar_id` (the calendar the booking's event is on; null for bookings made before, which the Worker treats as `primary`). |
+
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
 
@@ -1208,7 +1270,7 @@ A missing or unusable value falls back to its default and is logged.
 | `MEETING_EARLIEST_DAYS_AHEAD`, `MEETING_HORIZON_DAYS` | `1`, `14` | The earliest day offered (1 is tomorrow) and how far ahead anything may be offered or held. |
 | `FIND_TIMES_MAX_PER_CALL`, `HOLD_MAX_PER_CALL`, `HOLD_MAX_PER_NUMBER`, `HOLD_MAX_PENDING` | `2`, `1`, `2`, `5` | The tool limits. |
 | `HOLD_EXPIRY_HOURS` | `24` | A hold nobody decided on is deleted after this. |
-| `GOOGLE_CALENDAR_ID` | `primary` | |
+| `GOOGLE_CALENDAR_ID` | `primary` | The calendar bookings are written to. May be set as a secret instead, which replaces this value; see "Which calendars the receptionist uses". |
 | `BACKUP_TIME` | `03:00` | When the nightly backup is written, America/Los_Angeles, 24-hour. |
 | `BACKUP_KEEP_COPIES` | `14` | How many daily copies are kept, 1 to 90. |
 | `BACKUP_ALERT_AFTER_DAYS` | `2` | Failed days in a row before the owner gets one email, 1 to 30. |

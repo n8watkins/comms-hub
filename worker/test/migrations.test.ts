@@ -32,6 +32,9 @@ const NAMES = [
   "0015_balance_checks.sql",
   "0016_owner_settings.sql",
   "0017_push_notifications.sql",
+  // There is no 0018: the number was set aside for work that ended up needing no migration. The numbers only have to rise.
+  "0019_booking_cancelled.sql",
+  "0020_booking_calendar.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -87,8 +90,11 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0017, in order, with no gap", () => {
+  it("are exactly the known list, in order", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
+    const numbers = migrations.map((m) => Number(m.name.slice(0, 4)));
+    expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    expect(new Set(numbers).size).toBe(numbers.length);
   });
 
   it("apply in order on an empty database", async () => {
@@ -132,6 +138,40 @@ describe("migrations", () => {
     expect(await columns("call_digests")).toEqual(["day_key", "claimed_at", "sent_at", "window_start", "window_end", "call_count"]);
     expect(await columns("device_tokens")).toEqual(expect.arrayContaining(["push_token", "push_token_at"]));
     expect(await columns("push_sends")).toEqual(["event_key", "claimed_at", "sent_at"]);
+    expect(await columns("bookings")).toEqual(expect.arrayContaining(["event_id", "email_sent_at", "rescheduled_at"]));
+    expect(await indexes("bookings")).toEqual(["bookings_call", "bookings_status_expiry"]);
+  });
+
+  it("0019 keeps every booking row and lets a booking be cancelled", async () => {
+    for (const name of NAMES.slice(0, NAMES.indexOf("0019_booking_cancelled.sql"))) await apply(name);
+    const insert = (id: string, status: string) =>
+      db
+        .prepare(
+          "INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at, expires_at, decided_at, email_sent_at) VALUES (?1, ?2, 'call', 's', 'e', '+15555550100', 'cc', 'Avery Sample', 'a@example.test', 1, 'why', 'ev', 'c', 'x', 'd', 'm')",
+        )
+        .bind(id, status);
+    await db.batch([insert("b1", "confirmed"), insert("b2", "pending")]);
+    await expect(db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = 'b1'").run()).rejects.toThrow(/CHECK/);
+    await apply("0019_booking_cancelled.sql");
+    const rows = await db.prepare("SELECT id, status, event_id, guest_email, email_sent_at, decided_at, rescheduled_at FROM bookings ORDER BY id").all();
+    expect(rows.results).toEqual([
+      { id: "b1", status: "confirmed", event_id: "ev", guest_email: "a@example.test", email_sent_at: "m", decided_at: "d", rescheduled_at: null },
+      { id: "b2", status: "pending", event_id: "ev", guest_email: "a@example.test", email_sent_at: "m", decided_at: "d", rescheduled_at: null },
+    ]);
+    await db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = 'b1'").run();
+    await expect(db.prepare("UPDATE bookings SET status = 'gone' WHERE id = 'b1'").run()).rejects.toThrow(/CHECK/);
+  });
+
+  it("0020 adds the booking's calendar and leaves existing rows with none", async () => {
+    for (const name of NAMES.slice(0, NAMES.indexOf("0020_booking_calendar.sql"))) await apply(name);
+    await db
+      .prepare(
+        "INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, created_at) VALUES ('b1', 'confirmed', 'call', 's', 'e', '+15555550100', 'cc', 'Avery Sample', 'a@example.test', 1, 'why', 'ev', 'c')",
+      )
+      .run();
+    await apply("0020_booking_calendar.sql");
+    expect(await columns("bookings")).toContain("calendar_id");
+    expect(await db.prepare("SELECT id, event_id, calendar_id FROM bookings").all()).toMatchObject({ results: [{ id: "b1", event_id: "ev", calendar_id: null }] });
   });
 
   it("are each detected by the deep health check, which fails until the last one is applied", async () => {

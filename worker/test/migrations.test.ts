@@ -36,7 +36,8 @@ const NAMES = [
   "0019_booking_cancelled.sql",
   "0020_booking_calendar.sql",
   "0021_texting.sql",
-  "0022_retention.sql",
+  "0022_assistant_started.sql",
+  "0023_retention.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -142,7 +143,8 @@ describe("migrations", () => {
     expect(await columns("calls")).toEqual(expect.arrayContaining(["caller_attestation", "caller_attestation_validated"]));
     expect(await columns("contact_suggestions")).toEqual(expect.arrayContaining(["job_title", "callback_phone"]));
     expect(await columns("calls")).toEqual(expect.arrayContaining(["voicemail_transcript", "voicemail_transcript_status", "voicemail_transcript_at"]));
-    expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+    expect(await indexes("calls")).toEqual(["calls_assistant_started_at", "calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+    expect(await columns("calls")).toContain("assistant_started_at");
     expect(await columns("call_digests")).toEqual(["day_key", "claimed_at", "sent_at", "window_start", "window_end", "call_count"]);
     expect(await columns("device_tokens")).toEqual(expect.arrayContaining(["push_token", "push_token_at"]));
     expect(await columns("push_sends")).toEqual(["event_key", "claimed_at", "sent_at"]);
@@ -202,12 +204,12 @@ describe("migrations", () => {
     await expect(db.prepare("INSERT INTO text_opt_outs (number, keyword, opted_out_at) VALUES ('+15555550123', 'STOP', 'y')").run()).rejects.toThrow(/UNIQUE|PRIMARY/);
   });
 
-  it("0022 needs none of texting's tables, keeps every row and takes only known periods", async () => {
-    // The live database may not have 0018 to 0021; 0022 must apply on top of 0017 alone.
+  it("0023 needs none of texting's tables, keeps every row and takes only known periods", async () => {
+    // The live database may not have 0018 to 0021; 0023 must apply on top of 0017 alone.
     for (const name of NAMES.slice(0, NAMES.indexOf("0019_booking_cancelled.sql"))) await apply(name);
     const call = await fullRow("s-kept", "voicemail");
     await db.prepare("INSERT INTO call_recordings (call_session_id, recording_id, created_at) VALUES ('s-kept', 'rec-1', 'c')").run();
-    await apply("0022_retention.sql");
+    await apply("0023_retention.sql");
     expect((await readRow("s-kept"))?.call_session_id).toBe(call.call_session_id);
     expect(await db.prepare("SELECT removed_at, removed_after FROM call_recordings").first()).toEqual({ removed_at: null, removed_after: null });
     expect(await db.prepare("SELECT transcript_removed_at, transcript_removed_after FROM calls").first()).toEqual({ transcript_removed_at: null, transcript_removed_after: null });

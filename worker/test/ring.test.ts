@@ -356,7 +356,13 @@ describe("nobody answers", () => {
   it("goes on when a phone cannot be dialed at all", async () => {
     telnyx.fail = (c) => (c.action === "dial" && c.body.to === APP_SIP_URI ? 422 : null);
     await ringApp();
-    expect(telnyx.commands.filter((c) => c.action === "dial").map((c) => c.body.to)).toEqual([APP_SIP_URI, OWNER_CELL]);
+    // The app is tried twice, the second time without the caller's name (in case Telnyx refused the name),
+    // then the cell is rung.
+    expect(telnyx.commands.filter((c) => c.action === "dial").map((c) => [c.body.to, c.body.from_display_name ?? null])).toEqual([
+      [APP_SIP_URI, "Alex Example"],
+      [APP_SIP_URI, null],
+      [OWNER_CELL, null],
+    ]);
     telnyx.fail = (c) => (c.action === "dial" ? "network" : null);
     await resetDb();
     await send(callEvent("call.initiated", CALL, "again"));
@@ -495,10 +501,10 @@ describe("database failure", () => {
     } as unknown as D1Database,
   });
 
-  it("skips the human steps and answers with the assistant", async () => {
+  it("skips the human steps and answers with the voicemail greeting (the spending limit cannot be read either)", async () => {
     expect((await send(callEvent("call.initiated", CALL), brokenEnv())).status).toBe(200);
     expect(telnyx.actions()).toEqual(["answer"]);
-    expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+    expect(telnyx.last("answer")?.body.assistant).toBeUndefined();
   });
 
   it("still bridges from client_state alone when D1 fails during the ringing", async () => {

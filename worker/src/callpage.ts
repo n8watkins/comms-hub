@@ -476,7 +476,7 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
     getRecording(deps.db, sessionId).catch(() => null),
     listState(deps.db, call.from_number),
     call.from_number ? lookupContact(deps.db, call.from_number).catch(() => null) : Promise.resolve(null),
-    // Its own query, so the page still opens on a database without migration 0022.
+    // Its own query, so the page still opens on a database without migration 0023.
     deps.db
       .prepare("SELECT transcript_removed_at, transcript_removed_after FROM calls WHERE call_session_id = ?1")
       .bind(sessionId)

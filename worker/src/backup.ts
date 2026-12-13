@@ -44,7 +44,7 @@ export const BACKUP_CLAIM_TTL_MS = 10 * 60 * 1000;
 export const MAX_DB_BYTES = 20 * 1024 * 1024;
 /**
  * The owner is warned well before that ceiling: at this share the app's "Data and storage" turns amber and the
- * backup emails once a month; at BACKUP_URGENT_SHARE it emails again (storage_alerts, migration 0022).
+ * backup emails once a month; at BACKUP_URGENT_SHARE it emails again (storage_alerts, migration 0023).
  */
 export const BACKUP_WARN_SHARE = 0.7;
 export const BACKUP_URGENT_SHARE = 0.9;
@@ -281,7 +281,7 @@ export async function warnIfNearCeiling(deps: Pick<BackupDeps, "db" | "send" | "
     deps.log("db_size_warning_sent", { level });
     return level;
   } catch {
-    // Migration 0022 not applied yet, or D1 refused: the warning waits, the backup is unaffected.
+    // Migration 0023 not applied yet, or D1 refused: the warning waits, the backup is unaffected.
     deps.log("db_size_warning_failed", { level });
     return null;
   }

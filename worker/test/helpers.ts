@@ -64,6 +64,7 @@ export function makeEnv(keys: TestKeys, sent: SentEmail[], opts: { failSend?: ()
     ASSISTANT_CENTS_PER_MINUTE: "5.7",
     DAILY_LIMIT_CENTS: "300",
     MONTHLY_LIMIT_CENTS: "2500",
+    MAX_OPEN_ASSISTANT_CALLS: "3",
     RING_MODE: "off",
     RING_APP_SECS: "15",
     RING_CELL_SECS: "20",

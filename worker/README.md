@@ -19,10 +19,11 @@ On `call.initiated` the Worker decides, in this order:
    The block list is checked first, so a number on both lists is blocked.
 3. Spam flag: Telnyx's screening marked the call as likely spam, so the caller gets voicemail.
 4. Spending limit: the estimated assistant spend for today or this month is at its limit, so the caller gets voicemail (`fallback_reason` `daily_limit` or `monthly_limit`) and the owner gets one email per period.
+   The same happens, without an email, when `MAX_OPEN_ASSISTANT_CALLS` assistant calls are already open (`open_calls_limit`), or when the limits cannot be read (`limit_unavailable`).
 5. Ring the owner (only when `RING_MODE` is not `off`, outside quiet hours and with `DND` `off`): the caller's leg is left unanswered and keeps hearing ringback while the Worker dials the owner's phone app, then his cell with "press 1 to accept".
    When the owner accepts, the two are bridged and the call gets route `human`.
    Nothing else happens on that call: no assistant, no summary, no tools, no Google request, no email.
-6. The assistant: the caller is answered with the assistant attached (route `assistant`).
+6. The assistant: the caller is answered with the assistant attached (route `assistant`), once the limits of step 4 have been checked again in one statement that also counts the call (see "Spending limit").
    At its start Telnyx asks `POST /telnyx/variables` for the caller card (who this probably is, from the owner's Google contacts), and during the call the assistant may use the two calendar tools (`find_times`, `hold_time`).
 7. Voicemail fallback: if the assistant cannot be attached, or cannot start, the caller hears the voicemail greeting and may leave a message of up to two minutes (route `voicemail`).
    The caller is never left in silence.
@@ -34,7 +35,8 @@ After the call:
 - A voicemail: the recording is copied to R2 and the owner gets one voicemail email.
 - Every call has a private call page behind a signed link.
 
-If D1 cannot be read or written, a call is still handled: the block list, the voicemail list and the spending limit fail open, ringing the owner is skipped (the call goes straight to the assistant), and the call flow carries its state in `client_state`.
+If D1 cannot be read or written, a call is still handled: the block list and the voicemail list fail open, ringing the owner is skipped, the spending limit fails to voicemail (the caller hears the greeting and may leave a message, `fallback_reason` `limit_unavailable`), and the call flow carries its state in `client_state`.
+The spending limit fails to voicemail, not to the assistant, because a voicemail costs a few cents at most and still serves the caller, while the assistant with no working limit could run without any bound for as long as D1 is down.
 
 ## Guardrails
 
@@ -91,27 +93,48 @@ Emails, the call page and the plain text show it beside the number the call came
 ### Spending limit
 
 The Worker estimates what assistant calls cost from its own D1 history.
-For each call routed to the assistant and answered, billed minutes are its length rounded up to a whole minute (at least one), times `ASSISTANT_CENTS_PER_MINUTE`.
+A call counts from the moment the Worker gives it to the assistant (`assistant_started_at`, migration 0022); calls stored before that migration count once answered.
+Billed minutes are a call's length rounded up to a whole minute (at least one), times `ASSISTANT_CENTS_PER_MINUTE`.
 The length counts from the answer when the answer is known, so the time a caller waited while the owner's phones rang is not counted; otherwise it counts from the first event of the call.
-A call that is still running counts as one minute.
+A call without a known length (still running, or its hangup event never arrived) counts at the assistant's maximum length, 6 minutes (`ASSISTANT_MAX_SECS` in `src/limits.ts`, the `time_limit_secs` of `assistant/receptionist.json`; a test fails when the two differ).
 "Today" and "this month" are in the America/Los_Angeles time zone, including the change between standard and daylight time.
 At or over a limit, the next call goes to voicemail; calls in progress are not interrupted.
 If both limits are exceeded, the reason stored is `monthly_limit`.
 Calls the owner answered himself are never counted.
 
+At most `MAX_OPEN_ASSISTANT_CALLS` (3) assistant calls may be open at the same time; the next caller gets voicemail with `fallback_reason` `open_calls_limit`, and no email.
+A call is open from the moment it is given to the assistant until its hangup is stored.
+A call with no hangup 11 minutes after it was given to the assistant (the 6 minute maximum plus a 5 minute margin, `OPEN_CALL_MARGIN_SECS`) is taken as over: it no longer holds a place, and still counts at 6 minutes.
+
+The decision to give a call to the assistant is one conditional `UPDATE` (`claimAssistant` in `src/limits.ts`): it sets `assistant_started_at` only if, at that instant, both estimates are under their limits and fewer than `MAX_OPEN_ASSISTANT_CALLS` calls are open.
+D1 runs one statement at a time, so of many calls arriving together only as many as fit get the assistant; the rest get voicemail (tested with a burst of parallel `call.initiated` events in `test/limits-open.test.ts`).
+After ringing the owner's phones, the claim is made again when the ringing falls through to the assistant, since other calls may have taken the places meanwhile.
+A redelivered event of a call that already has the assistant keeps its place.
+So a burst can pass the daily limit by at most one call's 6 minutes (34 cents at the default rate), and never with more than `MAX_OPEN_ASSISTANT_CALLS` calls at once.
+
+If the limits cannot be read or the claim fails (D1 trouble), or the call's row could not be stored, the caller gets voicemail with `fallback_reason` `limit_unavailable`, never the assistant and never silence.
+
 The first time a limit is hit in a day (or month), the owner gets one email, claimed in D1 first (`limit_alerts`), so overlapping calls send exactly one.
 If the email fails, the claim is released and the next call tries again; a claim older than two minutes may be taken again.
 A missing, negative or non-numeric limit falls back to the default, and a limit of `0` sends every call to voicemail.
+`MAX_OPEN_ASSISTANT_CALLS` must be a whole number (otherwise 3); `0` sends every call to voicemail.
 The estimate is not Telnyx's invoice: check the real spending in the Telnyx portal and adjust the rate if it drifts.
+
+What this limit does not count, each with its own bound:
+
+- Voicemail calls: the greeting, a recording of at most 120 seconds and the transcript, a few cents each at most (see "Voicemail transcripts"); a flood of them is not capped by the Worker.
+- Ringing the owner: the caller's leg waits unanswered while the app and the cell ring, and the owner's legs cost the per-minute rates in "Ringing the owner first"; a call the owner answers costs about a cent a minute and is never counted here.
+- Calls the owner places from the app: Telnyx's own daily spending cap on the outbound voice profile (5 USD, `scripts/telnyx-setup-calling.mjs`) and the 4 hour limit per call.
+- Texts: Telnyx's daily spending cap on the messaging profile (2 USD) and the Worker's `TEXT_DAILY_CAP`.
 
 ### Deep health check
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0022 is applied, one probe each, 0021 only while texting is on), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0023 is applied, one probe each; 0021 only while `TEXTING` is on), `email_binding`, `limits_config` (the three limit variables are usable numbers and `MAX_OPEN_ASSISTANT_CALLS` a whole number), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`), `0019` (`bookings.rescheduled_at`) and `0022` (the retention tables and columns), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`), `0019` (`bookings.rescheduled_at`) `0022` (`calls.assistant_started_at`) and `0023` (the retention tables and columns), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
@@ -146,7 +169,7 @@ The alternatives were rejected:
 - Relying on Time Travel alone leaves nothing after 7 days (free) or 30 days (paid) and nothing outside Cloudflare's D1.
 The price is a size ceiling: one run holds the database in memory (128 MB per Worker run), so the job refuses a database over 20 MB (`too_large`, the step word logged and emailed).
 The live database was about 0.4 MB on 2026-12-09, so that is far away; if it ever fails that way, switch to the REST export in a Workflow.
-To give warning well before that, a successful backup whose dump is at 70% of the ceiling (14 MB) emails the owner once that month, and again in the same month if it passes 90% (`storage_alerts`, migration 0022); the apps' storage view shows the same share.
+To give warning well before that, a successful backup whose dump is at 70% of the ceiling (14 MB) emails the owner once that month, and again in the same month if it passes 90% (`storage_alerts`, migration 0023); the apps' storage view shows the same share.
 Choosing shorter periods for transcripts and summaries is what makes the database smaller; audio is in R2 and does not count.
 On the Workers Free plan a cron run has only 10 ms of CPU time (Workers limits page), and compressing and encoding a large dump takes CPU; on Workers Paid the limit is 30 seconds by default.
 If the job fails on a plan with the free limit, the failure shows up as a failed day and an email, not as a problem for calls.
@@ -238,6 +261,7 @@ It is switched off by default (`RING_MODE` `off`), and then every call goes to t
    The caller keeps hearing ringback, is not billed as an assistant call, and cannot reach anyone's voicemail.
    The call row has no route yet, so the assistant's tools refuse it.
 3. App step: the Worker dials `APP_SIP_URI` (Dial, `POST /calls`) for `RING_APP_SECS` seconds.
+   The caller's own number stays the caller id, and the ring screen shows the caller's name when one is known (see "The caller's name on the app" below).
    When the app answers, the Worker bridges the app's leg to the caller.
 4. Cell step: the Worker dials `OWNER_CELL` for `RING_CELL_SECS` seconds.
    When the cell answers, it hears "Call for Nathan Watkins. Press 1 to accept." (`gather_using_speak`, one digit, a five second wait, played at most twice).
@@ -249,6 +273,28 @@ A step is skipped when its secret is missing or malformed (logged as `config_mis
 `app_then_cell` with only `OWNER_CELL` set rings only the cell.
 A phone that cannot be dialed at all is skipped at once.
 The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles, or the owner's own hours when he saved them, see below), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`, because without D1 a ringing leg could not be found again to cancel it.
+
+### The caller's name on the app
+
+The app's Dial carries `from_display_name`, which the app shows as the caller's name on the ring screen, in the notification and to Android's call handling (`src/ringname.ts`).
+Telnyx's Dial reference (developers.telnyx.com/api-reference/call-commands/dial, read 2026-12-13): "The `from_display_name` string to be used as the caller id name (SIP From Display Name). The string should have a maximum of 128 characters, containing only letters, numbers, spaces, and -_~!.+ special characters. If ommited, the display name will be the same as the number in the `from` field."
+
+The name is, in order:
+
+1. The owner's Google contact for the caller's number, from the contacts cache in D1 (its name, or its organization when it has no name); Google itself is never asked while the phone rings.
+2. The name the carrier sent with the call (`caller_id_name`), unless it is only the number or a placeholder such as "WIRELESS CALLER" or "UNAVAILABLE".
+3. Nothing: the app shows the number, as before.
+
+The lookup may take at most 300 milliseconds (`RING_NAME_BUDGET_MS`); a slower or failed lookup goes on without the contact's name, and the ring is never delayed past that or skipped.
+The name is made safe for Telnyx: accents are dropped (José becomes Jose), apostrophes removed, every other character outside letters, numbers, spaces and `-_~!.+` (quotes, commas, brackets, control characters, other scripts) becomes a space, and it is cut to 40 characters.
+A name with no letter left is not sent, so a name written only in another script shows the number.
+If Telnyx refuses the Dial with 400 or 422 while a name is on it, the app is dialed again at once without the name, so a name can never cost the ring.
+The cell step never gets a name, and calls that are not rung (`RING_MODE` `off`, quiet hours, the receptionist) are unchanged.
+
+Caller ID can be faked, so a name found by number is only as good as the number.
+When the carrier says the number is not verified (STIR/SHAKEN attestation `C`, or `shaken_stir_validated` false, see "Carrier verification"), the name ends with " - not verified", for example "Jordan Sample - not verified"; the name is shortened first so the marker always fits.
+Attestation `A` or `B`, or no attestation at all, carries no marker.
+Calls that arrive without attestation (from carriers or networks that do not sign calls) are common and say nothing either way, and `B` is usual for calls from business phone systems, so marking those would put a warning on ordinary calls from real clients and teach the owner to ignore it.
 
 ### Ringing hours set from the app
 
@@ -638,6 +684,7 @@ The inbox preview line is the line, "Flagged: ..." when there are flags, the out
   It has no Block or Send to voicemail: these are people the owner chose to meet.
   The cron job has no request origin, so the brand icon and the call page link need `WORKER_URL`; without it the brand is text only and only the Hub can be linked.
 - "Today's calls", once a day with `CALL_EMAILS` `daily` or `both` (see below).
+- "This week's calls", once a week with `WEEKLY_SUMMARY` `on`, whatever `CALL_EMAILS` is (see "Weekly summary").
 
 ### Calls in another language
 
@@ -684,6 +731,51 @@ What it looks like, with the same kit, brand and tokens as the call emails:
   Inside: the flags as pills (the panel red, violet or amber as the call's Flagged block would be), the name in bold, a one-line summary (the gist, a voicemail's first words in quotes, or what happened on a silent call), then a quiet line with the length and, for an answered assistant call, its estimated cost ("2 min 30 s call · about $0.17"), and "Spoken in Spanish, translated" when it applies.
 - "Open in call history" under each panel: the Hub when `HUB_URL` is set, otherwise the signed call page, which needs `WORKER_URL` (the cron job has no request origin); without either there is no link, and without `WORKER_URL` the brand is text only.
 - The plain text has the same blocks, one per call.
+
+### Weekly summary
+
+The owner asked for "daily / weekly summaries", with the details of every call in the app.
+`WEEKLY_SUMMARY` (in `wrangler.jsonc`) adds the weekly one: a "This week's calls" email once a week.
+It works with every `CALL_EMAILS` value (`each`, `daily` or `both`) and never changes which per-call emails go out.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `WEEKLY_SUMMARY` | `off` | `on` sends the weekly summary; anything else is off (an unreadable value is logged as `config_error`). |
+| `WEEKLY_SUMMARY_DAY` | `monday` | The weekday it is sent, as a name (`monday`) or its first three letters (`mon`); anything else is Monday, logged. |
+| `DIGEST_TIME` | `18:00` | The same time as the daily list, America/Los_Angeles, 24-hour. |
+| `WEEKLY_SUMMARY` | `off` | `on` sends the weekly "This week's calls" email; anything else is off. Independent of `CALL_EMAILS`. See "Weekly summary". |
+| `WEEKLY_SUMMARY_DAY` | `monday` | The weekday the weekly summary is sent (it covers the seven days before), sent at `DIGEST_TIME`. |
+
+The Worker is set to `on` in `wrangler.jsonc` as requested by the owner on 2026-12-13; the default in code stays `off`, so a deployment without the setting changes nothing.
+
+**Which week it covers.**
+The seven Los Angeles calendar days before the send day, midnight to midnight.
+On the default Monday that is the previous Monday to Sunday, and the send day's own calls are on the next summary.
+The boundaries are local midnights, so a week with a daylight saving change is 167 or 169 hours long and no call is missed or counted twice.
+Only incoming calls with a route count (assistant, voicemail, blocked, answered by the owner), as in the daily list.
+The week before it is the comparison.
+
+**When it is sent.**
+On the first cron run at or after `DIGEST_TIME` on `WEEKLY_SUMMARY_DAY`, exactly once:
+
+1. The run claims the week in D1 before it sends.
+   The marker is a row in `call_digests` (migration 0011) with the key `week-<send day>`, such as `week-2026-12-14`, so no new migration is needed.
+   The daily list ignores `week-` rows when it looks for where its window starts, and the weekly summary never looks at the daily rows.
+2. A second run at the same moment, or later that day, gets nothing; a run that is late (any time before midnight) still sends it.
+3. A failed email releases the claim and the next run, 15 minutes later, tries again; a claim left by a run that died is taken over after two minutes.
+4. A week without calls is marked done (`call_count` 0) and sends nothing, as a day without calls does for the daily list.
+
+**What it shows**, short enough for a phone and with no transcripts:
+
+- Subject "This week's calls: 7 calls"; the brand row and time, then the count with the dates ("Dec 7 to Dec 13") and "about $0.46 in all" (the estimated cost of the answered assistant calls, as the daily list shows it).
+- A "Totals" panel, each row with last week beside it: Calls, Answered by you, Taken by the assistant, Voicemails, Blocked, Flagged as likely spam, Meetings proposed and Meetings confirmed (a meeting counts when it was proposed, or confirmed, in the week; interview flags are not meetings).
+  A row with nothing this week and nothing last week is left out; Calls is always there.
+- One panel per person who called, most recent first, at most 30 (the rest are counted in a "More" line).
+  The title says how many times they called and when the latest call was ("2 calls · latest Thu 11:00 AM"), with "New caller" first when the number had no incoming call before the week.
+  The body is the name, the flags as pills, the summary line of their latest call and "Spoken in Spanish, translated" when it applies, then "Open in call history" (the Hub when `HUB_URL` is set, otherwise the signed call page, which needs `WORKER_URL`).
+- Every caller-provided word goes through the same escaping and link stripping as the daily list.
+
+The code is `src/weekly.ts`; the email kit, the call links and the claim are the daily list's.
 
 The icons are small PNGs served by this Worker under `/brand/` (public, cached for a year); Gmail fetches them through its image proxy.
 
@@ -746,7 +838,7 @@ The choices are 30 days, 90 days, 6 months, 1 year, 2 years and Keep forever.
 The apps suggest recordings 90 days and transcripts and summaries 1 year, and say so as a suggestion.
 
 **Nothing is deleted until the owner chooses.**
-Migration 0022 adds the setting as `retention_settings`, which starts empty.
+Migration 0023 adds the setting as `retention_settings`, which starts empty.
 An empty table reads as Keep forever for both (`chosen: false`), and the cleanup then removes nothing the owner can see.
 `test/retention.test.ts` proves it with old recordings and transcripts in place, both with no row and with an explicit Keep forever.
 
@@ -800,7 +892,7 @@ So one request is one D1 batch of three small queries, and no R2 call.
 **The old 90-day R2 rule.**
 The lifecycle rule `expire-recordings-90d` from deploy step 4 deletes audio after 90 days on its own.
 It makes "Keep forever" and the longer periods untrue for audio, and it removes objects behind the Worker's back, so the storage view counts audio that may already be gone.
-Once migration 0022 and this Worker are live, the owner should delete that rule (`npx wrangler r2 bucket lifecycle remove comms-hub-recordings --name expire-recordings-90d`), and choose a period in the app.
+Once migration 0023 and this Worker are live, the owner should delete that rule (`npx wrangler r2 bucket lifecycle remove comms-hub-recordings --name expire-recordings-90d`), and choose a period in the app.
 The cleanup does not mind an object that is already gone.
 
 ### Voicemail transcripts
@@ -1384,6 +1476,7 @@ A job that throws is logged as `scheduled_job_failed` with its name and never st
 | `contacts_refresh` | When Google is connected and the contacts cache is older than `CONTACTS_REFRESH_HOURS`, refreshes it. |
 | `hold_expiry` | Deletes calendar holds nobody decided on within `HOLD_EXPIRY_HOURS`, and sends one "Hold expired" email. |
 | `daily_digest` | With `CALL_EMAILS` `daily` or `both`, sends "Today's calls" once a day at or after `DIGEST_TIME` (see "Daily list of calls"). Does nothing with `each`. |
+| `weekly_summary` | With `WEEKLY_SUMMARY` `on`, sends "This week's calls" once a week on `WEEKLY_SUMMARY_DAY` at or after `DIGEST_TIME` (see "Weekly summary"). Does nothing when it is off. |
 | `db_backup` | Once a day at or after `BACKUP_TIME`, writes a compressed SQL dump of every table to the `comms-hub-db-backups` bucket and removes copies beyond `BACKUP_KEEP_COPIES` (see "Nightly database backup"). |
 | `balance_check` | Once a day at or after `BALANCE_CHECK_TIME`, reads the Telnyx balance and emails once per low period when it is below `LOW_BALANCE_DOLLARS` (see "Low-balance alert"). |
 | `retention` | Removes recordings and transcripts older than the owner's chosen periods (nothing until he chooses), retries failed Telnyx deletes, and prunes internal logs older than 30 days, a bounded amount per run (see "Retention and storage"). |
@@ -1434,7 +1527,8 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0021_texting.sql` | Adds `text_messages` (one row per text, both directions, Telnyx's message id unique) and `text_opt_outs` (numbers that texted STOP). Apply it only when texting is switched on; nothing reads these tables while `TEXTING` is off, and `/health/deep` checks them only while it is on. 0018 to 0020 belong to other branches. |
 | `0019_booking_cancelled.sql` | Widens `bookings.status` to take `cancelled` (the table is rebuilt, every row kept) and adds `bookings.rescheduled_at` (when the owner last moved a confirmed meeting from the app). Number 0018 belongs to another branch, so the numbers rise with a gap until it lands. |
 | `0020_booking_calendar.sql` | Adds `bookings.calendar_id` (the calendar the booking's event is on; null for bookings made before, which the Worker treats as `primary`). |
-| `0022_retention.sql` | Adds `retention_settings` (empty until the owner chooses, which reads as Keep forever), `call_recordings.removed_at` and `removed_after`, `calls.transcript_removed_at` and `transcript_removed_after`, `recording_deletes` (Telnyx deletes still to retry), `retention_days` (the cleanup's daily report) and `storage_alerts` (when the database-size email last went out). It needs nothing from 0021. Apply it before deploying the Worker that carries it: the call list reads its columns and `/health/deep` checks it. |
+| `0022_assistant_started.sql` | Adds `calls.assistant_started_at` (when the Worker gave the call to the assistant, see "Spending limit") and an index on it. Apply it before deploying the code that uses it: without the column every claim fails, so every caller gets voicemail (`limit_unavailable`) and `/health/deep` reports `migrations` false. |
+| `0023_retention.sql` | Adds `retention_settings` (empty until the owner chooses, which reads as Keep forever), `call_recordings.removed_at` and `removed_after`, `calls.transcript_removed_at` and `transcript_removed_after`, `recording_deletes` (Telnyx deletes still to retry), `retention_days` (the cleanup's daily report) and `storage_alerts` (when the database-size email last went out). It needs nothing from 0021. Apply it before deploying the Worker that carries it: the call list reads its columns and `/health/deep` checks it. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -1451,6 +1545,7 @@ A missing or unusable value falls back to its default and is logged.
 | `ASSISTANT_NAME` | `Hazel` | What the emails and pages call the assistant. Empty reads "the assistant". |
 | `ASSISTANT_CENTS_PER_MINUTE` | `5.7` | Estimated cost of one assistant minute, US cents. |
 | `DAILY_LIMIT_CENTS`, `MONTHLY_LIMIT_CENTS` | `300`, `2500` | Spending limits, US cents. |
+| `MAX_OPEN_ASSISTANT_CALLS` | `3` | Assistant calls open at the same time, at most; the next caller gets voicemail. A whole number; `0` sends every call to voicemail. |
 | `RING_MODE` | `off` | `off`, `app`, `app_then_cell` or `cell`. Anything else is `off`. |
 | `VOICEMAIL_TRANSCRIPTION` | `off` | `on` writes each voicemail's words into its email and call page with Workers AI; anything else is `off`. Costs money past the daily free allowance: see "Voicemail transcripts". |
 | `CALL_EMAILS` | `each` | `each` (an email per call and voicemail), `daily` (only flagged calls at once, the rest in one daily list) or `both`. Anything else is `each`. See "Daily list of calls". |
@@ -1623,6 +1718,9 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
 - Spending limit: temporarily deploy with `DAILY_LIMIT_CENTS` set to `1`, place one call to the assistant, then a second one.
   The second call must hear the voicemail greeting, the row must have `fallback_reason` `daily_limit`, and exactly one "daily spending limit reached" email must arrive.
   Put the real limit back and deploy again.
+- Open assistant calls: temporarily deploy with `MAX_OPEN_ASSISTANT_CALLS` set to `1` (and `RING_MODE` `off`), call from one phone and stay on with the assistant, then call from a second phone.
+  The second call must hear the voicemail greeting, with `fallback_reason` `open_calls_limit` and no limit email; after the first call hangs up, a third call reaches the assistant.
+  Put the real value back and deploy again.
 - Deep health: call `/health/deep` without the token (401), and with it (200).
 
 ### Emails, call page and recordings
@@ -1647,6 +1745,9 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
   An ordinary call and a voicemail must send no email; a sales pitch must still email at once.
   On the first cron run after `DIGEST_TIME`, one "Today's calls" email must list both calls (and the pitch), and no second one may come that day; `SELECT * FROM call_digests` shows the day with `sent_at` and `call_count`.
   Put `DIGEST_TIME` back to the time you want.
+- Weekly summary: set `WEEKLY_SUMMARY` to `on`, `WEEKLY_SUMMARY_DAY` to today's weekday and `DIGEST_TIME` a little ahead, and deploy.
+  On the first cron run after `DIGEST_TIME`, one "This week's calls" email must come with the totals and the people of the last seven days, and no second one that day; `SELECT * FROM call_digests WHERE day_key LIKE 'week-%'` shows the week with `sent_at` and `call_count`.
+  Put the settings back to the values you want.
 - Call page: press Read transcript, then go back and press Listen: the page opens on each section, outlined, and the audio plays and seeks.
   Open the link with one character changed: a plain 403.
 - Recording copy: `SELECT call_session_id, size_bytes, stored_at, attempts, last_error FROM call_recordings ORDER BY created_at DESC LIMIT 5` shows the copies and any failure.

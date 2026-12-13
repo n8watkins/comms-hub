@@ -39,8 +39,9 @@ export const MIGRATION_PROBES = [
   "SELECT event_key, claimed_at, sent_at FROM push_sends LIMIT 1", // 0017
   "SELECT rescheduled_at FROM bookings LIMIT 1", // 0019 (also widens bookings.status to take 'cancelled')
   "SELECT calendar_id FROM bookings LIMIT 1", // 0020
-  "SELECT r.removed_at, c.transcript_removed_at FROM call_recordings r, calls c LIMIT 1", // 0022
-  "SELECT 1 FROM retention_settings, recording_deletes, retention_days, storage_alerts LIMIT 1", // 0022
+  "SELECT assistant_started_at FROM calls LIMIT 1", // 0022
+  "SELECT r.removed_at, c.transcript_removed_at FROM call_recordings r, calls c LIMIT 1", // 0023
+  "SELECT 1 FROM retention_settings, recording_deletes, retention_days, storage_alerts LIMIT 1", // 0023
 ] as const;
 
 /**

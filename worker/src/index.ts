@@ -7,6 +7,7 @@ import { handleCallEvent, parseCallEvent, type CallEvent } from "./events";
 import { decodeFarState, handleOutboundEvent, OUTBOUND_PATH } from "./outbound";
 import { businessNumber } from "./api/native";
 import { readCallEmails, runDailyDigest } from "./digest";
+import { runWeeklySummary } from "./weekly";
 import { handleDeepHealth } from "./health";
 import { GOOGLE_WEBHOOK_PATHS, defaultGoogle, googleJobs, handleGoogleRoute, handleGoogleWebhook, type GoogleFactory } from "./google/routes";
 import { handleInsight } from "./insights";
@@ -66,6 +67,28 @@ export function scheduledJobs(env: Env, makeGoogle: GoogleFactory, now: () => Da
               await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text, html: email.html });
             },
             callEmails: env.CALL_EMAILS,
+            digestTime: env.DIGEST_TIME,
+            linkSecret: env.LINK_SECRET,
+            workerUrl: env.WORKER_URL,
+            hubUrl: env.HUB_URL,
+            assistantName: env.ASSISTANT_NAME,
+            centsPerMinute: readLimitConfig(env).centsPerMinute,
+            log,
+          },
+          now(),
+        ),
+    },
+    {
+      name: "weekly_summary",
+      run: () =>
+        runWeeklySummary(
+          {
+            db: env.DB,
+            send: async (email) => {
+              await env.EMAIL.send({ to: env.EMAIL_TO, from: { email: env.EMAIL_FROM, name: "Comms Hub" }, subject: email.subject, text: email.text, html: email.html });
+            },
+            weeklySummary: env.WEEKLY_SUMMARY,
+            weeklyDay: env.WEEKLY_SUMMARY_DAY,
             digestTime: env.DIGEST_TIME,
             linkSecret: env.LINK_SECRET,
             workerUrl: env.WORKER_URL,

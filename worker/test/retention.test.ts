@@ -283,7 +283,8 @@ describe("the cleanup", () => {
     expect((await env.RECORDINGS.list()).objects).toEqual([]);
     expect(await count("SELECT COUNT(*) AS n FROM call_recordings WHERE removed_at IS NULL")).toBe(0);
     expect(await count("SELECT COUNT(*) AS n FROM calls")).toBe(total);
-  });
+    // 120 stored objects and four full runs: past vitest's 5 s default when the whole suite runs in parallel.
+  }, 30_000);
 
   it("is idempotent: a second run changes nothing and asks Telnyx nothing", async () => {
     await seedFull("s-old", daysAgo(400));

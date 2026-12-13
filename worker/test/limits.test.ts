@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { composeLimitEmail, limitConfigValid, periodsAt, readLimitConfig } from "../src/limits";
+import receptionist from "../../assistant/receptionist.json";
+import { ASSISTANT_MAX_SECS, composeLimitEmail, limitConfigValid, periodsAt, readLimitConfig } from "../src/limits";
 
 describe("limit email HTML", () => {
   it("uses the same kit: an all-lines chip, the reached limit as the outcome, amounts as the quiet line", () => {
@@ -54,17 +55,25 @@ describe("periodsAt (America/Los_Angeles)", () => {
 });
 
 describe("limit configuration", () => {
-  const good = { ASSISTANT_CENTS_PER_MINUTE: "5.7", DAILY_LIMIT_CENTS: "300", MONTHLY_LIMIT_CENTS: "2500" };
+  const good = { ASSISTANT_CENTS_PER_MINUTE: "5.7", DAILY_LIMIT_CENTS: "300", MONTHLY_LIMIT_CENTS: "2500", MAX_OPEN_ASSISTANT_CALLS: "3" };
 
   it("reads the variables", () => {
-    expect(readLimitConfig(good)).toEqual({ centsPerMinute: 5.7, dailyCents: 300, monthlyCents: 2500 });
+    expect(readLimitConfig(good)).toEqual({ centsPerMinute: 5.7, dailyCents: 300, monthlyCents: 2500, maxOpenCalls: 3 });
     expect(limitConfigValid(good)).toBe(true);
+    expect(readLimitConfig({ ...good, MAX_OPEN_ASSISTANT_CALLS: "0" }).maxOpenCalls).toBe(0);
   });
 
   it("uses the defaults for missing, negative or non-numeric values", () => {
-    const bad = { ASSISTANT_CENTS_PER_MINUTE: "", DAILY_LIMIT_CENTS: "-1", MONTHLY_LIMIT_CENTS: "abc" };
-    expect(readLimitConfig(bad)).toEqual({ centsPerMinute: 5.7, dailyCents: 300, monthlyCents: 2500 });
+    const bad = { ASSISTANT_CENTS_PER_MINUTE: "", DAILY_LIMIT_CENTS: "-1", MONTHLY_LIMIT_CENTS: "abc", MAX_OPEN_ASSISTANT_CALLS: "2.5" };
+    expect(readLimitConfig(bad)).toEqual({ centsPerMinute: 5.7, dailyCents: 300, monthlyCents: 2500, maxOpenCalls: 3 });
     expect(limitConfigValid(bad)).toBe(false);
+    expect(limitConfigValid({ ...good, MAX_OPEN_ASSISTANT_CALLS: "1.5" })).toBe(false);
+    expect(limitConfigValid({ ...good, MAX_OPEN_ASSISTANT_CALLS: undefined })).toBe(false);
+    expect(readLimitConfig({ ...good, MAX_OPEN_ASSISTANT_CALLS: undefined }).maxOpenCalls).toBe(3);
+  });
+
+  it("counts an open call at the assistant's own time limit, from assistant/receptionist.json", () => {
+    expect(ASSISTANT_MAX_SECS).toBe(receptionist.telephony_settings.time_limit_secs);
   });
 });
 

@@ -19,7 +19,6 @@
     <string name="savecontact_other">Something went wrong.</string>
 
     <!-- Blocked numbers: the Settings row and the list -->
-    <string name="blocked_section">Blocked numbers</string>
     <string name="blocked_row_title">Blocked numbers</string>
     <string name="blocked_row_body">See every blocked number and unblock one.</string>
     <string name="blocked_title">Blocked numbers</string>

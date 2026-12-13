@@ -52,8 +52,6 @@
 
     <!-- Setup -->
     <string name="setup_title">Settings</string>
-    <string name="setup_section_calls">Ringing and calls</string>
-    <string name="setup_section_account">Account</string>
     <string name="setup_intro">Your business calls ring here first. Android must allow each of these, or a call can be missed and go to the receptionist.</string>
     <string name="setup_stay_connected_title">Stay connected in the background</string>
     <string name="setup_stay_connected_body">Calls ring at once over a quiet connection. When it is off, calls still ring through push.</string>
@@ -303,7 +301,6 @@
     <string name="call_number_action">Call %1$s</string>
     <string name="keypad_from_business">From your business number</string>
     <string name="keypad_from_business_number">From your business number, %1$s</string>
-    <string name="setup_version">Version %1$s (%2$d)</string>
     <string name="direction_incoming">Incoming</string>
     <string name="direction_outgoing">Outgoing</string>
     <string name="contact_title">Contact</string>

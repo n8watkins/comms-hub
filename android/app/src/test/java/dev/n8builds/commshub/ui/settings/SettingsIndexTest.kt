@@ -57,6 +57,13 @@ class SettingsIndexTest {
     }
 
     @Test
+    fun `a word matches the start of a word only`() {
+        // "during a call" in the Microphone line must not match "ring".
+        assertFalse(SettingKey.MICROPHONE in search("ring"))
+        assertTrue(SettingKey.RINGTONE in search("ringt"))
+    }
+
+    @Test
     fun `every word must match`() {
         assertTrue(search("battery ringtone").isEmpty())
     }

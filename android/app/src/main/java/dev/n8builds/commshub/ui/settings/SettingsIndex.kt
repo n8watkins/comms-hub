@@ -126,33 +126,35 @@ object SettingsIndex {
     fun item(key: SettingKey): SettingItem = items.first { it.key == key }
 
     /**
-     * The settings matching [query]: every word typed must appear in the title, the line under it, the category's name
-     * or the keywords, ignoring case. Titles that start with the query come first, then titles containing it, then the
-     * rest, each in the order of the list. [text] reads a string resource; [shown] leaves out rows this phone does not
-     * have (Full-screen calls before Android 14, for example). A blank query matches nothing.
+     * The settings matching [query], ignoring case and punctuation: every word typed must start a word of the title,
+     * the line under it, the category's name or the keywords ("ring" finds "ringtone", not "during"). Matches on the
+     * title come first (a title starting with the query before the others), then matches on the keywords or the
+     * category, then those found only in the line under the title; each in the order of the list. [text] reads a string
+     * resource; [shown] leaves out rows this phone does not have (Full-screen calls before Android 14, for example).
+     * A blank query matches nothing.
      */
     fun search(query: String, text: (Int) -> String, shown: (SettingKey) -> Boolean = { true }): List<SettingItem> {
-        val words = normalize(query).split(' ').filter { it.isNotEmpty() }
+        val words = words(query)
         if (words.isEmpty()) return emptyList()
-        val phrase = words.joinToString(" ")
         return items
             .filter { shown(it.key) }
             .mapNotNull { item ->
-                val title = normalize(text(item.title))
-                val haystack = (listOf(title, text(item.body), text(item.category.title)) + item.keywords)
-                    .joinToString(" | ") { normalize(it) }
-                if (words.all { haystack.contains(it) }) item to rank(title, phrase) else null
+                val title = words(text(item.title))
+                val named = title + words(text(item.category.title)) + item.keywords.flatMap(::words)
+                val all = named + words(text(item.body))
+                if (!words.all { w -> all.any { it.startsWith(w) } }) return@mapNotNull null
+                val rank = when {
+                    title.joinToString(" ").startsWith(words.joinToString(" ")) -> 0
+                    words.all { w -> title.any { it.startsWith(w) } } -> 1
+                    words.all { w -> named.any { it.startsWith(w) } } -> 2
+                    else -> 3
+                }
+                item to rank
             }
             .sortedBy { it.second }
             .map { it.first }
     }
 
-    private fun rank(title: String, phrase: String): Int = when {
-        title.startsWith(phrase) -> 0
-        title.contains(phrase) -> 1
-        else -> 2
-    }
-
-    private fun normalize(text: String): String =
-        text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    private fun words(text: String): List<String> =
+        text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
 }

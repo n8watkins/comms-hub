@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Ringing hours: when calls ring this phone and when the receptionist takes them (ui/hours, shown in Settings). -->
 <resources>
-    <string name="hours_section">Hours</string>
     <string name="hours_take_all_title">The receptionist takes every call</string>
     <string name="hours_take_all_body">Calls stop ringing this phone until you turn this off.</string>
     <string name="hours_take_all_on_note">Your weekly hours apply again when you turn this off.</string>

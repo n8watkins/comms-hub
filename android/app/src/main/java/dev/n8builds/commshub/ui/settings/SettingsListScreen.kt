@@ -211,17 +211,19 @@ fun categoryIcon(category: SettingsCategory, update: Boolean = false): ImageVect
 @Composable
 private fun CategoryDisc(category: SettingsCategory, tone: Tone = Tone.PLAIN, size: Int = 40) {
     val scheme = MaterialTheme.colorScheme
-    val warning = LocalCallColors.current.connecting
-    val (container, content) = when {
-        tone == Tone.WARNING -> warning.copy(alpha = 0.22f) to warning
-        tone == Tone.NEWS -> scheme.primary to scheme.onPrimary
-        else -> when (category) {
+    val calls = LocalCallColors.current
+    // Color is kept for meaning: blue and mauve mark the two everyday categories, green or amber says whether the
+    // phone is ready, the update turns About blue; the rest stay neutral so they never read as a warning.
+    val (container, content) = when (tone) {
+        Tone.WARNING -> calls.connecting.copy(alpha = 0.22f) to calls.connecting
+        Tone.GOOD -> calls.connected.copy(alpha = 0.18f) to calls.connected
+        Tone.NEWS -> scheme.primary to scheme.onPrimary
+        Tone.PLAIN -> when (category) {
             SettingsCategory.HOURS -> scheme.primaryContainer to scheme.onPrimaryContainer
             SettingsCategory.RINGING -> scheme.tertiaryContainer to scheme.onTertiaryContainer
-            SettingsCategory.PHONE_SETUP -> scheme.secondaryContainer to scheme.onSecondaryContainer
-            SettingsCategory.BLOCKED -> scheme.errorContainer.copy(alpha = 0.7f) to scheme.onErrorContainer
             SettingsCategory.ACCOUNT -> scheme.secondaryContainer to scheme.onSecondaryContainer
-            SettingsCategory.ABOUT -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+            SettingsCategory.PHONE_SETUP, SettingsCategory.BLOCKED, SettingsCategory.ABOUT ->
+                scheme.surfaceContainerHighest to scheme.onSurfaceVariant
         }
     }
     Box(

@@ -33,11 +33,11 @@ class SettingsSummaryTest {
 
     @Test
     fun `short times drop zero minutes`() {
-        assertEquals("9 AM", SettingsSummary.shortTime(9 * 60))
-        assertEquals("12:30 PM", SettingsSummary.shortTime(12 * 60 + 30))
+        assertEquals("9 AM", SettingsSummary.shortTime(9 * 60))
+        assertEquals("12:30 PM", SettingsSummary.shortTime(12 * 60 + 30))
         assertEquals("Midnight", SettingsSummary.shortTime(RingWindow.DAY_MINUTES))
         assertEquals("Midnight", SettingsSummary.shortTime(0))
-        assertEquals("9 AM to 5 PM", SettingsSummary.shortWindow(nine))
+        assertEquals("9 AM to 5 PM", SettingsSummary.shortWindow(nine))
     }
 
     @Test

@@ -37,7 +37,7 @@ Nothing from search is kept: no recent searches, no saved results, nothing writt
 **The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, when and how long, "Booked: <when>" when the call produced a meeting, Call back and Block, then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
 A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
 
-**Hours** (Settings, first section) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
+**Hours** (Settings, the first category) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
 The big switch "The receptionist takes every call" is one tap and saves at once, with the week as the server holds it, never with unsaved edits; while it is on, the week stays visible and says it applies again when the switch is turned off.
 Under it, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
 The week is seven rows, Monday first, each with its ring windows as chips such as "9:00 AM to 5:00 PM".
@@ -46,7 +46,7 @@ Tap a chip to change it with Material 3's time picker, tap its cross to remove i
 Saving the week is explicit: Save and Discard appear only while something differs from what the server holds.
 A refused or failed save says so in plain words and keeps the edits on screen as unsaved; the saved value shown is always the last one the server accepted.
 Until the owner saves once, the server's own quiet hours are shown as the starting week and the section says nothing is saved yet.
-While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings.
+While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings, Hours.
 The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` draws it) and `data/RingHours.kt`.
 
 **Meetings** is a schedule (`GET /api/bookings?upcoming=1`).
@@ -298,7 +298,7 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | `data` | `SessionStore` with `KeystoreSecretCipher` (AES-256-GCM, key in the Android Keystore): the app session, the current login token, a pending sign-out. `AppSettings`: the Settings switches, in a separate plain file. |
 | `phone` | `PhoneNumbers`: E.164 conversion and US display form. |
 | `system` | `DeviceReadiness` (permissions, full-screen intent, battery) and `NetworkMonitor`. |
-| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Messages, Meetings, Keypad), Setup with the version, settings, and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
+| `ui` | Compose screens: sign-in (one "Sign in with Google" button), the tabs (Calls, Messages, Meetings, Keypad), Settings (a searchable list of categories, each on its own screen), and the call screen. Material 3, light and dark, edge to edge, wallpaper colors on Android 12+. |
 | `update` | The in-app updater, `direct` flavor only (`src/direct`): `UpdatePolicy` (every decision, pure and unit tested), `UpdateServer` (the two server routes), `UpdateInstaller` and `UpdateInstallReceiver` (Android's PackageInstaller), `AppUpdates` (wires them together) and `UpdateRow` (the home screen card). `src/store` has a no-op `AppUpdates` and an empty `UpdateRow` with the same names. |
 
 Connection policy (`ConnectionPolicy`):
@@ -673,10 +673,28 @@ The sheet closes, and the call shows the new name, only after the server said ye
 A refusal stays on the sheet in plain words, including "needs contacts write permission" when Google has not allowed the Worker to change contacts (the owner steps are in `worker/README.md`).
 A number that already belongs to a contact is not saved again: the app says so and changes nothing.
 
-Settings has a "Blocked numbers" row.
+Settings has a "Blocked numbers" category, whose line shows how many numbers are blocked.
 It opens the block list from `GET /api/blocked`, newest first, with the date it was blocked, how many calls it made and when it last called.
 Unblock asks first, and a number leaves the list only after the server accepted `DELETE /api/blocked/<number>`.
 Nothing from either screen is kept on the phone.
+
+## Settings
+
+The gear opens Settings: a "Search settings" field, then six categories, each a row with an icon and one live line of its state (`ui/settings`).
+
+| Category | What it holds | Its line |
+| --- | --- | --- |
+| Hours | The receptionist switch and the week (`ui/hours`) | "Ringing you now, weekdays 9 AM to 5 PM" |
+| Ringing | Ringtone and Test ring; Stay connected in the background and Hide the connected notification | The ringtone's name |
+| Phone setup | Notifications, Microphone, Full-screen calls, Bluetooth headsets, Battery, and the no-push warning | "All set for calls", or "2 things need attention" in amber |
+| Blocked numbers | The block list (opens straight to it) | "3 numbers blocked" |
+| Account | Google account, caller ID, Sign out | The email |
+| About | The version, and the update card in direct builds | "Version 0.1.9", or "Version X is ready to install" |
+
+Each category is its own screen with a back arrow; the system back gesture also returns to the list, and back on the list clears a search first.
+The Calls tab's "Fix" card opens Phone setup and its hours line opens Hours.
+Search matches the start of any word of a setting's title, the line under it, its category or a few keywords per setting ("quiet", "sign out", "battery"), and tapping a match opens its category with that row scrolled into view and briefly lit.
+The searchable list is data (`SettingsIndex`); `SettingsCoverageTest` draws every category screen and fails when a row has no index entry, an index entry has no row, or something tappable sits outside a `Setting` wrapper.
 
 ## Screenshot tests
 
@@ -684,4 +702,5 @@ Nothing from either screen is kept on the phone.
 `HoursScreenshotTest` does the same for the Hours section of Settings (`hours-*.png`: switch off with a schedule, switch on, an empty week, unsaved changes, a refused save, a failed load, and font scale 1.3), on a taller phone so the whole week fits in one picture.
 It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.
 `TabBadgesScreenshotTest` draws the tab bar with the unread badges the same way (`tabbar-*.png`): dark, light, font scale 1.3, a badge on the selected tab, "99+", none, and the whole Messages screen with its badges.
+`SettingsScreenshotTest` draws Settings (`settings-*.png`): the list all good, with attention items, in light and at font scale 1.3, search with matches and with none, and each category screen.
 `SaveBlockedScreenshotTest` draws the Save as contact sheet and the Blocked numbers list (`savecontact-*.png`, `blocked-*.png`): dark, light, font scale 1.3, an empty list, a failed load and a failed save.

@@ -33,14 +33,15 @@ object SettingsSummary {
         return WeekShape.SomeDays(withHours)
     }
 
-    /** "9 AM", "12:30 PM", "Midnight": shorter than the editor's "9:00 AM", for one line. */
+    /** "9 AM", "12:30 PM", "Midnight": shorter than the editor's "9:00 AM", for the list line. */
     fun shortTime(minute: Int): String {
         if (minute >= DAY_MINUTES || minute == 0) return "Midnight"
         val hour = minute / 60
         val shown = if (hour % 12 == 0) 12 else hour % 12
         val minutes = minute % 60
         val clock = if (minutes == 0) "$shown" else "$shown:${minutes.toString().padStart(2, '0')}"
-        return "$clock ${if (hour < 12) "AM" else "PM"}"
+        // A no-break space keeps "5 PM" together when the line wraps.
+        return "$clock ${if (hour < 12) "AM" else "PM"}"
     }
 
     /** "9 AM to 5 PM". */

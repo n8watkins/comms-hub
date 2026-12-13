@@ -45,24 +45,29 @@ fun CardRow(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
+    /** Full-width content under the avatar, text and action row (the Confirm and Decline buttons of a hold). */
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val body: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-            // Avatar and call button sit beside the first two lines, not in the middle of a tall card.
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Box(modifier = Modifier.padding(top = 2.dp)) { leading() }
-            Column(
-                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                content = content,
-            )
-            Box(modifier = Modifier.padding(top = 2.dp)) { trailing() }
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                // Avatar and call button sit beside the first two lines, not in the middle of a tall card.
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(modifier = Modifier.padding(top = 2.dp)) { leading() }
+                Column(
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    content = content,
+                )
+                Box(modifier = Modifier.padding(top = 2.dp)) { trailing() }
+            }
+            footer?.invoke(this)
         }
     }
     val outer = modifier

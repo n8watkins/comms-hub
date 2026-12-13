@@ -8,15 +8,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Voicemail
-import androidx.compose.material.icons.outlined.Contacts
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Voicemail
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,9 +46,9 @@ import dev.n8builds.commshub.ui.theme.LocalCallColors
 /** The four tabs of the bottom navigation. Setup is not a tab: it opens from the gear in the top bar. */
 enum class MainTab(val label: Int, val icon: ImageVector, val selectedIcon: ImageVector) {
     CALLS(R.string.tab_calls, Icons.Outlined.History, Icons.Filled.History),
+    MESSAGES(R.string.tab_messages, Icons.Outlined.Inbox, Icons.Filled.Inbox),
+    MEETINGS(R.string.tab_meetings, Icons.Outlined.Event, Icons.Filled.Event),
     KEYPAD(R.string.tab_keypad, Icons.Outlined.Dialpad, Icons.Filled.Dialpad),
-    VOICEMAIL(R.string.tab_voicemail, Icons.Outlined.Voicemail, Icons.Filled.Voicemail),
-    CONTACTS(R.string.tab_contacts, Icons.Outlined.Contacts, Icons.Filled.Contacts),
 }
 
 /**

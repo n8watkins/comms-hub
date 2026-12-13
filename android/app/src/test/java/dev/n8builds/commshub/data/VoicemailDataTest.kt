@@ -44,10 +44,10 @@ class VoicemailDataTest {
     }
 
     @Test
-    fun `the voicemail copy lives beside the call copy and keeps the length but not the words`() {
+    fun `the messages copy lives beside the call copy and keeps the length but not the words`() {
         val store = MemoryStore()
         val calls = CallListCache(FakeCipher(), store)
-        val voicemail = CallListCache(FakeCipher(), store, CallListCache.VOICEMAIL_KEY)
+        val voicemail = CallListCache(FakeCipher(), store, CallListCache.MESSAGES_KEY)
         val item = CallHistoryParser.page(body)!!.calls[0]
         voicemail.save("dev-1", listOf(item))
         assertNull(calls.load("dev-1"))

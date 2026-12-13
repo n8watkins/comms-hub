@@ -53,6 +53,9 @@ object HistoryText {
     fun avatarLetter(item: CallItem): String? =
         item.name?.trim()?.firstOrNull()?.takeIf { it.isLetter() }?.uppercaseChar()?.toString()
 
+    /** Whether a failed "mark read" is worth a message: every refusal but a signed-out session, which signs the owner out instead. */
+    fun seenFailureShown(error: HubError): Boolean = error != HubError.SessionRevoked
+
     fun problem(error: HubError): ProblemKind = when (error) {
         HubError.NoNetwork -> ProblemKind.OFFLINE
         HubError.Unreachable -> ProblemKind.UNREACHABLE

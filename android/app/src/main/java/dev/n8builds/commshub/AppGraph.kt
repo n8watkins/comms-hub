@@ -24,6 +24,8 @@ import dev.n8builds.commshub.connection.ReconnectBackoff
 import dev.n8builds.commshub.connection.StayConnectedService
 import dev.n8builds.commshub.data.AppSettings
 import dev.n8builds.commshub.data.CallHistoryApi
+import dev.n8builds.commshub.data.HttpMeetingsApi
+import dev.n8builds.commshub.data.MeetingsApi
 import dev.n8builds.commshub.data.BlockListApi
 import dev.n8builds.commshub.data.CallListCache
 import dev.n8builds.commshub.data.ContactsApi
@@ -88,11 +90,15 @@ class AppGraph(private val context: Context) {
 
     /** The call history routes, and the encrypted copy of the last list. Opened screens use them; nothing here loads by itself. */
     val callHistoryApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val meetingsApi: MeetingsApi = HttpMeetingsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val callListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE))
 
-    /** The voicemail list (the same history, filtered on the server) with its own encrypted copy, the contacts and the block list. */
-    val voicemailApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value }, filter = "voicemail")
-    val voicemailListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE), CallListCache.VOICEMAIL_KEY)
+    /** The Messages list (the same history, filtered on the server) with its own encrypted copy, the contacts and the block list. */
+    val messagesApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value }, filter = "messages")
+    val messagesListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE), CallListCache.MESSAGES_KEY)
+
+    /** The copy the old Voicemail tab kept; only ever deleted now. */
+    private val legacyVoicemailCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE), CallListCache.VOICEMAIL_KEY)
     val contactsApi: ContactsApi = HttpContactsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val blockListApi: BlockListApi = HttpBlockListApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
 
@@ -350,7 +356,8 @@ class AppGraph(private val context: Context) {
     fun signOut() {
         val current = sessionStore.load()
         callListCache.clear()
-        voicemailListCache.clear()
+        messagesListCache.clear()
+        legacyVoicemailCache.clear()
         cancelRetry()
         session.disconnect()
         sessionStore.clear()
@@ -431,7 +438,8 @@ class AppGraph(private val context: Context) {
         session.disconnect()
         sessionStore.clear()
         callListCache.clear()
-        voicemailListCache.clear()
+        messagesListCache.clear()
+        legacyVoicemailCache.clear()
         _signedOutNotice.value = SignInProblem.SignedOutRemotely
         _signedIn.value = false
         syncBackgroundConnection()

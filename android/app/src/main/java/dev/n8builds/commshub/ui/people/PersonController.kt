@@ -87,7 +87,7 @@ class PersonController(
     private fun load(kind: FeedLoad) {
         val current = session() ?: return
         job?.cancel()
-        _state.value = _state.value.copy(load = kind, olderFailed = false)
+        _state.value = _state.value.copy(load = kind, olderFailed = false, error = null)
         job = scope.launch {
             when (val result = api.history(current, number, null, pageSize)) {
                 is HubResult.Ok -> apply(result.value)

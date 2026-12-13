@@ -14,15 +14,29 @@
 //   1b. voicemail list  -> voicemail with fallback_reason voicemail_list: no assistant, no ringing.
 //                          Checked only after the block list, so the block list wins.
 //   2. spam flag        -> voicemail.
-//   3. spending limit   -> voicemail with fallback_reason daily_limit / monthly_limit, and one email per period.
+//   3. spending limit   -> voicemail with fallback_reason daily_limit / monthly_limit, and one email per period,
+//                          or open_calls_limit when MAX_OPEN_ASSISTANT_CALLS assistant calls are already open.
 //   4. human-first      -> ring the owner's phone app and/or cell (RING_MODE, see ring.ts); the caller's leg
 //                          stays unanswered until a human accepts, and falls through to 5 otherwise.
-//   5. otherwise        -> the assistant.
-// D1 trouble in 1, 1b or 3 fails open: the call is handled as if no guardrail applied. D1 trouble skips 4.
+//   5. otherwise        -> the assistant, given only through one claim (limits.ts, claimAssistant) that checks
+//                          3 again atomically; a refused claim is the voicemail of 3.
+// D1 trouble in 1 or 1b fails open: the call is handled as if no guardrail applied. D1 trouble in 3 or 5
+// fails to voicemail (fallback_reason limit_unavailable): never the assistant without a working limit,
+// never silence. D1 trouble skips 4.
 
 import { isBlocked, isVoicemailListed } from "./blocklist";
 import { VOICEMAIL_LIST_REASON } from "./emailkit";
-import { announceLimits, checkLimits, type AlertEmail, type LimitConfig, type LimitStatus } from "./limits";
+import {
+  announceLimits,
+  assistantAllowed,
+  checkLimits,
+  claimAssistant,
+  LIMIT_UNAVAILABLE_REASON,
+  OPEN_CALLS_REASON,
+  type AlertEmail,
+  type LimitConfig,
+  type LimitStatus,
+} from "./limits";
 import {
   hasSeenEvent,
   markEventSeen,
@@ -235,14 +249,90 @@ async function voicemailListed(deps: EventDeps, from: string | null): Promise<bo
   }
 }
 
-/** The spending status, or null when it cannot be read (fail open: the call goes to the assistant). */
-async function spendingStatus(deps: EventDeps): Promise<LimitStatus | null> {
+/**
+ * The spending status, or null when it cannot be read. Unlike the lists, the limits fail closed, to
+ * voicemail: the greeting and the recording cost cents, the assistant up to its full length, and a D1
+ * outage would otherwise switch the spending limit off for as long as it lasts.
+ */
+async function spendingStatus(deps: EventDeps, sessionId: string | null): Promise<LimitStatus | null> {
   try {
-    return await checkLimits(deps.db, deps.limits);
+    // The call itself is left out: a redelivered event of a call already given the assistant must not
+    // count that call against itself.
+    return await checkLimits(deps.db, deps.limits, deps.now?.(), sessionId);
   } catch (error) {
     deps.log("db_error", { op: "limit_check", message: String(error) });
     return null;
   }
+}
+
+/** Why a call that cannot have the assistant goes to voicemail, from a status read just now. */
+function voicemailReasonFor(status: LimitStatus | null, deps: EventDeps): string | null {
+  if (status === null) return LIMIT_UNAVAILABLE_REASON;
+  if (status.reason) return status.reason;
+  if (!assistantAllowed(status, deps.limits)) return OPEN_CALLS_REASON;
+  return null;
+}
+
+/**
+ * Claims the assistant for the call (limits.ts, claimAssistant): null when the call may have it, else the
+ * voicemail reason. Without a session id or a stored row nothing can be counted, so the call goes to voicemail.
+ */
+async function claimForAssistant(deps: EventDeps, sessionId: string | null): Promise<{ reason: string; status: LimitStatus | null } | null> {
+  if (sessionId) {
+    try {
+      if (await claimAssistant(deps.db, sessionId, deps.limits, deps.now?.())) return null;
+    } catch (error) {
+      deps.log("db_error", { op: "assistant_claim", message: String(error) });
+      return { reason: LIMIT_UNAVAILABLE_REASON, status: null };
+    }
+  }
+  // Refused: read the status once more, only to say why (another call may have filled the last place).
+  // A refusal the status does not explain means the call could not be counted (no session id, no stored row).
+  const status = sessionId ? await spendingStatus(deps, sessionId) : null;
+  return { reason: voicemailReasonFor(status, deps) ?? LIMIT_UNAVAILABLE_REASON, status };
+}
+
+/**
+ * The plain voicemail path for a call the limits keep from the assistant: the greeting, the reason on the
+ * row, and the once-per-period email for a spending limit. After human-first ringing the caller may have
+ * hung up meanwhile; a refused answer (4xx) then only means nobody is left.
+ */
+async function answerVoicemailForLimit(
+  deps: EventDeps,
+  callControlId: string,
+  key: string,
+  sessionId: string | null,
+  refusal: { reason: string; status: LimitStatus | null },
+  afterRinging: boolean,
+): Promise<void> {
+  deps.log("assistant_refused", { sessionId, reason: refusal.reason });
+  try {
+    await answerPlain(deps, callControlId, key, "greeting");
+  } catch (error) {
+    if (afterRinging && error instanceof TelnyxCommandError && !error.retryable) {
+      deps.log("caller_gone", { sessionId, message: String(error) });
+      return;
+    }
+    throw error;
+  }
+  if (sessionId) await bestEffort(deps, "fallback", () => markVoicemailFallback(deps.db, sessionId, refusal.reason));
+  if (refusal.status?.reason) await announceLimits(deps.db, refusal.status, deps.sendMail, deps.log);
+}
+
+/** Gives the call to the assistant when the limits allow it at this instant, else to plain voicemail. */
+async function assistantOrVoicemail(
+  deps: EventDeps,
+  callControlId: string,
+  key: string,
+  sessionId: string | null,
+  afterRinging: boolean,
+): Promise<void> {
+  const refusal = await claimForAssistant(deps, sessionId);
+  if (refusal) {
+    await answerVoicemailForLimit(deps, callControlId, key, sessionId, refusal, afterRinging);
+    return;
+  }
+  await answerWithAssistant(deps, callControlId, key, sessionId, afterRinging);
 }
 
 /**
@@ -324,8 +414,9 @@ function ringDeps(deps: EventDeps): RingDeps {
     log: deps.log,
     toAssistant: async (callerControlId, sessionId) => {
       deps.log("ring_fall_through", { sessionId });
-      await bestEffort(deps, "route_assistant", () => upsertCall(deps.db, sessionId, { route: "assistant" }));
-      await answerWithAssistant(deps, callerControlId, sessionId, sessionId, true);
+      // The limits are checked again here, as one claim: other calls may have taken the assistant while
+      // the owner's phones rang. The claim also sets the route to `assistant`.
+      await assistantOrVoicemail(deps, callerControlId, sessionId, sessionId, true);
     },
   };
 }
@@ -356,13 +447,16 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     route = "voicemail";
     fallbackReason = "no_assistant_configured";
   }
-  // Spending limit: only matters for a call that would otherwise reach the assistant.
+  // Spending limits and open assistant calls: only matter for a call that would otherwise reach the
+  // assistant. This read decides whether to ring the owner at all; the assistant itself is only given
+  // through claimAssistant, which checks the same again in one statement.
   let limitStatus: LimitStatus | null = null;
   if (route === "assistant") {
-    limitStatus = await spendingStatus(deps);
-    if (limitStatus?.reason) {
+    limitStatus = await spendingStatus(deps, sessionId);
+    const reason = voicemailReasonFor(limitStatus, deps);
+    if (reason) {
       route = "voicemail";
-      fallbackReason = limitStatus.reason;
+      fallbackReason = reason;
     }
   }
   // Human-first: ring the owner before the assistant. Only while D1 works (the ringing leg must be findable
@@ -372,8 +466,8 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
   const ringable = route === "assistant" && deps.ring.mode !== "off" && !deps.ring.dnd && dbOk;
   const hours = ringable ? await readRingHoursForCall(deps.db, deps.log) : null;
   let steps = route === "assistant" ? ringPlan(deps.ring, (deps.now ?? (() => new Date()))(), deps.log, hours) : [];
-  if (steps.length > 0 && (!dbOk || limitStatus === null || !sessionId || !connectionId)) {
-    deps.log("ring_skipped", { reason: !dbOk || limitStatus === null ? "db_unavailable" : "missing_ids" });
+  if (steps.length > 0 && (!dbOk || !sessionId || !connectionId)) {
+    deps.log("ring_skipped", { reason: !dbOk ? "db_unavailable" : "missing_ids" });
     steps = [];
   }
   deps.log("initiated", { sessionId, route, ring: steps, flagged: screening.flagged, signal: screening.signal, payloadKeys: payloadKeys(p) });
@@ -414,9 +508,8 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
       return;
     }
     deps.log("ring_skipped", { reason: "db_unavailable" });
-    await bestEffort(deps, "route_assistant", () => upsertCall(deps.db, sessionId, { route: "assistant" }));
   }
-  await answerWithAssistant(deps, callControlId, key, sessionId, false);
+  await assistantOrVoicemail(deps, callControlId, key, sessionId, false);
 }
 
 async function onAnswered(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {

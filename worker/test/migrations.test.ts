@@ -36,6 +36,7 @@ const NAMES = [
   "0019_booking_cancelled.sql",
   "0020_booking_calendar.sql",
   "0021_texting.sql",
+  "0022_assistant_started.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -137,7 +138,8 @@ describe("migrations", () => {
     expect(await columns("calls")).toEqual(expect.arrayContaining(["caller_attestation", "caller_attestation_validated"]));
     expect(await columns("contact_suggestions")).toEqual(expect.arrayContaining(["job_title", "callback_phone"]));
     expect(await columns("calls")).toEqual(expect.arrayContaining(["voicemail_transcript", "voicemail_transcript_status", "voicemail_transcript_at"]));
-    expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+    expect(await indexes("calls")).toEqual(["calls_assistant_started_at", "calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
+    expect(await columns("calls")).toContain("assistant_started_at");
     expect(await columns("call_digests")).toEqual(["day_key", "claimed_at", "sent_at", "window_start", "window_end", "call_count"]);
     expect(await columns("device_tokens")).toEqual(expect.arrayContaining(["push_token", "push_token_at"]));
     expect(await columns("push_sends")).toEqual(["event_key", "claimed_at", "sent_at"]);

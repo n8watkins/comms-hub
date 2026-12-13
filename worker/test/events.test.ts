@@ -230,10 +230,15 @@ describe("database failure", () => {
     } as unknown as D1Database,
   });
 
-  it("still answers a clear call with the assistant", async () => {
-    const res = await send(callEvent("call.initiated", INITIATED), brokenEnv());
+  it("answers a clear call with the voicemail greeting, since the spending limit cannot be read, and takes the message", async () => {
+    const e = brokenEnv();
+    const res = await send(callEvent("call.initiated", INITIATED), e);
     expect(res.status).toBe(200);
-    expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+    expect(telnyx.last("answer")?.body.assistant).toBeUndefined();
+    await send(callEvent("call.answered", { client_state: stateOf("answer") }), e);
+    await send(callEvent("call.speak.ended", { status: "completed", client_state: stateOf("speak") }), e);
+    await send(callEvent("call.recording.saved", { call_control_id: undefined, client_state: stateOf("record_start") }), e);
+    expect(telnyx.actions()).toEqual(["answer", "speak", "record_start", "hangup"]);
   });
 
   it("still runs the whole voicemail flow from client_state alone", async () => {

@@ -495,10 +495,10 @@ describe("database failure", () => {
     } as unknown as D1Database,
   });
 
-  it("skips the human steps and answers with the assistant", async () => {
+  it("skips the human steps and answers with the voicemail greeting (the spending limit cannot be read either)", async () => {
     expect((await send(callEvent("call.initiated", CALL), brokenEnv())).status).toBe(200);
     expect(telnyx.actions()).toEqual(["answer"]);
-    expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+    expect(telnyx.last("answer")?.body.assistant).toBeUndefined();
   });
 
   it("still bridges from client_state alone when D1 fails during the ringing", async () => {

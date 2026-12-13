@@ -93,12 +93,12 @@ describe("block list", () => {
     expect(telnyx.actions()).toEqual(["reject"]);
   });
 
-  it("fails open and logs when D1 cannot be read", async () => {
+  it("fails open when D1 cannot be read: the call is answered, not rejected (with voicemail, as the spending limit cannot be read either)", async () => {
     const broken = { ...testEnv, DB: { prepare: () => { throw new Error("d1 down"); } } as unknown as D1Database };
     const res = await send(callEvent("call.initiated", INITIATED), broken);
     expect(res.status).toBe(200);
     expect(telnyx.actions()).toEqual(["answer"]);
-    expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+    expect(decodeState(telnyx.last("answer")?.body.client_state)).toEqual({ c: "v3:cc-1", s: "greeting" });
   });
 });
 
@@ -179,7 +179,7 @@ describe("voicemail list", () => {
 
 describe("spending limit", () => {
   it("counts whole minutes rounded up, at least one, and ignores unanswered, voicemail and blocked calls", async () => {
-    // 61 s -> 2 min, 1 s -> 1 min, still in progress (no duration) -> 1 min = 4 min = 22.8 cents.
+    // 61 s -> 2 min, 1 s -> 1 min, still in progress (no duration) -> the 6 minute maximum = 9 min = 51.3 cents.
     await seedAssistantCall("a", 61);
     await seedAssistantCall("b", 1);
     await seedAssistantCall("c", null);
@@ -188,9 +188,9 @@ describe("spending limit", () => {
     await seedAssistantCall("f", 600, 1, "assistant", false);
     const { checkLimits, readLimitConfig } = await import("../src/limits");
     const status = await checkLimits(env.DB, readLimitConfig(testEnv));
-    expect(status.daily).toMatchObject({ calls: 3, minutes: 4 });
-    expect(status.daily.cents).toBeCloseTo(22.8);
-    expect(status.monthly).toMatchObject({ calls: 3, minutes: 4 });
+    expect(status.daily).toMatchObject({ calls: 3, minutes: 9 });
+    expect(status.daily.cents).toBeCloseTo(51.3);
+    expect(status.monthly).toMatchObject({ calls: 3, minutes: 9 });
     expect(status.reason).toBeNull();
   });
 
@@ -289,10 +289,13 @@ describe("spending limit", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("fails open and does not email when D1 cannot be read", async () => {
+  it("sends the call to voicemail, not the assistant, and does not email when D1 cannot be read", async () => {
     const broken = { ...testEnv, DB: { prepare: () => { throw new Error("d1 down"); } } as unknown as D1Database };
-    await send(callEvent("call.initiated", INITIATED), broken);
-    expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+    const res = await send(callEvent("call.initiated", INITIATED), broken);
+    expect(res.status).toBe(200);
+    expect(telnyx.actions()).toEqual(["answer"]);
+    expect(telnyx.last("answer")?.body.assistant).toBeUndefined();
+    expect(decodeState(telnyx.last("answer")?.body.client_state)).toEqual({ c: "v3:cc-1", s: "greeting" });
     expect(sent).toHaveLength(0);
   });
 

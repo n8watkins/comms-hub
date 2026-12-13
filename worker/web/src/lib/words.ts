@@ -103,6 +103,8 @@ export function whyWords(call: Pick<CallDetail, "fallbackReason" | "route" | "sc
   const name = capitalize(assistant);
   if (call.fallbackReason === "daily_limit") reasons.push(`The daily spending limit was reached, so ${assistant} did not answer.`);
   else if (call.fallbackReason === "monthly_limit") reasons.push(`The monthly spending limit was reached, so ${assistant} did not answer.`);
+  else if (call.fallbackReason === "open_calls_limit") reasons.push(`${name} was already on as many calls as allowed at once, so this one went to voicemail.`);
+  else if (call.fallbackReason === "limit_unavailable") reasons.push(`The spending limit could not be checked, so ${assistant} did not answer.`);
   else if (call.fallbackReason) reasons.push(`${name} could not start on this call.`);
   else if (call.route === "voicemail" && call.screening === "flagged") reasons.push("Telnyx flagged the call as suspected spam.");
   if (call.kind === "blocked") reasons.push("The number is on your block list, so the call was declined without being answered.");

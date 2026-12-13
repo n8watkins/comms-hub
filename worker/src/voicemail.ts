@@ -25,6 +25,8 @@ export function voicemailReason(call: Pick<CallRow, "screening" | "fallback_reas
   if (reason === VOICEMAIL_LIST_REASON) return `This number is on your voicemail list, so ${name} did not pick up.`;
   if (reason === "daily_limit") return `The daily spending limit was reached, so ${name} did not pick up.`;
   if (reason === "monthly_limit") return `The monthly spending limit was reached, so ${name} did not pick up.`;
+  if (reason === "open_calls_limit") return `${assistantNameCapitalized(assistantVar)} was already on as many calls as allowed at once, so this one went to voicemail.`;
+  if (reason === "limit_unavailable") return `The spending limit could not be checked, so ${name} did not pick up.`;
   if (reason !== "") return `${assistantNameCapitalized(assistantVar)} could not start on this call, so it went to voicemail.`;
   if (call.screening === "flagged") return `Telnyx flagged the call as suspected spam, so ${name} did not pick up.`;
   return "The call went to voicemail.";

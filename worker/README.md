@@ -108,10 +108,10 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0015 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0016 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`) and `0015` (`balance_checks`, `balance_alerts`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`) and `0016` (`owner_settings`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 
 ### Nightly database backup
 
@@ -245,7 +245,27 @@ It is switched off by default (`RING_MODE` `off`), and then every call goes to t
 A step is skipped when its secret is missing or malformed (logged as `config_missing` or `config_error`, and `ring_config` fails in `/health/deep`).
 `app_then_cell` with only `OWNER_CELL` set rings only the cell.
 A phone that cannot be dialed at all is skipped at once.
-The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`, because without D1 a ringing leg could not be found again to cancel it.
+The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles, or the owner's own hours when he saved them, see below), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`, because without D1 a ringing leg could not be found again to cancel it.
+
+### Ringing hours set from the app
+
+The owner sets when calls ring him from the Android app (Settings, Hours), so changing them needs no deploy.
+One row in D1 (`owner_settings`, migration 0016) holds the switch `takeAll` ("the receptionist takes everything until I turn this off") and a weekly schedule: for each weekday, zero to four ring windows.
+Times are minutes after midnight, America/Los_Angeles wall clock, so 9:00 to 17:00 stays 9:00 to 17:00 on the days the clocks change.
+A window includes its start and excludes its end; an end of 1440 means midnight at the end of the day.
+At `call.initiated` the Worker reads the row with one query.
+When `takeAll` is on, or the moment is outside every window of its weekday, the call skips ringing and goes to the receptionist, as it does in quiet hours.
+With a row saved, the schedule replaces `QUIET_START` and `QUIET_END`; an empty week means the owner is never rung.
+With no row, the variables decide exactly as before, so deploying this changes nothing until he saves something.
+`RING_MODE` `off` and `DND` `on` always win over the saved hours, and the row is not read at all in those cases.
+When the row cannot be read (for example before migration 0016 is applied), the call is handled by the variables and the Worker logs `ring_hours_read_failed`.
+
+`GET /api/settings/ringing` and `PUT /api/settings/ringing` need the same sign-in as the rest of the owner API.
+`PUT` takes `{takeAll: boolean, days: [...]}` with exactly seven days, Monday first, each a list of `{start, end}` in whole minutes.
+It answers 400 with `bad_settings` and one plain sentence, and changes nothing, when a window is outside the day, does not start before it ends, overlaps another in the same day, or when a day has more than four.
+Both routes answer `{takeAll, days, saved, updatedAt, ringsNow, reason, message}`.
+`saved` is false while nothing is stored; `days` then holds the server's quiet hours as ring windows, as a starting point.
+`reason` is one of `off`, `dnd`, `take_all`, `in_hours`, `outside_hours`, `quiet_hours` or `open_hours`, and `message` is a sentence the app can show as it is, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
 
 When the owner accepts, the call row gets route `human`, `answered_by` (`app` or `cell`), `app_ring_secs` and `cell_ring_secs`, and the usual final status and length from the caller's `call.hangup`.
 Calls the owner takes are not recorded and get no email; they show on the call page (and in the Hub app) as "You answered on the app" or "You answered on your cell" with the ring times.
@@ -818,6 +838,7 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/contacts?q=&limit=` | `{contacts: [{id, name, organization, personal, numbers}], total}`: the owner's Google contacts from `contacts_cache`, one entry per person with all their numbers (E.164), sorted by name. `q` matches the name, organization or number (wildcards are plain text); `limit` is 1 to 1000 (default 500), and `total` counts all matches. `id` is the Google resource name without `people/`. The email address is never sent. Read-only; used by the Android app. |
 | `GET /api/contacts/<id>` | `{contact: {id, name, organization, personal, numbers, blockedNumbers, recentCalls: [{id, startedAt, kind, durationSecs}]}}`: `blockedNumbers` are the contact's numbers on the block list now, `recentCalls` the latest 10 calls from any of the numbers. 404 for an unknown id. |
 | `GET /api/status` | `{status: LineStatus}`. Read-only. |
+| `GET /api/settings/ringing`, `PUT /api/settings/ringing` | The owner's ringing hours (see "Ringing hours set from the app"). |
 | `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |
 | `GET /api/calling/outgoing?to=&since=` | `{call: {id, outcome, status} \| null}`: the newest outgoing call to `to` (E.164) stored at or after `since` (ISO time, at most 6 hours back). `outcome` is null while the call is still going. 400 `bad_number` or `bad_since`. See "Outgoing calls". |
 | `GET /api/devices` | `{devices: [{id, name, prefix, createdAt, lastUsedAt, current}]}`. |
@@ -848,7 +869,7 @@ The guest's and the caller's email addresses never leave the server.
 Every text field is the caller's or a model's words, cleaned as in the emails; clients must show it as text, never as HTML.
 When a detail is opened for a call whose recording copy failed, the copy is retried in the background, as the call page does.
 
-`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting), `calling.configured`, and `google`: `connected` (the three Google secrets are set), `contacts` (`{count, refreshedAt}` from the contacts cache, or null before the first refresh), `calendar` (`{name}`, where holds go) and `meetings` (`{timeZone, days, callWindow, inPersonWindow, holdExpiryHours}`, the meeting rules). Nothing in it asks Google.
+`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting, and `ownHours`, true once the owner saved his own hours, which then replace the quiet hours), `calling.configured`, and `google`: `connected` (the three Google secrets are set), `contacts` (`{count, refreshedAt}` from the contacts cache, or null before the first refresh), `calendar` (`{name}`, where holds go) and `meetings` (`{timeZone, days, callWindow, inPersonWindow, holdExpiryHours}`, the meeting rules). Nothing in it asks Google.
 
 ### How the Android app should use it
 
@@ -1093,6 +1114,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0013_app_builds.sql` | Adds `app_builds` (one row per published Android build: versionCode, versionName, size, SHA-256, notes, time, R2 key). |
 | `0014_db_backups.sql` | Adds `db_backups` (one row per Los Angeles day: the claim, its result, the copy's key and size, and when the failing-backup email went out). |
 | `0015_balance_checks.sql` | Adds `balance_checks` (one row per Los Angeles day: the claim, the balance read in cents, a fixed error word) and `balance_alerts` (one row per low-balance period, so the owner is emailed once per period). |
+| `0016_owner_settings.sql` | Adds `owner_settings` (at most one row: the "receptionist takes everything" switch and the weekly ring schedule as JSON, set from the Android app). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.

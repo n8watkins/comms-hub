@@ -22,6 +22,7 @@
 
 import { getCall, upsertCall, type CallPatch, type HumanDevice } from "./calls";
 import { TIME_ZONE } from "./limits";
+import { decideWithHours, type RingHours } from "./ringhours";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 
 export type RingMode = "off" | "app" | "app_then_cell" | "cell";
@@ -134,14 +135,24 @@ export function inQuietHours(now: Date, start: number, end: number): boolean {
   return start < end ? minute >= start && minute < end : minute >= start || minute < end;
 }
 
-/** The phones to ring for a new call, in order. Empty means: straight to the assistant. */
-export function ringPlan(config: RingConfig, now: Date, log: Log): HumanDevice[] {
+/**
+ * The phones to ring for a new call, in order. Empty means: straight to the assistant.
+ * `hours` are the owner's saved ringing hours (ringhours.ts); when present they replace the quiet-hours
+ * variables, and `mode` off and `dnd` still win over them. Without them the variables decide, as before.
+ */
+export function ringPlan(config: RingConfig, now: Date, log: Log, hours: RingHours | null = null): HumanDevice[] {
   if (config.mode === "off") return [];
   if (config.dnd) {
     log("ring_skipped", { reason: "dnd" });
     return [];
   }
-  if (inQuietHours(now, config.quietStart, config.quietEnd)) {
+  if (hours) {
+    const decision = decideWithHours(hours, now);
+    if (!decision.rings) {
+      log("ring_skipped", { reason: decision.reason });
+      return [];
+    }
+  } else if (inQuietHours(now, config.quietStart, config.quietEnd)) {
     log("ring_skipped", { reason: "quiet_hours" });
     return [];
   }

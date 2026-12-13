@@ -37,6 +37,18 @@ Nothing from search is kept: no recent searches, no saved results, nothing writt
 **The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, when and how long, "Booked: <when>" when the call produced a meeting, Call back and Block, then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
 A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
 
+**Hours** (Settings, first section) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
+The big switch "The receptionist takes every call" is one tap and saves at once, with the week as the server holds it, never with unsaved edits; while it is on, the week stays visible and says it applies again when the switch is turned off.
+Under it, the server's own sentence says what a call does right now, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
+The week is seven rows, Monday first, each with its ring windows as chips such as "9:00 AM to 5:00 PM".
+Tap a chip to change it with Material 3's time picker, tap its cross to remove it, tap the plus to add one (up to four a day, never overlapping, the end after the start; an end at 12:00 AM means the end of the day).
+"Copy Monday to weekdays" gives Tuesday to Friday Monday's windows.
+Saving the week is explicit: Save and Discard appear only while something differs from what the server holds.
+A refused or failed save says so in plain words and keeps the edits on screen as unsaved; the saved value shown is always the last one the server accepted.
+Until the owner saves once, the server's own quiet hours are shown as the starting week and the section says nothing is saved yet.
+While the receptionist is taking calls, the Calls tab shows one line under the connection status with the server's sentence; tapping it opens Settings.
+The code is in `ui/hours` (`ScheduleEditing` and `HoursText` are pure and unit tested, `HoursController` holds the state, `HoursSection` draws it) and `data/RingHours.kt`.
+
 **Meetings** is a schedule (`GET /api/bookings?upcoming=1`).
 Holds waiting for the owner come first under "Waiting for your OK", each with Confirm and Decline: `POST /api/bookings/:id/confirm` and `POST /api/bookings/:id/decline`, the routes the Hub's summary-email links use (`decideBooking`).
 Confirm sends the invitation; Decline asks first and removes the hold from the calendar; the card changes only after the server accepted, and a refusal ("Google did not accept the confirmation", "already declined") is shown on the card.
@@ -606,4 +618,5 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 ## Screenshot tests
 
 `ScreenshotTest` (Robolectric with Roborazzi) draws the main screens with obviously fake data to PNG files in `app/build/screenshots`, in dark and light, at 360 dp wide and at font scale 1.3.
+`HoursScreenshotTest` does the same for the Hours section of Settings (`hours-*.png`: switch off with a schedule, switch on, an empty week, unsaved changes, a refused save, a failed load, and font scale 1.3), on a taller phone so the whole week fits in one picture.
 It runs with the other unit tests (`./gradlew testDirectDebugUnitTest`); nothing is compared, it only fails when a screen cannot be drawn.

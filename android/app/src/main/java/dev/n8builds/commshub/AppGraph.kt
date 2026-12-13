@@ -25,6 +25,8 @@ import dev.n8builds.commshub.connection.StayConnectedService
 import dev.n8builds.commshub.data.AppSettings
 import dev.n8builds.commshub.data.CallHistoryApi
 import dev.n8builds.commshub.data.HttpMeetingsApi
+import dev.n8builds.commshub.data.HttpRingHoursApi
+import dev.n8builds.commshub.data.RingHoursApi
 import dev.n8builds.commshub.data.MeetingsApi
 import dev.n8builds.commshub.data.BlockListApi
 import dev.n8builds.commshub.data.CallListCache
@@ -93,6 +95,8 @@ class AppGraph(private val context: Context) {
     /** The call history routes, and the encrypted copy of the last list. Opened screens use them; nothing here loads by itself. */
     val callHistoryApi: CallHistoryApi = HttpCallHistoryApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val meetingsApi: MeetingsApi = HttpMeetingsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    /** The ringing hours (Settings, Hours) and the Calls tab's line about them. */
+    val ringHoursApi: RingHoursApi = HttpRingHoursApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val callListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE))
 
     /** The Messages list (the same history, filtered on the server) with its own encrypted copy, the contacts and the block list. */

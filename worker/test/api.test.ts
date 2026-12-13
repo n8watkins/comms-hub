@@ -293,16 +293,16 @@ describe("status", () => {
     expect(status.telnyx?.seenRecently).toBe(true);
     expect(status.spend).toMatchObject({ timeZone: "America/Los_Angeles", centsPerMinute: 5.7, limitReached: null });
     expect(status.spend?.today).toMatchObject({ calls: 0, cents: 0, limitCents: 300, over: false });
-    expect(status.ringing).toEqual({ mode: "app_then_cell", quietStart: "21:00", quietEnd: "08:00", doNotDisturb: false });
+    expect(status.ringing).toEqual({ mode: "app_then_cell", quietStart: "21:00", quietEnd: "08:00", doNotDisturb: false, ownHours: false });
     expect(status.calling).toEqual({ configured: false });
   });
 
   it("shows the default ringing settings from wrangler.jsonc, and leaves a setting that is missing empty", async () => {
     const { status } = (await (await h.owner("/api/status")).json<{ status: { ringing: unknown; telnyx: { lastEventAt: unknown } } }>());
-    expect(status.ringing).toEqual({ mode: "off", quietStart: "21:00", quietEnd: "08:00", doNotDisturb: false });
+    expect(status.ringing).toEqual({ mode: "off", quietStart: "21:00", quietEnd: "08:00", doNotDisturb: false, ownHours: false });
     h = await makeHarness({ RING_MODE: undefined, QUIET_START: undefined, QUIET_END: undefined, DND: undefined } as unknown as Record<string, string>);
     const missing = (await (await h.owner("/api/status")).json<{ status: { ringing: unknown } }>()).status;
-    expect(missing.ringing).toEqual({ mode: null, quietStart: null, quietEnd: null, doNotDisturb: null });
+    expect(missing.ringing).toEqual({ mode: null, quietStart: null, quietEnd: null, doNotDisturb: null, ownHours: false });
     expect(status.telnyx.lastEventAt).toBeNull();
   });
 });

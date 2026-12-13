@@ -74,6 +74,8 @@ fun SetupScreen(
     versionText: String = stringResource(R.string.setup_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
     /** The ringtone, hide-notification and test-ring rows; they need the running app, so the caller supplies them. */
     ringingRows: @Composable () -> Unit = {},
+    /** The Hours part (ui/hours); it needs the running app, so the caller supplies it. Null leaves the section out. */
+    hoursRows: (@Composable () -> Unit)? = null,
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -97,6 +99,11 @@ fun SetupScreen(
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
         ) {
+            if (hoursRows != null) {
+                SectionHeader(stringResource(R.string.hours_section))
+                SetupCard { hoursRows() }
+                Spacer(Modifier.height(8.dp))
+            }
             SectionHeader(stringResource(R.string.setup_section_calls))
             Text(
                 text = stringResource(R.string.setup_intro),

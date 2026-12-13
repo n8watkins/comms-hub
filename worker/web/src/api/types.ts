@@ -161,7 +161,7 @@ export interface LineStatus {
     month: SpendView;
     limitReached: "daily_limit" | "monthly_limit" | null;
   } | null;
-  ringing: { mode: string | null; quietStart: string | null; quietEnd: string | null; doNotDisturb: boolean | null };
+  ringing: { mode: string | null; quietStart: string | null; quietEnd: string | null; doNotDisturb: boolean | null; ownHours?: boolean };
   calling: { configured: boolean };
   /** Google contacts and calendar. Missing on an older Worker that does not report it. */
   google?: GoogleStatus;

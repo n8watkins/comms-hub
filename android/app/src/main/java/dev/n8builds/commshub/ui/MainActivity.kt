@@ -41,6 +41,9 @@ import dev.n8builds.commshub.ui.home.CallsHeader
 import dev.n8builds.commshub.ui.hours.HoursStatusLine
 import dev.n8builds.commshub.ui.hours.rememberHoursController
 import dev.n8builds.commshub.ui.keypad.KeypadScreen
+import dev.n8builds.commshub.ui.launch.AppRequest
+import dev.n8builds.commshub.ui.launch.InAppRequests
+import dev.n8builds.commshub.ui.launch.RequestTrampolineActivity
 import dev.n8builds.commshub.ui.keypad.KeypadSuggestions
 import dev.n8builds.commshub.ui.keypad.rememberRecentCalls
 import dev.n8builds.commshub.ui.shell.MainTab
@@ -75,16 +78,12 @@ class MainActivity : ComponentActivity() {
     private val readiness by lazy { DeviceReadiness(this) }
 
     /** A number handed in by "Call back" on a missed-call notification, or [StartCall.intent]. */
-    private val pendingDial = MutableStateFlow<DialRequest?>(null)
-
-    /** [place] calls the number at once; otherwise it only fills the dial pad. */
-    private data class DialRequest(val number: String, val place: Boolean)
+    private val pendingDial = MutableStateFlow<AppRequest.Dial?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        readDialExtra(intent)
-        graph.notificationOpens.read(intent)
+        takeInAppRequest()
         setContent {
             CommsHubTheme {
                 val signedIn by graph.signedIn.collectAsStateWithLifecycle()
@@ -95,16 +94,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        readDialExtra(intent)
-        graph.notificationOpens.read(intent)
+        takeInAppRequest()
     }
 
-    private fun readDialExtra(intent: Intent?) {
-        val number = intent?.getStringExtra(EXTRA_DIAL_NUMBER) ?: return
-        pendingDial.value = DialRequest(number, intent.getBooleanExtra(EXTRA_PLACE_CALL, false))
-        // Handled once: a rotation or a return from the call screen must not call again.
-        intent.removeExtra(EXTRA_DIAL_NUMBER)
-        intent.removeExtra(EXTRA_PLACE_CALL)
+    /**
+     * This activity is exported (it is the launcher), so it never acts on its intent's extras: any app could set
+     * them. A request (call or fill in a number, open a notification's screen) arrives only from the app's own
+     * [RequestTrampolineActivity], through [InAppRequests], and is taken once: a rotation or a return from the call
+     * screen finds nothing to repeat.
+     */
+    private fun takeInAppRequest() {
+        when (val request = InAppRequests.take()) {
+            is AppRequest.Dial -> pendingDial.value = request
+            is AppRequest.Open -> graph.notificationOpens.open(request.target)
+            null -> Unit
+        }
     }
 
     @Composable
@@ -346,11 +350,4 @@ class MainActivity : ComponentActivity() {
     }
 
     private val askedPrefs by lazy { getSharedPreferences("permission_requests", MODE_PRIVATE) }
-
-    companion object {
-        const val EXTRA_DIAL_NUMBER = "dev.n8builds.commshub.extra.DIAL_NUMBER"
-
-        /** With [EXTRA_DIAL_NUMBER]: call the number at once instead of only filling the dial pad. */
-        const val EXTRA_PLACE_CALL = "dev.n8builds.commshub.extra.PLACE_CALL"
-    }
 }

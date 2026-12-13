@@ -28,6 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -36,14 +38,21 @@ import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.SavedContact
 import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.phone.PhoneNumbers
+import dev.n8builds.commshub.ui.history.ActionPillHeight
+import dev.n8builds.commshub.ui.history.ActionPillPadding
 import dev.n8builds.commshub.ui.history.problemText
 
 /** "Save as contact", beside Call back and Block on a call from a number that is in none of the owner's contacts. */
 @Composable
 fun SaveContactButton(onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) {
+    val description = stringResource(R.string.savecontact_title)
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = ActionPillPadding,
+        modifier = Modifier.heightIn(min = ActionPillHeight).semantics { contentDescription = description },
+    ) {
         Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-        Text(stringResource(R.string.savecontact_action), modifier = Modifier.padding(start = 8.dp))
+        Text(stringResource(R.string.savecontact_action), modifier = Modifier.padding(start = 8.dp), maxLines = 1)
     }
 }
 

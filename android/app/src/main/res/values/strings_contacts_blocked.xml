@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Save as contact: the button on a call and the sheet it opens -->
-    <string name="savecontact_action">Save as contact</string>
+    <string name="savecontact_action">Save</string>
     <string name="savecontact_title">Save as contact</string>
     <string name="savecontact_number">Number</string>
     <string name="savecontact_name">Name</string>

@@ -34,7 +34,7 @@ Typing waits 300 ms after the last key before asking, and a new letter cancels t
 It asks only from 2 characters; the screen says so, says "Nothing found", and shows the failure with a Try again button.
 Nothing from search is kept: no recent searches, no saved results, nothing written to the log, and the typed text is held in memory only and dropped when the screen closes.
 
-**The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, when and how long, "Booked: <when>" when the call produced a meeting, Call back and Block, then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
+**The call screen** (from Calls, Messages, Meetings and a contact's recent calls) shows who, then how it ended and, on the next line, when and how long, "Booked: <when>" when the call produced a meeting, then the actions as pills of one height (Call back filled, Block or Unblock and Save outlined, the block pill in the error color), a small card saying "Missed call. The caller left no message." for a missed call with nothing recorded (or "Blocked call. It never rang."), then the receptionist's summary as a compact card of at most three lines (a "More" toggle opens the whole summary with the next step and the details), then the conversation as a message thread: the caller's bubbles on the left, the receptionist's on the right, each side named once above its first bubble, selectable text.
 A recording is pinned at the bottom of the screen, so it is never buried under the thread; a voicemail shows its player first, then its words as one bubble from the caller.
 
 **Hours** (Settings, first section) is when calls ring this phone and when the receptionist takes them (`GET` and `PUT /api/settings/ringing`, see the Worker README).
@@ -666,7 +666,7 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 
 ## Save as contact and Blocked numbers
 
-A call from a number that is in none of the owner's contacts shows "Save as contact" beside Call back and Block.
+A call from a number that is in none of the owner's contacts shows a "Save" pill (person-add icon, described as "Save as contact") beside Call back and Block.
 It opens a small sheet with the number, a name (filled in from what the caller told the receptionist, when known) and an optional company.
 Save sends `POST /api/contacts`; the Worker creates the contact in Google Contacts and in its own contacts cache.
 The sheet closes, and the call shows the new name, only after the server said yes.

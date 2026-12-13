@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.phone.PhoneNumbers
+import dev.n8builds.commshub.ui.history.ActionPillHeight
+import dev.n8builds.commshub.ui.history.ActionPillPadding
 import dev.n8builds.commshub.ui.history.problemText
 
 /**
@@ -29,13 +33,10 @@ import dev.n8builds.commshub.ui.history.problemText
  * without ringing; unblocking is one tap.
  */
 @Composable
-fun BlockButton(number: String, blocked: Boolean, busy: Boolean, onToggle: () -> Unit) {
+fun BlockButton(number: String, blocked: Boolean, busy: Boolean, onToggle: () -> Unit, pill: Boolean = false) {
     var confirming by rememberSaveable(number) { mutableStateOf(false) }
-    TextButton(
-        onClick = { if (blocked) onToggle() else confirming = true },
-        enabled = !busy,
-        modifier = Modifier.heightIn(min = 48.dp),
-    ) {
+    val onClick = { if (blocked) onToggle() else confirming = true }
+    val content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
@@ -44,7 +45,21 @@ fun BlockButton(number: String, blocked: Boolean, busy: Boolean, onToggle: () ->
         Text(
             stringResource(if (blocked) R.string.block_unblock else R.string.block_block),
             modifier = Modifier.padding(start = 8.dp),
+            maxLines = 1,
         )
+    }
+    if (pill) {
+        // The call screen's secondary pill: outlined like Save contact, with the error color on the icon and label only.
+        OutlinedButton(
+            onClick = onClick,
+            enabled = !busy,
+            contentPadding = ActionPillPadding,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            modifier = Modifier.heightIn(min = ActionPillHeight),
+            content = content,
+        )
+    } else {
+        TextButton(onClick = onClick, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), content = content)
     }
     if (confirming) {
         AlertDialog(

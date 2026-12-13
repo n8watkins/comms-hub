@@ -107,7 +107,7 @@ class SaveBlockedScreenshotTest {
             onRetry = {},
             onCallBack = {},
             extra = {
-                BlockButton(number = "+15555550123", blocked = false, busy = false, onToggle = {})
+                BlockButton(number = "+15555550123", blocked = false, busy = false, onToggle = {}, pill = true)
                 if (!call.inContacts) SaveContactButton(onClick = {})
             },
         )

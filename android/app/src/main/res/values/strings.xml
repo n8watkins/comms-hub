@@ -206,6 +206,8 @@
     <string name="detail_route_to_earpiece">Play through the earpiece</string>
     <string name="detail_route_to_speaker">Play through the speaker</string>
     <string name="detail_call_back">Call back</string>
+    <string name="detail_nothing_missed">Missed call. The caller left no message.</string>
+    <string name="detail_nothing_blocked">Blocked call. It never rang.</string>
     <string name="voicemail_open">Voicemail</string>
     <string name="voicemail_title">Voicemail</string>
     <string name="voicemail_empty_title">No voicemail</string>

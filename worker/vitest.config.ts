@@ -43,6 +43,9 @@ export default defineConfig(async () => {
             GOOGLE_CALENDAR_ID: "primary",
             OWNER_FIRST_NAME: "Nathan",
             LABEL_PERSONAL: "Personal",
+            // The two line labels (test/lines.test.ts, contacts-save): a contact saved from a line's call gets its label.
+            LABEL_N8BUILDS: "N8 Builds",
+            LABEL_TECHFORPROS: "TechForPros",
             MEETING_TIME_ZONE: "America/Los_Angeles",
             CALL_WINDOW_START: "08:00",
             CALL_WINDOW_END: "12:00",

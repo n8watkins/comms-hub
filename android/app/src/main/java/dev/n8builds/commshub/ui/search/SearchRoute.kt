@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.AppGraph
 import dev.n8builds.commshub.ui.history.CallDetailRoute
+import dev.n8builds.commshub.ui.people.LocalOpenPerson
 
 /**
  * Search across the calls, opened from the field on the Messages tab. The typed text, the results and the open result
@@ -33,7 +34,12 @@ fun SearchRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -> U
             onSessionRevoked = graph::sessionRevokedByServer,
         )
     }
-    val state by loader.state.collectAsStateWithLifecycle()
+    val loaded by loader.state.collectAsStateWithLifecycle()
+    val features by graph.features.features.collectAsStateWithLifecycle()
+    val openPerson = LocalOpenPerson.current
+    // A text opens its person, so texts show only while texting is on and the person screen can open.
+    val texting = features.texting && openPerson != null
+    val state = loaded.copy(hits = SearchVisibility.visible(loaded.hits, texting))
 
     BackHandler(enabled = openId == null) { onClose() }
     BackHandler(enabled = openId != null) { openId = null }
@@ -48,7 +54,10 @@ fun SearchRoute(graph: AppGraph, onClose: () -> Unit, onCallBack: ((String) -> U
                 loader.onQueryChange(it)
             },
             onBack = onClose,
-            onOpen = { openId = it.id },
+            onOpen = { hit ->
+                val number = hit.number
+                if (hit.kind == SearchKind.TEXT && number != null) openPerson?.invoke(number) else openId = hit.id
+            },
             onRetry = loader::retry,
             onLoadMore = loader::loadMore,
             focusField = query.isEmpty(),

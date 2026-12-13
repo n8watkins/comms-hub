@@ -24,9 +24,11 @@ import dev.n8builds.commshub.connection.ReconnectBackoff
 import dev.n8builds.commshub.connection.StayConnectedService
 import dev.n8builds.commshub.data.AppSettings
 import dev.n8builds.commshub.data.CallHistoryApi
+import dev.n8builds.commshub.data.HttpMeetingChangesApi
 import dev.n8builds.commshub.data.HttpMeetingsApi
 import dev.n8builds.commshub.data.HttpRingHoursApi
 import dev.n8builds.commshub.data.RingHoursApi
+import dev.n8builds.commshub.data.MeetingChangesApi
 import dev.n8builds.commshub.data.MeetingsApi
 import dev.n8builds.commshub.data.BlockListApi
 import dev.n8builds.commshub.data.CallListCache
@@ -123,6 +125,8 @@ class AppGraph(private val context: Context) {
         if (NotificationDecisions.settlesHold(result)) hubNotifications.cancelHold(id)
         onMain { unread.refresh() }
     }
+    /** Cancel and reschedule for a confirmed meeting. The server tells nobody, so nothing here notifies anyone. */
+    val meetingChangesApi: MeetingChangesApi = HttpMeetingChangesApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     /** The ringing hours (Settings, Hours) and the Calls tab's line about them. */
     val ringHoursApi: RingHoursApi = HttpRingHoursApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val callListCache = CallListCache(KeystoreSecretCipher(), SharedPreferencesStore(context, CALL_CACHE_FILE))
@@ -139,6 +143,8 @@ class AppGraph(private val context: Context) {
     val searchApi: SearchApi = HttpSearchApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val contactsApi: ContactsApi = HttpContactsApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
     val blockListApi: BlockListApi = HttpBlockListApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val blockedNumbersApi: dev.n8builds.commshub.data.BlockedNumbersApi = dev.n8builds.commshub.data.HttpBlockedNumbersApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+    val saveContactApi: dev.n8builds.commshub.data.SaveContactApi = dev.n8builds.commshub.data.HttpSaveContactApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
 
     private val pushTokens = FirebasePushTokens(sessionStore)
 

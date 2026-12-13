@@ -38,7 +38,13 @@ export interface MeetingRules {
   holdsPerNumber: number;
   holdsPending: number;
   holdExpiryHours: number;
+  /** Where holds, confirmed meetings, moves and deletes go (GOOGLE_CALENDAR_ID, "primary" when unset). */
   calendarId: string;
+  /**
+   * Every calendar whose busy times count: the events calendar first, then GOOGLE_BUSY_CALENDAR_IDS in
+   * order, without repeats. Position 1 is always the events calendar.
+   */
+  busyCalendarIds: string[];
   ownerFirstName: string;
 }
 
@@ -61,6 +67,7 @@ type RulesEnv = Partial<
     | "HOLD_MAX_PENDING"
     | "HOLD_EXPIRY_HOURS"
     | "GOOGLE_CALENDAR_ID"
+    | "GOOGLE_BUSY_CALENDAR_IDS"
     | "OWNER_FIRST_NAME"
   >
 >;
@@ -81,7 +88,21 @@ function parseDays(value: string | undefined): number[] {
   return out.size > 0 ? [...out].sort((a, b) => a - b) : [1, 2, 3, 4, 5];
 }
 
+/** The calendar every booking made before bookings stored their own was written to: the old var's value. */
+export const LEGACY_CALENDAR_ID = "primary";
+
+/** A comma-separated list of calendar ids: trimmed, empty parts dropped, repeats dropped. */
+export function parseCalendarIds(value: string | undefined): string[] {
+  const out: string[] = [];
+  for (const part of (value ?? "").split(",")) {
+    const id = part.trim();
+    if (id !== "" && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
 export function readMeetingRules(env: RulesEnv): MeetingRules {
+  const calendarId = env.GOOGLE_CALENDAR_ID?.trim() || LEGACY_CALENDAR_ID;
   const zone = env.MEETING_TIME_ZONE?.trim() ?? "";
   return {
     timeZone: zone !== "" && validTimeZone(zone) ? zone : "America/Los_Angeles",
@@ -99,7 +120,8 @@ export function readMeetingRules(env: RulesEnv): MeetingRules {
     holdsPerNumber: int(env.HOLD_MAX_PER_NUMBER, 2, 1, 20),
     holdsPending: int(env.HOLD_MAX_PENDING, 5, 1, 100),
     holdExpiryHours: int(env.HOLD_EXPIRY_HOURS, 24, 1, 24 * 14),
-    calendarId: env.GOOGLE_CALENDAR_ID?.trim() || "primary",
+    calendarId,
+    busyCalendarIds: [calendarId, ...parseCalendarIds(env.GOOGLE_BUSY_CALENDAR_IDS).filter((id) => id !== calendarId)],
     ownerFirstName: (env.OWNER_FIRST_NAME ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || "the owner",
   };
 }

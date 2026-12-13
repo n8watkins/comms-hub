@@ -146,8 +146,8 @@ export async function readGoogleStatus(env: StatusEnv): Promise<GoogleStatus> {
   return {
     connected,
     contacts: refreshed === null && !count ? null : { count: count ?? 0, refreshedAt: refreshed === null ? null : new Date(refreshed).toISOString() },
-    // "primary" is how Google names the account's own calendar; any other id is shown as it is.
-    calendar: { name: rules.calendarId === "primary" ? "Your main calendar" : rules.calendarId },
+    // "primary" is how Google names the account's own calendar; any other id is an account identifier and is never shown.
+    calendar: { name: rules.calendarId === "primary" ? "Your main calendar" : "Your business calendar" },
     meetings,
   };
 }

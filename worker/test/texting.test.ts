@@ -276,6 +276,38 @@ describe("with TEXTING off", () => {
       await env.DB.prepare("ALTER TABLE text_opt_outs_hidden RENAME TO text_opt_outs").run();
     }
   });
+
+  it("needs no migration: with 0021 not applied at all, everything the Worker does still works", async () => {
+    const h = await harness({ TEXTING: "off" });
+    await seedCall({ id: "c1", from: ALEX, route: "assistant", receivedAt: "2026-12-13T09:00:00.000Z", summary: { gist: "Asked about plumbing" } });
+    await addPhone();
+    // Both texting tables gone, as in a database that has never had migration 0021.
+    await env.DB.prepare("ALTER TABLE text_messages RENAME TO text_messages_hidden").run();
+    await env.DB.prepare("ALTER TABLE text_opt_outs RENAME TO text_opt_outs_hidden").run();
+    try {
+      const get = async (path: string) => {
+        const res = await h.owner(path);
+        return [path, res.status] as const;
+      };
+      expect(await get("/api/status")).toEqual(["/api/status", 200]);
+      expect(await get("/api/counts")).toEqual(["/api/counts", 200]);
+      expect(await get("/api/search?q=plumbing")).toEqual(["/api/search?q=plumbing", 200]);
+      expect(await get(`/api/people/${encodeURIComponent(ALEX)}/history`)).toEqual([`/api/people/${encodeURIComponent(ALEX)}/history`, 200]);
+      expect(await get("/api/texts/conversations")).toEqual(["/api/texts/conversations", 404]);
+      const hook = await h.webhook(received({ text: "STOP" }));
+      expect([hook.status, await hook.text()]).toEqual([200, "texting_off"]);
+      const deep = await createWorker({ makeClient: () => createTelnyxClient({ apiKey: "k", fetch: h.messaging.fetch }) }).fetch(
+        new Request(`${ORIGIN}/health/deep`, { headers: { authorization: `Bearer ${h.testEnv.HEALTH_TOKEN}` } }),
+        h.testEnv,
+      );
+      expect(((await deep.json<unknown>()) as { checks: { migrations: boolean } }).checks.migrations).toBe(true);
+      // The nightly backup reads whatever tables exist (the renamed ones show only under their hidden names).
+      expect((await dumpDatabase(env.DB, new Date("2026-12-13T11:05:00.000Z"))).sql).not.toMatch(/CREATE TABLE "?text_(messages|opt_outs)"? /);
+    } finally {
+      await env.DB.prepare("ALTER TABLE text_messages_hidden RENAME TO text_messages").run();
+      await env.DB.prepare("ALTER TABLE text_opt_outs_hidden RENAME TO text_opt_outs").run();
+    }
+  });
 });
 
 // -- The webhook ------------------------------------------------------------------------------------

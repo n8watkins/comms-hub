@@ -26,6 +26,7 @@ import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devi
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
 import { API_SECURITY_HEADERS, apiError, json, methodNotAllowed, readJsonObject } from "./http";
 import { businessNumber, handleNativeSignIn, NATIVE_SIGN_IN_PATH, type NativeEnv } from "./native";
+import { handleSettings } from "./settings";
 import { callingConfigured, readStatus, type StatusEnv } from "./status";
 import type { JWTVerifyGetKey } from "jose";
 
@@ -336,6 +337,8 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return await handleContacts(request, env, rest);
       case "bookings":
         return await handleBookings(request, env, deps, rest);
+      case "settings":
+        return await handleSettings(request, env, deps.log, rest);
       case "devices":
         return await handleDevices(request, env, caller, rest);
       case "app":

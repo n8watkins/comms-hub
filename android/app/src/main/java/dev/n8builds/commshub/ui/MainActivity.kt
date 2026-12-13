@@ -37,6 +37,9 @@ import dev.n8builds.commshub.ui.call.CallActivity
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
 import dev.n8builds.commshub.ui.dialer.rememberStartCall
 import dev.n8builds.commshub.ui.home.CallsHeader
+import dev.n8builds.commshub.ui.hours.HoursSettingsRows
+import dev.n8builds.commshub.ui.hours.HoursStatusLine
+import dev.n8builds.commshub.ui.hours.rememberHoursController
 import dev.n8builds.commshub.ui.keypad.KeypadScreen
 import dev.n8builds.commshub.ui.keypad.KeypadSuggestions
 import dev.n8builds.commshub.ui.keypad.rememberRecentCalls
@@ -116,6 +119,7 @@ class MainActivity : ComponentActivity() {
         val meetingsLoader = remember {
             MeetingsLoader(tabScope, graph.meetingsApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
         }
+        val hoursController = rememberHoursController(graph)
         val callsListState = rememberLazyListState()
         val messagesListState = rememberLazyListState()
         val meetingsListState = rememberLazyListState()
@@ -188,6 +192,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onBack = { showSetup = false },
                     ringingRows = { dev.n8builds.commshub.ui.call.RingingSettingsRows() },
+                    hoursRows = { HoursSettingsRows(hoursController) },
                 )
             } else {
                 val chrome = TabChrome.standard(
@@ -221,6 +226,7 @@ class MainActivity : ComponentActivity() {
                                     onRetry = graph::reconnect,
                                     onOpenSetup = { showSetup = true },
                                     updateRow = { UpdateRow(graph.updates) },
+                                    hoursRow = { HoursStatusLine(hoursController, onOpen = { showSetup = true }) },
                                 )
                             },
                             // "Call back" calls the number at once, from the business number.

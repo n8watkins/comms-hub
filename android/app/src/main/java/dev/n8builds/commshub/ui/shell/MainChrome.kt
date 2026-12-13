@@ -77,9 +77,11 @@ class TabChrome(
             onReturnToCall: () -> Unit,
             snackbarHostState: SnackbarHostState,
             badges: UnreadCounts = UnreadCounts.NONE,
+            /** Texting is on: the Messages badge counts unread texts too. */
+            texting: Boolean = false,
         ) = TabChrome(
             topBar = { MainTopBar(setupItemsMissing, onOpenSetup, activeCall, onReturnToCall) },
-            bottomBar = { MainNavigationBar(selected, onSelect, badges) },
+            bottomBar = { MainNavigationBar(selected, onSelect, badges, texting) },
             snackbarHost = { SnackbarHost(snackbarHostState) },
         )
     }
@@ -113,12 +115,12 @@ fun MainTopBar(
 
 /** The tab bar; [badges] puts the server's unread counts on Messages and Meetings (no badge at zero). */
 @Composable
-fun MainNavigationBar(selected: MainTab, onSelect: (MainTab) -> Unit, badges: UnreadCounts = UnreadCounts.NONE) {
+fun MainNavigationBar(selected: MainTab, onSelect: (MainTab) -> Unit, badges: UnreadCounts = UnreadCounts.NONE, texting: Boolean = false) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         MainTab.entries.forEach { tab ->
             val isSelected = tab == selected
             val count = when (tab) {
-                MainTab.MESSAGES -> badges.messages
+                MainTab.MESSAGES -> badges.messagesBadge(texting)
                 MainTab.MEETINGS -> badges.meetings
                 else -> 0
             }

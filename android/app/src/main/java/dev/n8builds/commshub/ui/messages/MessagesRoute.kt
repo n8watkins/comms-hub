@@ -46,7 +46,11 @@ import dev.n8builds.commshub.ui.history.CallListState
 import dev.n8builds.commshub.ui.history.CallerAvatar
 import dev.n8builds.commshub.ui.history.FilterChipRow
 import dev.n8builds.commshub.ui.history.HistoryText
+import dev.n8builds.commshub.ui.people.LocalOpenPerson
 import dev.n8builds.commshub.ui.search.SearchEntry
+import dev.n8builds.commshub.ui.texts.ConversationsLoader
+import dev.n8builds.commshub.ui.texts.InboxScreen
+import dev.n8builds.commshub.ui.texts.PersonAvatarButton
 import dev.n8builds.commshub.ui.search.SearchRoute
 import dev.n8builds.commshub.ui.shell.TabChrome
 import java.time.ZoneId
@@ -61,18 +65,40 @@ import java.util.Locale
  * [onCallBack] hands a number to the dial pad; null hides the button.
  */
 @Composable
-fun MessagesRoute(graph: AppGraph, chrome: TabChrome, loader: CallListLoader, listState: LazyListState, onCallBack: ((String) -> Unit)?) {
+fun MessagesRoute(
+    graph: AppGraph,
+    chrome: TabChrome,
+    loader: CallListLoader,
+    listState: LazyListState,
+    onCallBack: ((String) -> Unit)?,
+    /** The conversations while texting is on; null while it is off (no Texts chip, no texting request). */
+    conversations: ConversationsLoader? = null,
+) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
-    var filter by rememberSaveable { mutableStateOf(MessageFilter.ALL) }
+    var chosenFilter by rememberSaveable { mutableStateOf(MessageFilter.ALL) }
+    // Texting switched off while Texts was chosen: back to All.
+    val filter = if (conversations == null && chosenFilter == MessageFilter.TEXTS) MessageFilter.ALL else chosenFilter
     var searching by rememberSaveable { mutableStateOf(false) }
+    val openPerson = LocalOpenPerson.current
     // The loader and the scroll position belong to the main screen; showing the tab again refreshes quietly.
     LaunchedEffect(loader) { loader.show() }
-    // A tapped message notification opens that message.
+    LaunchedEffect(conversations) { conversations?.show() }
+    // A tapped message notification opens that message; a text notification without a person opens the texts.
     val opening by graph.notificationOpens.pending.collectAsStateWithLifecycle()
     LaunchedEffect(opening) {
-        val target = opening as? OpenTarget.Message ?: return@LaunchedEffect
-        openId = target.callId
-        graph.notificationOpens.consume(target)
+        when (val target = opening) {
+            is OpenTarget.Message -> {
+                openId = target.callId
+                graph.notificationOpens.consume(target)
+            }
+            is OpenTarget.Texts -> if (target.number == null) {
+                openId = null
+                searching = false
+                if (conversations != null) chosenFilter = MessageFilter.TEXTS
+                graph.notificationOpens.consume(target)
+            }
+            else -> Unit
+        }
     }
 
     // On the list itself Back is the tab shell's; only an open message is closed here.
@@ -82,18 +108,41 @@ fun MessagesRoute(graph: AppGraph, chrome: TabChrome, loader: CallListLoader, li
     if (id == null && searching) {
         // Search across the calls, reached from the field at the top; it is no tab of its own and keeps nothing.
         SearchRoute(graph = graph, onClose = { searching = false }, onCallBack = onCallBack, onSeen = loader::markSeen)
+    } else if (id == null && conversations != null) {
+        val state by loader.state.collectAsStateWithLifecycle()
+        val texts by conversations.state.collectAsStateWithLifecycle()
+        InboxScreen(
+            messages = state,
+            conversations = texts,
+            filter = filter,
+            onFilterChange = { chosenFilter = it },
+            listState = listState,
+            chrome = chrome,
+            onRefresh = {
+                loader.refresh()
+                conversations.refresh()
+            },
+            onLoadMore = {
+                if (filter != MessageFilter.TEXTS) loader.loadMore()
+                if (filter == MessageFilter.TEXTS || filter == MessageFilter.ALL) conversations.loadMore()
+            },
+            onOpenMessage = { openId = it.id },
+            onOpenPerson = openPerson,
+            onSearch = { searching = true },
+        )
     } else if (id == null) {
         val state by loader.state.collectAsStateWithLifecycle()
         MessagesScreen(
             state = state,
             filter = filter,
-            onFilterChange = { filter = it },
+            onFilterChange = { chosenFilter = it },
             listState = listState,
             chrome = chrome,
             onRefresh = loader::refresh,
             onLoadMore = loader::loadMore,
             onOpen = { openId = it.id },
             onSearch = { searching = true },
+            onOpenPerson = openPerson,
         )
     } else {
         CallDetailRoute(graph = graph, id = id, onBack = { openId = null }, onSeen = loader::markSeen, onCallBack = onCallBack)
@@ -113,6 +162,8 @@ fun MessagesScreen(
     onOpen: (CallItem) -> Unit,
     /** Opens the search screen; the field at the top of the list. Null hides the field. */
     onSearch: (() -> Unit)? = null,
+    /** Opens a person's history from a row's avatar; null while the server has no person history. */
+    onOpenPerson: ((String) -> Unit)? = null,
 ) {
     val zone = remember { ZoneId.systemDefault() }
     CallListScreen(
@@ -127,13 +178,14 @@ fun MessagesScreen(
         header = {
             if (onSearch != null) SearchEntry(onClick = onSearch)
             FilterChipRow(
-                options = MessageFilter.entries,
+                options = MessageFilter.chips(texting = false),
                 selected = filter,
                 label = {
                     when (it) {
                         MessageFilter.ALL -> R.string.filter_all
                         MessageFilter.RECEPTIONIST -> R.string.filter_receptionist
                         MessageFilter.VOICEMAIL -> R.string.filter_voicemail
+                        MessageFilter.TEXTS -> R.string.filter_texts
                     }
                 },
                 onChange = onFilterChange,
@@ -141,7 +193,7 @@ fun MessagesScreen(
         },
         show = filter::matches,
         filteredEmpty = if (filter == MessageFilter.VOICEMAIL) R.string.messages_filter_empty_voicemail else R.string.messages_filter_empty_receptionist,
-        row = { call, _, _, locale -> MessageCard(call, zone, locale, onClick = { onOpen(call) }) },
+        row = { call, _, _, locale -> MessageCard(call, zone, locale, onClick = { onOpen(call) }, onOpenPerson = onOpenPerson) },
     )
 }
 
@@ -150,7 +202,7 @@ fun MessagesScreen(
  * icon, two lines of preview, an unread dot, and the call button.
  */
 @Composable
-fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Unit) {
+fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Unit, onOpenPerson: ((String) -> Unit)? = null) {
     val title = HistoryText.title(call, stringResource(R.string.unknown_caller))
     val time = HistoryText.timeOfDay(call.startedAt, zone, locale)
     val type = MessageText.typeOf(call)
@@ -165,8 +217,17 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
         if (time != null) append(", ").append(time)
         append(". ").append(preview ?: noPreview)
     }
+    val from = call.from
+    val historyLabel = stringResource(R.string.person_open_history, title)
     CardRow(
-        leading = { CallerAvatar(call) },
+        // The avatar opens everything with this person; the rest of the card opens the message.
+        leading = {
+            if (onOpenPerson != null && from != null) {
+                PersonAvatarButton(label = historyLabel, onClick = { onOpenPerson(from) }) { CallerAvatar(call) }
+            } else {
+                CallerAvatar(call)
+            }
+        },
         onClick = onClick,
         trailing = { CallIconButton(number = call.from, label = title) },
     ) {

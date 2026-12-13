@@ -66,6 +66,7 @@ import dev.n8builds.commshub.ui.history.ListLoad
 import dev.n8builds.commshub.ui.history.problemText
 import dev.n8builds.commshub.ui.messages.MessageCard
 import dev.n8builds.commshub.ui.messages.MessageFilter
+import dev.n8builds.commshub.ui.messages.NameAndTime
 import dev.n8builds.commshub.ui.search.SearchEntry
 import dev.n8builds.commshub.ui.shell.TabChrome
 import dev.n8builds.commshub.ui.voicemail.VoicemailText
@@ -255,22 +256,35 @@ fun ConversationCard(conversation: Conversation, zone: ZoneId, locale: Locale, o
         trailing = { CallIconButton(number = conversation.number.takeIf { it.startsWith("+") }, label = title) },
     ) {
         Column(modifier = Modifier.clearAndSetSemantics { contentDescription = description }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    if (conversation.name == null) title.replace(' ', ' ') else title,
-                    fontSize = 20.sp,
-                    lineHeight = 26.sp,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (unread) Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-                if (time != null) {
-                    Text(time.replace(' ', ' '), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                }
-            }
+            // The Messages row's layout: the dot and time beside the name, or on a line of their own when the name needs it.
+            NameAndTime(
+                name = {
+                    Text(
+                        // A number used as the title never breaks inside itself.
+                        if (conversation.name == null) title.replace(' ', ' ') else title,
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (unread) Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                        if (time != null) {
+                            Text(
+                                time.replace(' ', ' '),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                },
+            )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(
                     Icons.AutoMirrored.Outlined.Chat,

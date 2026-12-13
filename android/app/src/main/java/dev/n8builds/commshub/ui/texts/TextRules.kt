@@ -55,7 +55,8 @@ object TextRules {
     }
 
     /** Whether a label always shows (a problem, or a text on its way), not only under the newest text the owner sent. */
-    fun alwaysShown(label: SendLabel): Boolean = label == SendLabel.NOT_SENT || label == SendLabel.NOT_DELIVERED || label == SendLabel.SENDING
+    fun alwaysShown(label: SendLabel): Boolean =
+        label == SendLabel.NOT_SENT || label == SendLabel.NOT_DELIVERED || label == SendLabel.SENDING || label == SendLabel.UNCONFIRMED
 
     /** The reason under "Not sent": the server's own sentence for a refusal, or "no internet". */
     fun failureDetail(failure: SendFailure?): FailureDetail? = when (failure) {

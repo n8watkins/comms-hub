@@ -265,7 +265,8 @@ private fun Thread(
                                 val text = item.text
                                 val label = TextRules.label(text)
                                 TextBubble(
-                                    words = text.text,
+                                    // The server's stand-in words for pictures without words; the pictures line says it already.
+                                    words = if (text.media != null && text.text == PICTURE_MESSAGE) "" else text.text,
                                     outgoing = text.direction == TextDirection.OUTGOING,
                                     who = who,
                                     time = HistoryText.timeOfDay(item.at, zone, locale),
@@ -471,3 +472,4 @@ private fun Centered(content: @Composable () -> Unit) {
 }
 
 private const val LOAD_AHEAD = 4
+private const val PICTURE_MESSAGE = "Picture message"

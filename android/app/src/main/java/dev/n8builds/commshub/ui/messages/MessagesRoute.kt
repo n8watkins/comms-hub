@@ -299,7 +299,7 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
  * name keeps the full width, so a large font never wraps the time or cuts the name beside the dot.
  */
 @Composable
-private fun NameAndTime(name: @Composable () -> Unit, trailing: @Composable () -> Unit) {
+internal fun NameAndTime(name: @Composable () -> Unit, trailing: @Composable () -> Unit) {
     val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
     androidx.compose.ui.layout.Layout(content = {
         Box { name() }

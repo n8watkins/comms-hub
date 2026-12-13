@@ -53,6 +53,7 @@ class TextRulesTest {
         assertTrue(TextRules.alwaysShown(SendLabel.NOT_SENT))
         assertTrue(TextRules.alwaysShown(SendLabel.NOT_DELIVERED))
         assertTrue(TextRules.alwaysShown(SendLabel.SENDING))
+        assertTrue(TextRules.alwaysShown(SendLabel.UNCONFIRMED))
         assertFalse(TextRules.alwaysShown(SendLabel.DELIVERED))
         assertFalse(TextRules.alwaysShown(SendLabel.SENT))
     }

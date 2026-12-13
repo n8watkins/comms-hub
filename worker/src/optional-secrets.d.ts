@@ -32,4 +32,6 @@ interface Env {
   GOOGLE_ANDROID_CLIENT_ID?: string;
   /** The Android app (api/native.ts): the professional number its outgoing calls show, E.164. */
   BUSINESS_NUMBER?: string;
+  /** Phone notifications (push/): the Firebase service account JSON key that may send FCM messages. */
+  FCM_SERVICE_ACCOUNT?: string;
 }

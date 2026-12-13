@@ -106,4 +106,21 @@ class CallListLoaderTest {
         assertEquals(true, loader.state.value.items.single().seen)
         assertEquals(true, cache.load(TEST_SESSION.deviceId)!!.single().seen)
     }
+
+    @Test
+    fun `showing a tab again refreshes quietly and keeps the pages already loaded`() {
+        fun dated(id: String, day: Int) =
+            CallItem(id, "+15555550100", null, CallKind.HUMAN, "2026-01-%02dT00:00:00Z".format(day), null, AudioStatus.NONE, null, false, true)
+        api.answers += HubResult.Ok(CallPage(listOf(dated("d4", 4), dated("d3", 3)), "n1"))
+        api.answers += HubResult.Ok(CallPage(listOf(dated("d2", 2), dated("d1", 1)), null))
+        api.answers += HubResult.Ok(CallPage(listOf(dated("d5", 5), dated("d4", 4)), "n1"))
+        val loader = loader()
+        loader.show()
+        loader.loadMore()
+        assertEquals(listOf("d4", "d3", "d2", "d1"), loader.state.value.items.map { it.id })
+        loader.show()
+        assertEquals("the second show asks for the first page only", listOf(null, "n1", null), api.requests)
+        assertEquals(listOf("d5", "d4", "d3", "d2", "d1"), loader.state.value.items.map { it.id })
+        assertEquals(ListLoad.IDLE, loader.state.value.load)
+    }
 }

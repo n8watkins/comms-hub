@@ -116,4 +116,27 @@ class CallListReducerTest {
         val after = CallListReducer.seen(state, "a")
         assertEquals(listOf(true, false), after.items.map { it.seen })
     }
+
+    private fun dated(id: String, day: Int) =
+        CallItem(id, "+15555550100", null, CallKind.HUMAN, "2026-01-%02dT00:00:00Z".format(day), null, AudioStatus.NONE, null, false, true)
+
+    @Test
+    fun `a background refresh keeps the older pages already loaded and their cursor`() {
+        val loaded = CallListState(items = listOf(dated("d5", 5), dated("d4", 4), dated("d3", 3), dated("d2", 2), dated("d1", 1)), nextCursor = "more", loadedOnce = true)
+        val first = CallPage(listOf(dated("d6", 6), dated("d5", 5), dated("d4", 4)), "after-d4")
+        val next = CallListReducer.refreshedKeepingLoaded(loaded, first)
+        assertEquals(listOf("d6", "d5", "d4", "d3", "d2", "d1"), next.items.map { it.id })
+        assertEquals("the cursor still continues after the last loaded call", "more", next.nextCursor)
+        assertEquals(ListLoad.IDLE, next.load)
+    }
+
+    @Test
+    fun `a background refresh of a short list or a saved copy replaces it`() {
+        val short = CallListState(items = listOf(dated("d2", 2)), nextCursor = null, loadedOnce = true)
+        val page = CallPage(listOf(dated("d3", 3), dated("d2", 2)), "n")
+        assertEquals(listOf("d3", "d2"), CallListReducer.refreshedKeepingLoaded(short, page).items.map { it.id })
+        assertEquals("n", CallListReducer.refreshedKeepingLoaded(short, page).nextCursor)
+        val saved = CallListState(items = listOf(dated("d4", 4), dated("d3", 3), dated("d1", 1)), showingSaved = true)
+        assertEquals(listOf("d4", "d3"), CallListReducer.refreshedKeepingLoaded(saved, CallPage(listOf(dated("d4", 4), dated("d3", 3)), "n")).items.map { it.id })
+    }
 }

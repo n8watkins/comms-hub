@@ -54,6 +54,25 @@ object CallListReducer {
     fun refreshed(state: CallListState, page: CallPage): CallListState =
         CallListState(items = page.calls, nextCursor = page.nextCursor, load = ListLoad.IDLE, loadedOnce = true)
 
+    /**
+     * A background refresh of a list the owner already scrolled: the fresh first page replaces the head, and the older
+     * pages already loaded stay below it (with the cursor that continues from them), so the list keeps its length
+     * and the scroll position stays valid. A saved copy or an empty page is replaced as a whole.
+     */
+    fun refreshedKeepingLoaded(state: CallListState, page: CallPage): CallListState {
+        val oldest = page.calls.lastOrNull()
+        if (state.showingSaved || oldest == null || state.items.size <= page.calls.size) return refreshed(state, page)
+        val fresh = page.calls.mapTo(HashSet()) { it.id }
+        val tail = state.items.filter { it.id !in fresh && it.startedAt <= oldest.startedAt }
+        if (tail.isEmpty()) return refreshed(state, page)
+        return CallListState(
+            items = page.calls + tail,
+            nextCursor = state.nextCursor ?: page.nextCursor,
+            load = ListLoad.IDLE,
+            loadedOnce = true,
+        )
+    }
+
     fun canLoadMore(state: CallListState): Boolean =
         state.nextCursor != null && state.load == ListLoad.IDLE && !state.showingSaved && state.error == null
 

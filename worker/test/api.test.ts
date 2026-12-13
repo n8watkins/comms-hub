@@ -119,10 +119,26 @@ describe("calls", () => {
     expect(await ids("missed")).toEqual(["c3", "c2"]);
     expect(await ids("voicemail")).toEqual(["c2"]);
     expect(await ids("assistant")).toEqual(["c5", "c1"]);
+    // Messages: receptionist calls where the caller spoke plus recorded voicemails; c5 has no transcript, c3 no recording.
+    expect(await ids("messages")).toEqual(["c2", "c1"]);
     expect(await ids("human")).toEqual([]);
     expect(await ids("blocked")).toEqual(["c4"]);
     expect(await ids("flagged")).toEqual(["c5"]);
     expect((await h.owner("/api/calls?filter=nope")).status).toBe(400);
+  });
+
+  it("lists a receptionist call in Messages only when the caller said something", async () => {
+    await seedCall({ id: "m1", route: "assistant", receivedAt: "2026-11-30T10:00:00.000Z", transcript: [["assistant", "Hello, this is Hazel."], ["user", "Hi, it is Alex Example."]] });
+    await seedCall({ id: "m2", route: "assistant", receivedAt: "2026-11-30T11:00:00.000Z", transcript: [["assistant", "Hello, this is Hazel."], ["system", "hidden"]] });
+    await seedCall({ id: "m3", route: "assistant", receivedAt: "2026-11-30T12:00:00.000Z" });
+    await seedCall({ id: "m4", route: "voicemail", receivedAt: "2026-11-30T13:00:00.000Z", recording: "stored" });
+    await seedCall({ id: "m5", route: "voicemail", receivedAt: "2026-11-30T14:00:00.000Z", answered: false, duration: 3 });
+    const ids = ((await (await h.owner("/api/calls?filter=messages")).json<ListBody>())).calls.map((c) => c.id);
+    // m1: caller spoke. m2: only the receptionist spoke. m3: no transcript. m4: voicemail with a recording. m5: missed, no recording.
+    expect(ids).toEqual(["m4", "m1"]);
+    // The assistant filter still lists all three receptionist calls.
+    const all = ((await (await h.owner("/api/calls?filter=assistant")).json<ListBody>())).calls.map((c) => c.id);
+    expect(all).toEqual(["m3", "m2", "m1"]);
   });
 
   it("pages with a cursor and never repeats or skips a call", async () => {
@@ -277,16 +293,16 @@ describe("status", () => {
     expect(status.telnyx?.seenRecently).toBe(true);
     expect(status.spend).toMatchObject({ timeZone: "America/Los_Angeles", centsPerMinute: 5.7, limitReached: null });
     expect(status.spend?.today).toMatchObject({ calls: 0, cents: 0, limitCents: 300, over: false });
-    expect(status.ringing).toEqual({ mode: "app_then_cell", quietStart: "21:00", quietEnd: "08:00", doNotDisturb: false });
+    expect(status.ringing).toEqual({ mode: "app_then_cell", quietStart: "21:00", quietEnd: "08:00", doNotDisturb: false, ownHours: false });
     expect(status.calling).toEqual({ configured: false });
   });
 
   it("shows the default ringing settings from wrangler.jsonc, and leaves a setting that is missing empty", async () => {
     const { status } = (await (await h.owner("/api/status")).json<{ status: { ringing: unknown; telnyx: { lastEventAt: unknown } } }>());
-    expect(status.ringing).toEqual({ mode: "off", quietStart: "21:00", quietEnd: "08:00", doNotDisturb: false });
+    expect(status.ringing).toEqual({ mode: "off", quietStart: "21:00", quietEnd: "08:00", doNotDisturb: false, ownHours: false });
     h = await makeHarness({ RING_MODE: undefined, QUIET_START: undefined, QUIET_END: undefined, DND: undefined } as unknown as Record<string, string>);
     const missing = (await (await h.owner("/api/status")).json<{ status: { ringing: unknown } }>()).status;
-    expect(missing.ringing).toEqual({ mode: null, quietStart: null, quietEnd: null, doNotDisturb: null });
+    expect(missing.ringing).toEqual({ mode: null, quietStart: null, quietEnd: null, doNotDisturb: null, ownHours: false });
     expect(status.telnyx.lastEventAt).toBeNull();
   });
 });

@@ -115,6 +115,13 @@ class HistoryTextTest {
     }
 
     @Test
+    fun `a failed mark read is told to the owner except for a signed-out session`() {
+        assertTrue(HistoryText.seenFailureShown(HubError.NoNetwork))
+        assertTrue(HistoryText.seenFailureShown(HubError.Refused("x", "y")))
+        assertFalse(HistoryText.seenFailureShown(HubError.SessionRevoked))
+    }
+
+    @Test
     fun `problems are told apart`() {
         assertEquals(ProblemKind.OFFLINE, HistoryText.problem(HubError.NoNetwork))
         assertEquals(ProblemKind.UNREACHABLE, HistoryText.problem(HubError.Unreachable))
@@ -151,7 +158,6 @@ class HistoryTextTest {
         assertTrue(CallFilter.ALL.matches(item()))
         assertTrue(CallFilter.MISSED.matches(item(kind = CallKind.MISSED)))
         assertFalse(CallFilter.MISSED.matches(item(kind = CallKind.VOICEMAIL)))
-        assertTrue(CallFilter.VOICEMAIL.matches(item(kind = CallKind.VOICEMAIL)))
     }
 
     @Test

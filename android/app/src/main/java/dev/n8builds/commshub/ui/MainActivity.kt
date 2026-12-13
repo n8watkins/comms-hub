@@ -17,7 +17,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
@@ -27,25 +29,33 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.CommsHubApp
+import dev.n8builds.commshub.notify.NotificationOpensEffect
 import dev.n8builds.commshub.system.DeviceReadiness
 import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
 import dev.n8builds.commshub.ui.call.CallActivity
-import dev.n8builds.commshub.ui.contacts.ContactsRoute
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
 import dev.n8builds.commshub.ui.dialer.rememberStartCall
 import dev.n8builds.commshub.ui.home.CallsHeader
+import dev.n8builds.commshub.ui.hours.HoursSettingsRows
+import dev.n8builds.commshub.ui.hours.HoursStatusLine
+import dev.n8builds.commshub.ui.hours.rememberHoursController
 import dev.n8builds.commshub.ui.keypad.KeypadScreen
+import dev.n8builds.commshub.ui.keypad.KeypadSuggestions
+import dev.n8builds.commshub.ui.keypad.rememberRecentCalls
 import dev.n8builds.commshub.ui.shell.MainTab
 import dev.n8builds.commshub.ui.shell.TabChrome
 import dev.n8builds.commshub.ui.home.HomeStatusResolver
 import dev.n8builds.commshub.ui.history.CallHistoryRoute
+import dev.n8builds.commshub.ui.history.CallListLoader
+import dev.n8builds.commshub.ui.meetings.MeetingsLoader
 import dev.n8builds.commshub.ui.home.rememberSnackbarHostState
 import dev.n8builds.commshub.ui.setup.SetupScreen
 import dev.n8builds.commshub.ui.signin.SignInScreen
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
-import dev.n8builds.commshub.ui.voicemail.VoicemailRoute
+import dev.n8builds.commshub.ui.messages.MessagesRoute
+import dev.n8builds.commshub.ui.meetings.MeetingsRoute
 import dev.n8builds.commshub.update.UpdateRow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -64,6 +74,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         readDialExtra(intent)
+        graph.notificationOpens.read(intent)
         setContent {
             CommsHubTheme {
                 val signedIn by graph.signedIn.collectAsStateWithLifecycle()
@@ -75,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         readDialExtra(intent)
+        graph.notificationOpens.read(intent)
     }
 
     private fun readDialExtra(intent: Intent?) {
@@ -97,6 +109,23 @@ class MainActivity : ComponentActivity() {
         var tab by rememberSaveable { mutableStateOf(MainTab.CALLS) }
         var requirements by remember { mutableStateOf(readiness.check()) }
         val snackbar = rememberSnackbarHostState()
+
+        // Each tab's loaded list and scroll position live here, above the tab switch, so changing tabs does not
+        // reload a list or send it back to the top. A tab refreshes quietly when it is shown again.
+        val tabScope = rememberCoroutineScope()
+        val callsLoader = remember {
+            CallListLoader(tabScope, graph.callHistoryApi, graph.callListCache, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
+        }
+        val messagesLoader = remember {
+            CallListLoader(tabScope, graph.messagesApi, graph.messagesListCache, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
+        }
+        val meetingsLoader = remember {
+            MeetingsLoader(tabScope, graph.meetingsApi, { graph.sessionStore.load() }, graph::sessionRevokedByServer)
+        }
+        val hoursController = rememberHoursController(graph)
+        val callsListState = rememberLazyListState()
+        val messagesListState = rememberLazyListState()
+        val meetingsListState = rememberLazyListState()
 
         // The one way every screen starts a call (dial pad, Call back, contacts): checks the number,
         // hands emergency numbers to the phone's dialer, asks for the microphone, then opens the call.
@@ -125,6 +154,9 @@ class MainActivity : ComponentActivity() {
         }
 
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { requirements = readiness.check() }
+        // A tapped message or meeting notification opens its tab; the tab opens the item. The badges are the server's counts.
+        NotificationOpensEffect(graph.notificationOpens) { showSetup = false; tab = it }
+        val badges by graph.unreadCounts.collectAsStateWithLifecycle()
 
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             requirements = readiness.check()
@@ -166,6 +198,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onBack = { showSetup = false },
                     ringingRows = { dev.n8builds.commshub.ui.call.RingingSettingsRows() },
+                    hoursRows = { HoursSettingsRows(hoursController) },
                 )
             } else {
                 val chrome = TabChrome.standard(
@@ -176,6 +209,7 @@ class MainActivity : ComponentActivity() {
                     activeCall = call,
                     onReturnToCall = { startActivity(Intent(this, CallActivity::class.java)) },
                     snackbarHostState = snackbar,
+                    badges = badges,
                 )
                 when (tab) {
                     MainTab.CALLS -> {
@@ -189,6 +223,8 @@ class MainActivity : ComponentActivity() {
                         CallHistoryRoute(
                             graph = graph,
                             chrome = chrome,
+                            loader = callsLoader,
+                            listState = callsListState,
                             header = {
                                 CallsHeader(
                                     status = homeStatus,
@@ -197,21 +233,26 @@ class MainActivity : ComponentActivity() {
                                     onRetry = graph::reconnect,
                                     onOpenSetup = { showSetup = true },
                                     updateRow = { UpdateRow(graph.updates) },
+                                    hoursRow = { HoursStatusLine(hoursController, onOpen = { showSetup = true }) },
                                 )
                             },
                             // "Call back" calls the number at once, from the business number.
                             onCallBack = startCall,
                         )
                     }
-                    MainTab.KEYPAD -> KeypadScreen(
-                        chrome = chrome,
-                        callerIdNumber = graph.sessionStore.load()?.businessNumber,
-                        dialed = dialed,
-                        onDialedChange = { dialed = it },
-                        onCall = { startCall(dialed) },
-                    )
-                    MainTab.VOICEMAIL -> VoicemailRoute(graph = graph, chrome = chrome, onCallBack = startCall)
-                    MainTab.CONTACTS -> ContactsRoute(graph = graph, chrome = chrome, onCallBack = startCall)
+                    MainTab.MESSAGES -> MessagesRoute(graph = graph, chrome = chrome, loader = messagesLoader, listState = messagesListState, onCallBack = startCall)
+                    MainTab.MEETINGS -> MeetingsRoute(graph = graph, chrome = chrome, loader = meetingsLoader, listState = meetingsListState, onCallBack = startCall)
+                    MainTab.KEYPAD -> {
+                        val recent = rememberRecentCalls(graph)
+                        KeypadScreen(
+                            chrome = chrome,
+                            callerIdNumber = graph.sessionStore.load()?.businessNumber,
+                            dialed = dialed,
+                            onDialedChange = { dialed = it },
+                            onCall = { startCall(dialed) },
+                            suggestions = remember(recent, dialed) { KeypadSuggestions.from(recent, dialed) },
+                        )
+                    }
                 }
             }
         }

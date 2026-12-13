@@ -27,7 +27,7 @@ import {
   type SummaryFields,
 } from "../summaryfields";
 
-export const CALL_FILTERS = ["all", "missed", "voicemail", "assistant", "human", "blocked", "flagged"] as const;
+export const CALL_FILTERS = ["all", "missed", "voicemail", "assistant", "human", "blocked", "flagged", "messages"] as const;
 export type CallFilter = (typeof CALL_FILTERS)[number];
 
 export function isCallFilter(value: string | null): value is CallFilter {
@@ -166,11 +166,18 @@ FROM calls c
 LEFT JOIN call_recordings r ON r.call_session_id = c.call_session_id
 LEFT JOIN contacts_cache cc ON cc.phone = CASE WHEN c.direction = 'outgoing' THEN c.to_number ELSE c.from_number END`;
 
-const FILTER_SQL: Record<CallFilter, string> = {
+/** Each filter as SQL over `calls c` with `call_recordings r` left-joined; the unread counts (api/counts.ts) reuse `messages`. */
+export const FILTER_SQL: Record<CallFilter, string> = {
   all: "1 = 1",
   missed: "c.route = 'voicemail'",
   voicemail: "c.route = 'voicemail' AND r.call_session_id IS NOT NULL",
   assistant: "c.route = 'assistant'",
+  // The Android app's Messages inbox: receptionist calls where the caller said something (a stored
+  // transcript line with the "user" role; the primary key (call_session_id, seq) makes it an index
+  // lookup), and voicemails that were recorded.
+  messages: `((c.route = 'assistant' AND EXISTS (SELECT 1 FROM transcript_messages tm
+                                                  WHERE tm.call_session_id = c.call_session_id AND tm.role = 'user'))
+              OR (c.route = 'voicemail' AND r.call_session_id IS NOT NULL))`,
   human: "c.route = 'human'",
   blocked: "c.route = 'blocked'",
   flagged: `EXISTS (SELECT 1 FROM insights fi JOIN insight_flags ff ON ff.conversation_id = fi.conversation_id

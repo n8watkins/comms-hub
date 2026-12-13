@@ -20,14 +20,14 @@ import dev.n8builds.commshub.ui.shell.TabChrome
 import kotlinx.coroutines.delay
 
 /**
- * The contacts section: the list with search, one contact opened from it, and one of that contact's
+ * The contacts section, opened from the "Search contacts" field of the Calls tab: the list with search, one contact opened from it, and one of that contact's
  * calls opened from there. Everything it holds belongs to this composition and is dropped when the
  * section closes; contacts are never saved on the phone.
  *
  * [onCallBack] hands a number to the dial pad; null hides the call buttons.
  */
 @Composable
-fun ContactsRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> Unit)?) {
+fun ContactsRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> Unit)?, focusSearch: Boolean = false) {
     var contactId by rememberSaveable { mutableStateOf<String?>(null) }
     var callId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -75,6 +75,7 @@ fun ContactsRoute(graph: AppGraph, chrome: TabChrome, onCallBack: ((String) -> U
                 onQueryChange = { query = it },
                 onRefresh = loader::refresh,
                 onOpen = { contactId = it.id },
+                focusSearch = focusSearch,
             )
         }
     }

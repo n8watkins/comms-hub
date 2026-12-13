@@ -19,10 +19,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.RingVolume
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +71,24 @@ fun RingingSettingsRows() {
         hidden = graph.notifications.connectionNotificationHidden()
         onPauseOrDispose {}
     }
+    HideConnectionRow(hidden = hidden, onOpen = { openSettings(context, graph.notifications.connectionChannelSettings()) })
+
+    TestRingRow()
+}
+
+/**
+ * The same three rows drawn from fixed values, with no running app behind them: the screenshot tests and previews use
+ * it in the Settings card's `ringingRows` slot. Nothing it shows can be tapped to any effect.
+ */
+@Composable
+fun PreviewRingingSettingsRows(ringtone: String, connectionHidden: Boolean = false, testRing: TestRingState = TestRingState.Idle) {
+    RingtoneRowContent(title = ringtone, onClick = null)
+    HideConnectionRow(hidden = connectionHidden, onOpen = {})
+    TestRingRowContent(state = testRing, busy = false, onStart = {}, onStop = {})
+}
+
+@Composable
+private fun HideConnectionRow(hidden: Boolean, onOpen: () -> Unit) {
     SettingsActionRow(
         icon = Icons.Outlined.NotificationsOff,
         title = stringResource(R.string.hide_connection_title),
@@ -79,13 +98,11 @@ fun RingingSettingsRows() {
             DoneLine(stringResource(R.string.hide_connection_done))
         } else {
             FilledTonalButton(
-                onClick = { openSettings(context, graph.notifications.connectionChannelSettings()) },
+                onClick = onOpen,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(R.string.hide_connection_action)) }
         }
     }
-
-    TestRingRow()
 }
 
 @Composable
@@ -105,10 +122,8 @@ private fun RingtoneRow() {
         }
     }
     val pickerTitle = stringResource(R.string.ringtone_picker_title)
-    SettingsActionRow(
-        icon = Icons.Outlined.MusicNote,
-        title = stringResource(R.string.ringtone_title),
-        body = title ?: stringResource(R.string.ringtone_loading),
+    RingtoneRowContent(
+        title = title ?: stringResource(R.string.ringtone_loading),
         onClick = {
             val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
                 .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
@@ -127,16 +142,37 @@ private fun RingtoneRow() {
 }
 
 @Composable
+private fun RingtoneRowContent(title: String, onClick: (() -> Unit)?) {
+    SettingsActionRow(
+        icon = Icons.Outlined.MusicNote,
+        title = stringResource(R.string.ringtone_title),
+        body = title,
+        onClick = onClick,
+        chevron = true,
+    )
+}
+
+@Composable
 private fun TestRingRow() {
     val graph = (LocalContext.current.applicationContext as CommsHubApp).graph
     val state by graph.testRing.state.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
+    TestRingRowContent(
+        state = state,
+        busy = busy,
+        onStart = { busy = !graph.testRing.start() },
+        onStop = graph.testRing::stop,
+    )
+}
+
+@Composable
+private fun TestRingRowContent(state: TestRingState, busy: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
     SettingsActionRow(
-        icon = Icons.Outlined.RingVolume,
+        icon = Icons.Outlined.NotificationsActive,
         title = stringResource(R.string.test_ring_title),
         body = stringResource(R.string.test_ring_body),
     ) {
-        when (val current = state) {
+        when (state) {
             TestRingState.Idle -> {
                 if (busy) {
                     Text(
@@ -146,14 +182,14 @@ private fun TestRingRow() {
                     )
                 }
                 FilledTonalButton(
-                    onClick = { busy = !graph.testRing.start() },
+                    onClick = onStart,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(stringResource(R.string.test_ring_action)) }
             }
             is TestRingState.CountingDown, TestRingState.Ringing -> {
                 Text(
-                    text = if (current is TestRingState.CountingDown) {
-                        pluralStringResource(R.plurals.test_ring_countdown, current.secondsLeft, current.secondsLeft)
+                    text = if (state is TestRingState.CountingDown) {
+                        pluralStringResource(R.plurals.test_ring_countdown, state.secondsLeft, state.secondsLeft)
                     } else {
                         stringResource(R.string.test_ring_ringing)
                     },
@@ -161,7 +197,7 @@ private fun TestRingRow() {
                     color = MaterialTheme.colorScheme.primary,
                 )
                 OutlinedButton(
-                    onClick = graph.testRing::stop,
+                    onClick = onStop,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(stringResource(R.string.test_ring_stop)) }
             }
@@ -176,6 +212,8 @@ private fun SettingsActionRow(
     title: String,
     body: String,
     onClick: (() -> Unit)? = null,
+    /** A chevron at the end says the whole row opens something (the ringtone picker), as in Android's own Settings. */
+    chevron: Boolean = false,
     controls: @Composable ColumnScope.() -> Unit = {},
 ) {
     Row(
@@ -184,6 +222,7 @@ private fun SettingsActionRow(
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = if (chevron) Alignment.CenterVertically else Alignment.Top,
     ) {
         Icon(
             imageVector = icon,
@@ -195,6 +234,14 @@ private fun SettingsActionRow(
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             controls()
+        }
+        if (chevron) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }

@@ -108,10 +108,11 @@ The estimate is not Telnyx's invoice: check the real spending in the Telnyx port
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0015 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0017 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`) and `0015` (`balance_checks`, `balance_alerts`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) and `0017` (`device_tokens.push_token`, `push_sends`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
 
@@ -245,7 +246,27 @@ It is switched off by default (`RING_MODE` `off`), and then every call goes to t
 A step is skipped when its secret is missing or malformed (logged as `config_missing` or `config_error`, and `ring_config` fails in `/health/deep`).
 `app_then_cell` with only `OWNER_CELL` set rings only the cell.
 A phone that cannot be dialed at all is skipped at once.
-The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`, because without D1 a ringing leg could not be found again to cancel it.
+The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles, or the owner's own hours when he saved them, see below), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`, because without D1 a ringing leg could not be found again to cancel it.
+
+### Ringing hours set from the app
+
+The owner sets when calls ring him from the Android app (Settings, Hours), so changing them needs no deploy.
+One row in D1 (`owner_settings`, migration 0016) holds the switch `takeAll` ("the receptionist takes everything until I turn this off") and a weekly schedule: for each weekday, zero to four ring windows.
+Times are minutes after midnight, America/Los_Angeles wall clock, so 9:00 to 17:00 stays 9:00 to 17:00 on the days the clocks change.
+A window includes its start and excludes its end; an end of 1440 means midnight at the end of the day.
+At `call.initiated` the Worker reads the row with one query.
+When `takeAll` is on, or the moment is outside every window of its weekday, the call skips ringing and goes to the receptionist, as it does in quiet hours.
+With a row saved, the schedule replaces `QUIET_START` and `QUIET_END`; an empty week means the owner is never rung.
+With no row, the variables decide exactly as before, so deploying this changes nothing until he saves something.
+`RING_MODE` `off` and `DND` `on` always win over the saved hours, and the row is not read at all in those cases.
+When the row cannot be read (for example before migration 0016 is applied), the call is handled by the variables and the Worker logs `ring_hours_read_failed`.
+
+`GET /api/settings/ringing` and `PUT /api/settings/ringing` need the same sign-in as the rest of the owner API.
+`PUT` takes `{takeAll: boolean, days: [...]}` with exactly seven days, Monday first, each a list of `{start, end}` in whole minutes.
+It answers 400 with `bad_settings` and one plain sentence, and changes nothing, when a window is outside the day, does not start before it ends, overlaps another in the same day, or when a day has more than four.
+Both routes answer `{takeAll, days, saved, updatedAt, ringsNow, reason, message}`.
+`saved` is false while nothing is stored; `days` then holds the server's quiet hours as ring windows, as a starting point.
+`reason` is one of `off`, `dnd`, `take_all`, `in_hours`, `outside_hours`, `quiet_hours` or `open_hours`, and `message` is a sentence the app can show as it is, such as "Ringing you now." or "The receptionist is taking calls: outside your hours."
 
 When the owner accepts, the call row gets route `human`, `answered_by` (`app` or `cell`), `app_ring_secs` and `cell_ring_secs`, and the usual final status and length from the caller's `call.hangup`.
 Calls the owner takes are not recorded and get no email; they show on the call page (and in the Hub app) as "You answered on the app" or "You answered on your cell" with the ring times.
@@ -709,6 +730,58 @@ If Whisper's words turn out poor on phone audio, Workers AI also offers Deepgram
 
 To switch it off, set it back to `off` and deploy; stored transcripts stay and still show.
 
+## Phone notifications
+
+The Android app wakes by itself only for incoming calls, through Telnyx's own push.
+For everything else the owner had only email, so the Worker also tells his phone, through Firebase Cloud Messaging (FCM), in three places (`src/push/notify.ts`):
+
+| When | Where in the code | Payload `hub_event` |
+| --- | --- | --- |
+| The receptionist's summary of a call where the caller spoke arrives, and the owner has not opened the call yet | `handleInsightRoute` in `src/index.ts`, after `handleInsight` | `message` with `call_id` |
+| The same moment, for each meeting hold of that call still waiting for his OK (the summary email is where its Confirm and Decline live today) | the same | `meeting_hold` with `call_id` and `booking_id` |
+| A voicemail of two seconds or more is saved | `onRecordingSaved` in `src/events.ts`, beside `emailVoicemail` | `voicemail` with `call_id` |
+
+"The caller spoke" is the Messages rule of `GET /api/calls?filter=messages` (a transcript line from the caller), so a silent call notifies nothing.
+The phone is told whatever `CALL_EMAILS` says: the daily list replaces the emails, not the notifications.
+
+What is sent:
+
+- A data message with the type and ids only, `{"hub_event", "call_id", "booking_id"}`, never a name, a number or words from the call.
+  The app fetches what it shows over its authenticated API, so nothing private rides through Google.
+- Android priority `HIGH` (the app always shows a notification for it) and a time to live of one day.
+- To every signed-in phone that registered its FCM id (`PUT /api/push/token`, stored in `device_tokens.push_token`, migration 0017).
+  Signing the phone out, or removing it in the Hub, deletes the row and the id with it.
+
+Once only: each event is claimed in `push_sends` before anything is sent (`message:<call>`, `voicemail:<call>`, `hold:<booking>`), as the emails are claimed, so a redelivered webhook notifies once.
+If FCM fails for every phone, the claim is released so a redelivery tries again; a claim older than two minutes counts as abandoned.
+Rows older than 30 days are deleted when a new event is claimed.
+
+Unregistered ids: an answer of 404 `UNREGISTERED` ("App instance was unregistered from FCM") or 403 `SENDER_ID_MISMATCH` deletes that phone's id; the app registers a new one the next time it opens.
+
+Authentication (`src/push/fcm.ts`), checked against Google's "Using OAuth 2.0 for Server to Server Applications" and the FCM v1 reference on 2026-12-12:
+
+1. The secret `FCM_SERVICE_ACCOUNT` is the service account JSON key; the Worker reads `client_email`, `private_key` and `project_id` from it.
+2. It signs a JWT with RS256 (WebCrypto): `iss` the account's email, `scope` `https://www.googleapis.com/auth/firebase.messaging`, `aud` `https://oauth2.googleapis.com/token`, `iat`, and `exp` one hour later.
+3. It trades it at `https://oauth2.googleapis.com/token` (`grant_type` `urn:ietf:params:oauth:grant-type:jwt-bearer`) for an access token, kept in memory until five minutes before it expires.
+4. It sends `POST https://fcm.googleapis.com/v1/projects/<project_id>/messages:send` with `{"message": {"token", "data", "android": {"priority": "HIGH", "ttl": "86400s"}}}`.
+   FCM marks `token` deprecated in favor of `fid` (Firebase Installation IDs), and says `token` also accepts a FID during the move, so it works for either kind of id the app sends.
+
+Neither the key nor the access token is ever logged; the logs say `push_sent`, `push_failed` or `push_token_removed` with the type and a device id.
+Without the secret nothing is sent or claimed, and `/health/deep` shows `push_config: false` without failing.
+
+### Switching it on
+
+These change live systems, so the owner runs them.
+
+1. Firebase console, the project the app's `google-services.json` comes from: gear icon, "Project settings", "Service accounts", "Generate new private key".
+   This can be the same kind of key Telnyx was given for call pushes, but a key of its own is better, so either can be revoked alone.
+2. Store it in pass as `comms-hub/FCM_SERVICE_ACCOUNT` as downloaded, then delete the downloaded file (done on 2026-12-12).
+   `../.env.pass` maps it with `multiline:`, because the key spans several lines; the deploy script puts it in a JSON secrets file, so the newlines arrive intact.
+3. Apply migration 0017 (after 0016 from the hours work): `npx wrangler d1 migrations apply comms-hub-calls --remote`.
+4. Deploy with the secrets (step 8 of "Deploy the whole batch"); the script sends `FCM_SERVICE_ACCOUNT` once it is in pass.
+5. Check `/health/deep`: `ok` true with `migrations` and `push_config` true.
+6. Install the app build from the same pull request and open it once, so it registers its id.
+
 ## Routes
 
 | Route | Purpose |
@@ -808,15 +881,17 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/auth/google` | A one-time nonce for the app's next sign-in (no session needed). 200 `{nonce, expiresAt}`; see "Google sign-in for the Android app". |
 | `POST /api/auth/google` | The Android app's sign-in, the one route that needs no session. Body `{idToken, deviceName?}`; the token must carry the nonce from the GET. 201 with a new device token; see "Google sign-in for the Android app". |
 | `GET /api/session` | `{signedInAs, assistantName, calling: {configured}, businessNumber}`. `signedInAs` is `{kind: "access", email}` or `{kind: "device", id, name}`. `businessNumber` is `BUSINESS_NUMBER` in E.164, or null. |
-| `GET /api/calls?filter=&cursor=&limit=` | `{calls: CallListItem[], nextCursor}`, newest first, 30 per page by default (at most 100). |
+| `GET /api/calls?filter=&cursor=&limit=` | `{calls: CallListItem[], nextCursor}`, newest first, 30 per page by default (at most 100). `filter` is `all`, `missed`, `voicemail`, `assistant`, `human`, `blocked`, `flagged` or `messages` (the receptionist's calls plus recorded voicemails, for the Android app's Messages tab). |
 | `GET /api/calls/<id>` | `{call: CallDetail}`, or 404. |
 | `GET`, `HEAD /api/calls/<id>/audio` | The recording from R2, with range requests (206, 416). 404 when there is none. |
 | `GET /api/blocked` | `{blocked: [{number, note, createdAt, lastCallAt, calls}]}`. |
 | `POST /api/blocked` | Body `{number, note?}`. 201 when added, 200 when it was already blocked. The number may be typed as people write it; it is stored as E.164. |
 | `DELETE /api/blocked/<E.164, URL-encoded>` | 204, or 404 when it was not blocked. |
+| `GET /api/search?q=&limit=&cursor=` | `{results: [{id, who, when, kind, matched, snippet: {text, start, end}}], nextCursor}`: one search across the calls, newest first, 20 per page by default (1 to 50). `q` is 2 to 100 characters (400 `query_too_short`, `query_too_long` or `bad_query` otherwise), `cursor` is the one `/api/calls` uses. It looks in the contact's name and organization, the name the caller gave, the caller id name, the caller's number (typed in any format, from 3 digits, for a query made only of digits and `+ - ( ) .`), the receptionist's summary (gist, wants, role, next step), the conversation lines (caller and receptionist) and the voicemail's words once they are ready. `matched` is where the first match was, in this order: `name`, `number`, `summary`, `conversation`, `voicemail`. `kind` is `receptionist`, `voicemail`, `answered`, `missed`, `outgoing` or `blocked`. `snippet.start` and `snippet.end` are character offsets into `snippet.text` (end exclusive); the text is plain, never HTML. `%` and `_` are plain text. Matching is `LIKE`, so it ignores case for A to Z only. No email address is sent: no email column is read, and an address in a conversation shows as `[email hidden]`. Read-only. |
 | `GET /api/contacts?q=&limit=` | `{contacts: [{id, name, organization, personal, numbers}], total}`: the owner's Google contacts from `contacts_cache`, one entry per person with all their numbers (E.164), sorted by name. `q` matches the name, organization or number (wildcards are plain text); `limit` is 1 to 1000 (default 500), and `total` counts all matches. `id` is the Google resource name without `people/`. The email address is never sent. Read-only; used by the Android app. |
 | `GET /api/contacts/<id>` | `{contact: {id, name, organization, personal, numbers, blockedNumbers, recentCalls: [{id, startedAt, kind, durationSecs}]}}`: `blockedNumbers` are the contact's numbers on the block list now, `recentCalls` the latest 10 calls from any of the numbers. 404 for an unknown id. |
 | `GET /api/status` | `{status: LineStatus}`. Read-only. |
+| `GET /api/settings/ringing`, `PUT /api/settings/ringing` | The owner's ringing hours (see "Ringing hours set from the app"). |
 | `POST /api/calling/token` | `{token, expiresAt}`: a Telnyx WebRTC login token. 503 `calling_not_configured` without a credential. |
 | `GET /api/calling/outgoing?to=&since=` | `{call: {id, outcome, status} \| null}`: the newest outgoing call to `to` (E.164) stored at or after `since` (ISO time, at most 6 hours back). `outcome` is null while the call is still going. 400 `bad_number` or `bad_since`. See "Outgoing calls". |
 | `GET /api/devices` | `{devices: [{id, name, prefix, createdAt, lastUsedAt, current}]}`. |
@@ -830,7 +905,15 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `POST /api/voicemail-list` | Body `{number, note?}`. 201 when added, 200 when it was already on the list. Takes the number off the block list, as the signed links do. |
 | `DELETE /api/voicemail-list/<E.164, URL-encoded>` | 204, also when it was not on the list. |
 | `GET /api/app/latest` | The newest Android app build: `{versionCode, versionName, sizeBytes, sha256, notes, publishedAt}`, or 404 `{"error": "no_build"}` when none is published. See "App builds". |
+| `PUT /api/push/token` | Body `{token}`: this phone's Firebase Cloud Messaging id, for phone notifications. 204. Device session only (403 `device_required` for the browser); 400 `bad_token`. The same id on another device row moves to this one. See "Phone notifications". |
+| `DELETE /api/push/token` | 204. This phone gets no more notifications; its session stays. |
+| `GET /api/counts` | `{counts: {messages, meetings}}`: Messages not opened yet (receptionist calls where the caller spoke and recorded voicemails, as `filter=messages`, with `seen` false) and holds waiting for the owner's decision. Read-only; the app's tab badges. |
 | `GET`, `HEAD /api/app/download/<versionCode>` | The APK from R2 (`application/vnd.android.package-archive`, `Content-Length`, `Content-Disposition: attachment; filename="comms-hub-<versionName>.apk"`), with range requests. 404 for an unknown version. |
+
+The search (`src/api/search.ts`) uses `LIKE` with escaped wildcards, not SQLite FTS5, on purpose.
+An FTS5 table needs a migration, triggers to keep it current and a backfill, and the nightly backup (`src/backup.ts`) dumps every table in `sqlite_master`, including the FTS shadow tables, as rows that cannot be restored.
+The database is small, so a bounded `LIKE` (query length, page size and a two character minimum) is exact and fast enough.
+Move to FTS5 when the call history reaches tens of thousands of calls or the conversation lines hundreds of thousands, which is when a search starts to take noticeably over 100 ms; the backup would then need to skip the shadow tables and rebuild the index after a restore.
 
 Filters: `all`, `missed` (the voicemail route, with or without a message), `voicemail` (with a recording), `assistant`, `human` (answered by the owner, once the human-first routing is deployed), `blocked`, `flagged` (any flag in `insight_flags`).
 The cursor is opaque; it encodes the last row's time and id, so pages never repeat or skip a call.
@@ -842,7 +925,7 @@ The guest's and the caller's email addresses never leave the server.
 Every text field is the caller's or a model's words, cleaned as in the emails; clients must show it as text, never as HTML.
 When a detail is opened for a call whose recording copy failed, the copy is retried in the background, as the call page does.
 
-`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting), `calling.configured`, and `google`: `connected` (the three Google secrets are set), `contacts` (`{count, refreshedAt}` from the contacts cache, or null before the first refresh), `calendar` (`{name}`, where holds go) and `meetings` (`{timeZone, days, callWindow, inPersonWindow, holdExpiryHours}`, the meeting rules). Nothing in it asks Google.
+`LineStatus` has `worker` (`versionId`, `versionTag`, `deployedAt`, from the version metadata binding), `telnyx` (`lastEventAt`, `seenRecently` for an event within 24 hours), `spend` (`today` and `month` with calls, minutes, cents, limit and `over`, and `limitReached`), `ringing` (`mode`, `quietStart`, `quietEnd`, `doNotDisturb`, each null when this version has no such setting, and `ownHours`, true once the owner saved his own hours, which then replace the quiet hours), `calling.configured`, and `google`: `connected` (the three Google secrets are set), `contacts` (`{count, refreshedAt}` from the contacts cache, or null before the first refresh), `calendar` (`{name}`, where holds go) and `meetings` (`{timeZone, days, callWindow, inPersonWindow, holdExpiryHours}`, the meeting rules). Nothing in it asks Google.
 
 ### How the Android app should use it
 
@@ -1087,6 +1170,8 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0013_app_builds.sql` | Adds `app_builds` (one row per published Android build: versionCode, versionName, size, SHA-256, notes, time, R2 key). |
 | `0014_db_backups.sql` | Adds `db_backups` (one row per Los Angeles day: the claim, its result, the copy's key and size, and when the failing-backup email went out). |
 | `0015_balance_checks.sql` | Adds `balance_checks` (one row per Los Angeles day: the claim, the balance read in cents, a fixed error word) and `balance_alerts` (one row per low-balance period, so the owner is emailed once per period). |
+| `0016_owner_settings.sql` | Adds `owner_settings` (at most one row: the "receptionist takes everything" switch and the weekly ring schedule as JSON, set from the Android app). |
+| `0017_push_notifications.sql` | Adds `device_tokens.push_token` and `push_token_at` (the phone's FCM id, for phone notifications) and `push_sends` (one row per notification event, claimed before sending so it goes out once). |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -1158,6 +1243,7 @@ Worker secrets, never committed; names only in `../.env.pass`, values in pass.
 | `GOOGLE_SERVER_CLIENT_ID` | no | The Google OAuth client of type "Web application" made for the Android app's sign-in; its id is the `aud` of the app's Google ID tokens. Not the client Access uses, and not `GOOGLE_CLIENT_ID` (contacts and calendar). |
 | `GOOGLE_ANDROID_CLIENT_ID` | no | The Google OAuth client of type "Android" for package `dev.n8builds.commshub` and the signing certificate; its id is the token's `azp`. |
 | `BUSINESS_NUMBER` | no | The professional number in E.164 (`+1...`), shown on the app's outgoing calls. Never in the repository. |
+| `FCM_SERVICE_ACCOUNT` | no | The Firebase service account key (the whole JSON file, on one line) that may send FCM messages for the app's Firebase project. Without it, no phone notifications are sent and `/health/deep` shows `push_config: false`. See "Phone notifications". |
 
 The required ones are listed in `wrangler.jsonc` under `secrets.required`, so a deploy fails while one is missing on the Worker.
 The optional ones are declared once in `src/optional-secrets.d.ts` and switch a feature on when set.

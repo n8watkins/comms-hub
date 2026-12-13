@@ -25,6 +25,14 @@ class ContactTextTest {
     }
 
     @Test
+    fun `the number line never breaks inside the number`() {
+        val line = ContactText.numberLine(contact("A", "Example Staffing", "+15555550101", "+15555550102"))!!
+        assertTrue("no plain space inside the number", ' ' !in line)
+        assertEquals(PhoneNumbers.formatForDisplay("+15555550101").replace(' ', ' ') + " +1", line)
+        assertEquals(null, ContactText.numberLine(contact("A", "Example Staffing")))
+    }
+
+    @Test
     fun `the avatar letter skips symbols and falls back to a hash`() {
         assertEquals("A", ContactText.initial(contact("avery")))
         assertEquals("B", ContactText.initial(contact("\"bob\"")))

@@ -13,8 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Loads the call list for one open list screen. It lives only as long as the screen: the screen
- * creates it and cancels [scope] when it closes, so nothing stays in memory afterwards.
+ * Loads the call list for one tab. It lives as long as the app is open (the main screen creates it above the tab
+ * switch, so a tab keeps its loaded list while another is shown) and cancels with [scope].
  */
 class CallListLoader(
     private val scope: CoroutineScope,
@@ -26,14 +26,21 @@ class CallListLoader(
     private val _state = MutableStateFlow(CallListState())
     val state: StateFlow<CallListState> = _state.asStateFlow()
     private var job: Job? = null
+    private var started = false
+
+    /** The tab was shown: the first time it loads (the phone's copy first), later it refreshes quietly and keeps the pages already loaded. */
+    fun show() {
+        if (!started) start() else refresh(keepLoaded = true)
+    }
 
     /** Shows the phone's last copy at once, then asks the server. */
     fun start() {
+        started = true
         session()?.let { current -> cache.load(current.deviceId)?.let { saved -> update { CallListReducer.saved(it, saved) } } }
         refresh()
     }
 
-    fun refresh() {
+    fun refresh(keepLoaded: Boolean = false) {
         val current = session() ?: return
         val busy = _state.value.load.let { it == ListLoad.INITIAL || it == ListLoad.REFRESHING }
         if (busy) return
@@ -43,7 +50,7 @@ class CallListLoader(
         job = scope.launch {
             when (val result = api.list(current, cursor = null, limit = PAGE_SIZE)) {
                 is HubResult.Ok -> {
-                    update { CallListReducer.refreshed(it, result.value) }
+                    update { if (keepLoaded) CallListReducer.refreshedKeepingLoaded(it, result.value) else CallListReducer.refreshed(it, result.value) }
                     // The next refresh failing must not lose this list, so it is saved at once.
                     cache.save(current.deviceId, result.value.calls)
                 }

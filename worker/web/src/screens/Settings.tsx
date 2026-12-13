@@ -146,8 +146,16 @@ function LineSection() {
             <dl className="kv">
               <dt>Who rings first</dt>
               <dd>{ringWords(s.ringing.mode, assistant)}</dd>
-              <dt>Quiet hours</dt>
-              <dd className="num">{s.ringing.quietStart && s.ringing.quietEnd ? (s.ringing.quietStart === s.ringing.quietEnd ? "Never" : `${s.ringing.quietStart} to ${s.ringing.quietEnd} Pacific`) : "Not set"}</dd>
+              <dt>{s.ringing.ownHours ? "Hours" : "Quiet hours"}</dt>
+              <dd className="num">
+                {s.ringing.ownHours
+                  ? "Set in the Android app"
+                  : s.ringing.quietStart && s.ringing.quietEnd
+                    ? s.ringing.quietStart === s.ringing.quietEnd
+                      ? "Never"
+                      : `${s.ringing.quietStart} to ${s.ringing.quietEnd} Pacific`
+                    : "Not set"}
+              </dd>
               <dt>Do not disturb</dt>
               <dd>{s.ringing.doNotDisturb === null ? "Not set" : s.ringing.doNotDisturb ? "On, nothing rings" : "Off"}</dd>
             </dl>

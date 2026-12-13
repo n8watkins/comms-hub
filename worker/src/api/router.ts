@@ -25,7 +25,10 @@ import { DEFAULT_CONTACT_LIMIT, MAX_CONTACT_LIMIT, getContact, isContactId, list
 import { cleanDeviceName, createDevice, listDevices, revokeDevice } from "./devices";
 import { CALL_FILTERS, DEFAULT_PAGE, decodeCursor, getCallDetail, isCallFilter, listCalls } from "./history";
 import { API_SECURITY_HEADERS, apiError, json, methodNotAllowed, readJsonObject } from "./http";
+import { handleSearch } from "./search";
 import { businessNumber, handleNativeSignIn, NATIVE_SIGN_IN_PATH, type NativeEnv } from "./native";
+import { handleSettings } from "./settings";
+import { handleCounts, handlePushToken } from "./push";
 import { callingConfigured, readStatus, type StatusEnv } from "./status";
 import type { JWTVerifyGetKey } from "jose";
 
@@ -328,6 +331,8 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return request.method === "GET" ? json(200, { status: await readStatus(env) }) : methodNotAllowed("GET");
       case "calls":
         return await handleCalls(request, env, deps, rest);
+      case "search":
+        return rest.length > 0 ? notFound() : await handleSearch(request, env.DB);
       case "blocked":
         return await handleBlocked(request, env, rest);
       case "voicemail-list":
@@ -336,10 +341,16 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return await handleContacts(request, env, rest);
       case "bookings":
         return await handleBookings(request, env, deps, rest);
+      case "settings":
+        return await handleSettings(request, env, deps.log, rest);
       case "devices":
         return await handleDevices(request, env, caller, rest);
       case "app":
         return await handleAppBuilds(request, env, rest);
+      case "push":
+        return await handlePushToken(request, env.DB, caller, rest);
+      case "counts":
+        return await handleCounts(request, env.DB, rest);
       case "calling":
         if (rest.length === 1 && rest[0] === "outgoing") {
           return request.method === "GET" ? await handleOutgoingResult(url, env.DB) : methodNotAllowed("GET");

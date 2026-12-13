@@ -10,7 +10,6 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
-import dev.n8builds.commshub.data.AppSession
 import dev.n8builds.commshub.data.AudioStatus
 import dev.n8builds.commshub.data.CallItem
 import dev.n8builds.commshub.data.CallKind
@@ -35,9 +34,6 @@ import dev.n8builds.commshub.ui.meetings.MeetingsScreen
 import dev.n8builds.commshub.ui.messages.MessageFilter
 import dev.n8builds.commshub.ui.messages.MessagesScreen
 import dev.n8builds.commshub.ui.meetings.MeetingsState
-import dev.n8builds.commshub.system.Fix
-import dev.n8builds.commshub.system.Requirement
-import dev.n8builds.commshub.system.RequirementState
 import dev.n8builds.commshub.ui.contacts.ContactListScreen
 import dev.n8builds.commshub.ui.contacts.ContactListState
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
@@ -50,8 +46,6 @@ import dev.n8builds.commshub.ui.home.CallsHeader
 import dev.n8builds.commshub.ui.home.HomeStatus
 import dev.n8builds.commshub.ui.home.ReadyVia
 import dev.n8builds.commshub.ui.keypad.KeypadScreen
-import dev.n8builds.commshub.ui.call.PreviewRingingSettingsRows
-import dev.n8builds.commshub.ui.setup.SetupScreen
 import dev.n8builds.commshub.ui.shell.MainTab
 import dev.n8builds.commshub.ui.shell.TabChrome
 import dev.n8builds.commshub.ui.theme.CommsHubTheme
@@ -265,36 +259,7 @@ class ScreenshotTest {
 
     @Test fun contactsLargeFont() = shot("contacts-dark-font1.3", fontScale = 1.3f) { Contacts() }
 
-    @Composable
-    private fun Setup() {
-        SetupScreen(
-            requirements = listOf(
-                RequirementState(Requirement.NOTIFICATIONS, true, false, Fix.Permission("p")),
-                RequirementState(Requirement.MICROPHONE, true, false, Fix.Permission("p")),
-                RequirementState(Requirement.FULL_SCREEN, false, false, Fix.Permission("p")),
-                RequirementState(Requirement.BLUETOOTH, false, true, Fix.Permission("p")),
-                RequirementState(Requirement.BATTERY, false, false, Fix.Permission("p")),
-            ),
-            pushConfigured = true,
-            stayConnected = true,
-            onStayConnectedChange = {},
-            account = AppSession("t", "d", "alex@example.com", business),
-            onFix = {},
-            onSignOut = {},
-            onBack = {},
-            versionText = "Version 0.1.4 (5)",
-            ringingRows = { PreviewRingingSettingsRows(ringtone = "Default (Example Tone)") },
-        )
-    }
-
-    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
-    @Test fun setup() = shot("setup-dark") { Setup() }
-
-    @Config(qualifiers = "w360dp-h1900dp-xxhdpi")
-    @Test fun setupLargeFont() = shot("setup-dark-font1.3", fontScale = 1.3f) { Setup() }
-
-    @Config(qualifiers = "w360dp-h1500dp-xxhdpi")
-    @Test fun setupLight() = shot("setup-light", dark = false) { Setup() }
+    // Settings has its own file: SettingsScreenshotTest.
 
     // Meetings: starts are whole days ahead of the start of today, so the day headings are stable.
     private fun ahead(days: Long, hours: Long, minutes: Long = 0): String {

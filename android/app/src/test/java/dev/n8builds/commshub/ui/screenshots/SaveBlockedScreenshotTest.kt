@@ -17,7 +17,6 @@ import dev.n8builds.commshub.data.CallKind
 import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.ui.block.BlockButton
 import dev.n8builds.commshub.ui.blocked.BlockedNumbersScreen
-import dev.n8builds.commshub.ui.blocked.BlockedNumbersSettingsRow
 import dev.n8builds.commshub.ui.blocked.BlockedNumbersState
 import dev.n8builds.commshub.ui.blocked.BlockedPhase
 import dev.n8builds.commshub.ui.contacts.SaveContactButton
@@ -144,8 +143,4 @@ class SaveBlockedScreenshotTest {
 
     @Test fun blockedUnblockFailedDark() =
         shot("blocked-unblock-failed-dark") { Blocked(loaded.copy(error = HubError.NoNetwork, busy = setOf("+15555550102"))) }
-
-    @Test fun settingsRowDark() = shot("blocked-settings-row-dark", fontScale = 1.3f) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) { BlockedNumbersSettingsRow(onOpen = {}) }
-    }
 }

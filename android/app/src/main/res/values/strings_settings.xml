@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Settings list, its search and its category screens (ui/settings). The rows keep their own strings. -->
+<resources>
+    <string name="settings_hours">Hours</string>
+    <string name="settings_ringing">Ringing</string>
+    <string name="settings_phone_setup">Phone setup</string>
+    <string name="settings_blocked">Blocked numbers</string>
+    <string name="settings_account">Account</string>
+    <string name="settings_about">About</string>
+
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_search_clear">Clear search</string>
+    <string name="settings_search_none">No settings match \"%1$s\"</string>
+    <string name="settings_search_none_body">Try another word, such as ringtone, battery or block.</string>
+
+    <string name="settings_hours_loading">Loading your hours…</string>
+    <string name="settings_hours_failed">Your hours could not be loaded</string>
+    <string name="settings_hours_take_all">The receptionist takes every call</string>
+    <string name="settings_hours_ringing_now">Ringing you now</string>
+    <string name="settings_hours_receptionist_now">The receptionist is answering</string>
+    <string name="settings_hours_week_none">%1$s, no hours set</string>
+    <string name="settings_hours_week_every_day">%1$s, every day %2$s</string>
+    <string name="settings_hours_week_weekdays">%1$s, weekdays %2$s</string>
+    <plurals name="settings_hours_week_days">
+        <item quantity="one">%2$s, hours on %1$d day</item>
+        <item quantity="other">%2$s, hours on %1$d days</item>
+    </plurals>
+
+    <string name="settings_ringing_push_only">%1$s, ringing through push only</string>
+
+    <string name="settings_setup_ready">All set for calls</string>
+    <plurals name="settings_setup_attention">
+        <item quantity="one">1 thing needs attention</item>
+        <item quantity="other">%d things need attention</item>
+    </plurals>
+    <string name="settings_ringtone_body">The sound business calls ring with.</string>
+
+    <string name="settings_blocked_summary">Numbers that never ring this phone</string>
+    <string name="settings_blocked_none">No blocked numbers</string>
+    <plurals name="settings_blocked_count">
+        <item quantity="one">%d number blocked</item>
+        <item quantity="other">%d numbers blocked</item>
+    </plurals>
+
+    <string name="settings_account_signed_in">Signed in</string>
+    <string name="settings_account_google_body">The Google account you signed in with.</string>
+    <string name="settings_caller_id_body">The number people see when you call them.</string>
+
+    <string name="settings_version_title">Version</string>
+    <string name="settings_version_body">Which build of Comms Hub this is, and its updates.</string>
+    <string name="settings_version_value">%1$s (%2$d)</string>
+    <string name="settings_about_summary">Version %1$s</string>
+    <string name="settings_about_update">Version %1$s is ready to install</string>
+
+    <string name="settings_ringing_sound">Sound</string>
+    <string name="settings_ringing_connection">Background connection</string>
+</resources>

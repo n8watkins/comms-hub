@@ -9,11 +9,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.AppGraph
 
-/** Settings, "Blocked numbers": loads the list from the server when it opens. Nothing is kept on the phone. */
+/** The block list's controller, kept by Settings so its list line can show the count. Nothing is kept on the phone. */
 @Composable
-fun BlockedNumbersRoute(graph: AppGraph, onBack: () -> Unit) {
+fun rememberBlockedNumbersController(graph: AppGraph): BlockedNumbersController {
     val scope = rememberCoroutineScope()
-    val controller = remember {
+    return remember {
         BlockedNumbersController(
             scope = scope,
             listApi = graph.blockedNumbersApi,
@@ -22,6 +22,11 @@ fun BlockedNumbersRoute(graph: AppGraph, onBack: () -> Unit) {
             onSessionRevoked = graph::sessionRevokedByServer,
         )
     }
+}
+
+/** Settings, "Blocked numbers": loads the list from the server when it opens. */
+@Composable
+fun BlockedNumbersRoute(controller: BlockedNumbersController, onBack: () -> Unit) {
     LaunchedEffect(controller) { controller.load() }
     BackHandler(onBack = onBack)
     val state by controller.state.collectAsStateWithLifecycle()

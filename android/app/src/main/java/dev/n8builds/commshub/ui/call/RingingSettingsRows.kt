@@ -55,37 +55,46 @@ import dev.n8builds.commshub.ui.theme.LocalCallColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * The ringing rows of Settings: the ringtone, hiding the background connection's notification, and
- * "Test ring". They read and change the app graph themselves, so the Settings screen only places them.
+/*
+ * The ringing rows of Settings: the ringtone, hiding the background connection's notification, and "Test ring".
+ * Each reads and changes the app graph itself, so the Settings screen only places them, one at a time, in its groups.
  */
+
+/** "Ringtone": opens Android's ringtone picker. */
 @Composable
-fun RingingSettingsRows() {
+fun RingtoneSettingRow() = RingtoneRow()
+
+/** "Hide the connected notification": opens the "Background connection" notification category. */
+@Composable
+fun HideConnectionSettingRow() {
     val context = LocalContext.current
     val graph = (context.applicationContext as CommsHubApp).graph
-
-    RingtoneRow()
-
     var hidden by remember { mutableStateOf(graph.notifications.connectionNotificationHidden()) }
     LifecycleResumeEffect(Unit) {
         hidden = graph.notifications.connectionNotificationHidden()
         onPauseOrDispose {}
     }
     HideConnectionRow(hidden = hidden, onOpen = { openSettings(context, graph.notifications.connectionChannelSettings()) })
-
-    TestRingRow()
 }
 
-/**
- * The same three rows drawn from fixed values, with no running app behind them: the screenshot tests and previews use
- * it in the Settings card's `ringingRows` slot. Nothing it shows can be tapped to any effect.
- */
+/** "Test ring". */
 @Composable
-fun PreviewRingingSettingsRows(ringtone: String, connectionHidden: Boolean = false, testRing: TestRingState = TestRingState.Idle) {
-    RingtoneRowContent(title = ringtone, onClick = null)
-    HideConnectionRow(hidden = connectionHidden, onOpen = {})
+fun TestRingSettingRow() = TestRingRow()
+
+/*
+ * The same rows drawn from fixed values, with no running app behind them, for the screenshot tests and previews.
+ * Nothing they show can be tapped to any effect.
+ */
+
+@Composable
+fun PreviewRingtoneSettingRow(ringtone: String) = RingtoneRowContent(title = ringtone, onClick = {})
+
+@Composable
+fun PreviewHideConnectionSettingRow(connectionHidden: Boolean = false) = HideConnectionRow(hidden = connectionHidden, onOpen = {})
+
+@Composable
+fun PreviewTestRingSettingRow(testRing: TestRingState = TestRingState.Idle) =
     TestRingRowContent(state = testRing, busy = false, onStart = {}, onStop = {})
-}
 
 @Composable
 private fun HideConnectionRow(hidden: Boolean, onOpen: () -> Unit) {

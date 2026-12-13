@@ -1,0 +1,158 @@
+package dev.n8builds.commshub.ui.settings
+
+import androidx.annotation.StringRes
+import dev.n8builds.commshub.R
+
+/** The screens one level below the Settings list, in the order the list shows them. */
+enum class SettingsCategory(@param:StringRes val title: Int) {
+    HOURS(R.string.settings_hours),
+    RINGING(R.string.settings_ringing),
+    PHONE_SETUP(R.string.settings_phone_setup),
+    BLOCKED(R.string.settings_blocked),
+    ACCOUNT(R.string.settings_account),
+    ABOUT(R.string.settings_about),
+}
+
+/** Every single setting or status row, so search can find it and a category screen can mark it. */
+enum class SettingKey {
+    HOURS_TAKE_ALL,
+    HOURS_WEEK,
+    RINGTONE,
+    TEST_RING,
+    STAY_CONNECTED,
+    HIDE_CONNECTION,
+    PUSH,
+    NOTIFICATIONS,
+    MICROPHONE,
+    FULL_SCREEN,
+    BLUETOOTH,
+    BATTERY,
+    BLOCKED_NUMBERS,
+    GOOGLE_ACCOUNT,
+    CALLER_ID,
+    SIGN_OUT,
+    VERSION,
+}
+
+/** One searchable setting: what it is called, the line under it, and other words someone might type for it. */
+data class SettingItem(
+    val key: SettingKey,
+    val category: SettingsCategory,
+    @param:StringRes val title: Int,
+    @param:StringRes val body: Int,
+    /** Lower case. Words that are not in the title or the line under it. */
+    val keywords: List<String>,
+)
+
+/**
+ * The list Settings search reads. Each category screen wraps every row in [Setting] with the row's key, and a test
+ * draws each screen and fails when a row's key is missing here, or a key here has no row.
+ */
+object SettingsIndex {
+
+    val items: List<SettingItem> = listOf(
+        SettingItem(
+            SettingKey.HOURS_TAKE_ALL, SettingsCategory.HOURS, R.string.hours_take_all_title, R.string.hours_take_all_body,
+            listOf("receptionist", "assistant", "answer", "away", "vacation", "pause", "do not disturb", "quiet"),
+        ),
+        SettingItem(
+            SettingKey.HOURS_WEEK, SettingsCategory.HOURS, R.string.hours_week_title, R.string.hours_week_body,
+            listOf("hours", "schedule", "business hours", "weekdays", "weekend", "quiet hours", "time", "ring times", "copy monday"),
+        ),
+        SettingItem(
+            SettingKey.RINGTONE, SettingsCategory.RINGING, R.string.ringtone_title, R.string.settings_ringtone_body,
+            listOf("sound", "tone", "ring", "music", "audio", "alert"),
+        ),
+        SettingItem(
+            SettingKey.TEST_RING, SettingsCategory.RINGING, R.string.test_ring_title, R.string.test_ring_body,
+            listOf("try", "check", "sound", "vibrate", "lock screen"),
+        ),
+        SettingItem(
+            SettingKey.STAY_CONNECTED, SettingsCategory.RINGING, R.string.setup_stay_connected_title, R.string.setup_stay_connected_body,
+            listOf("background", "connection", "always on", "online", "push"),
+        ),
+        SettingItem(
+            SettingKey.HIDE_CONNECTION, SettingsCategory.RINGING, R.string.hide_connection_title, R.string.hide_connection_body,
+            listOf("notification", "notice", "status bar", "persistent", "hide"),
+        ),
+        SettingItem(
+            SettingKey.PUSH, SettingsCategory.PHONE_SETUP, R.string.setup_push_title, R.string.setup_push_body,
+            listOf("push", "firebase", "wake", "closed"),
+        ),
+        SettingItem(
+            SettingKey.NOTIFICATIONS, SettingsCategory.PHONE_SETUP, R.string.setup_notifications_title, R.string.setup_notifications_body,
+            listOf("permission", "allow", "alerts"),
+        ),
+        SettingItem(
+            SettingKey.MICROPHONE, SettingsCategory.PHONE_SETUP, R.string.setup_microphone_title, R.string.setup_microphone_body,
+            listOf("mic", "permission", "allow", "voice", "audio"),
+        ),
+        SettingItem(
+            SettingKey.FULL_SCREEN, SettingsCategory.PHONE_SETUP, R.string.setup_full_screen_title, R.string.setup_full_screen_body,
+            listOf("lock screen", "incoming", "pop-up", "banner", "permission"),
+        ),
+        SettingItem(
+            SettingKey.BLUETOOTH, SettingsCategory.PHONE_SETUP, R.string.setup_bluetooth_title, R.string.setup_bluetooth_body,
+            listOf("headset", "headphones", "earbuds", "car", "permission"),
+        ),
+        SettingItem(
+            SettingKey.BATTERY, SettingsCategory.PHONE_SETUP, R.string.setup_battery_title, R.string.setup_battery_body,
+            listOf("power", "optimization", "doze", "background", "restriction"),
+        ),
+        SettingItem(
+            SettingKey.BLOCKED_NUMBERS, SettingsCategory.BLOCKED, R.string.blocked_row_title, R.string.blocked_row_body,
+            listOf("block", "spam", "unblock", "ban"),
+        ),
+        SettingItem(
+            SettingKey.GOOGLE_ACCOUNT, SettingsCategory.ACCOUNT, R.string.setup_account_google, R.string.settings_account_google_body,
+            listOf("email", "login", "signed in"),
+        ),
+        SettingItem(
+            SettingKey.CALLER_ID, SettingsCategory.ACCOUNT, R.string.setup_account_caller_id, R.string.settings_caller_id_body,
+            listOf("business number", "phone number", "my number"),
+        ),
+        SettingItem(
+            SettingKey.SIGN_OUT, SettingsCategory.ACCOUNT, R.string.setup_sign_out, R.string.setup_sign_out_body,
+            listOf("log out", "logout", "sign off", "account"),
+        ),
+        SettingItem(
+            SettingKey.VERSION, SettingsCategory.ABOUT, R.string.settings_version_title, R.string.settings_version_body,
+            listOf("update", "upgrade", "build", "release", "about"),
+        ),
+    )
+
+    fun of(category: SettingsCategory): List<SettingItem> = items.filter { it.category == category }
+
+    fun item(key: SettingKey): SettingItem = items.first { it.key == key }
+
+    /**
+     * The settings matching [query]: every word typed must appear in the title, the line under it, the category's name
+     * or the keywords, ignoring case. Titles that start with the query come first, then titles containing it, then the
+     * rest, each in the order of the list. [text] reads a string resource; [shown] leaves out rows this phone does not
+     * have (Full-screen calls before Android 14, for example). A blank query matches nothing.
+     */
+    fun search(query: String, text: (Int) -> String, shown: (SettingKey) -> Boolean = { true }): List<SettingItem> {
+        val words = normalize(query).split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        val phrase = words.joinToString(" ")
+        return items
+            .filter { shown(it.key) }
+            .mapNotNull { item ->
+                val title = normalize(text(item.title))
+                val haystack = (listOf(title, text(item.body), text(item.category.title)) + item.keywords)
+                    .joinToString(" | ") { normalize(it) }
+                if (words.all { haystack.contains(it) }) item to rank(title, phrase) else null
+            }
+            .sortedBy { it.second }
+            .map { it.first }
+    }
+
+    private fun rank(title: String, phrase: String): Int = when {
+        title.startsWith(phrase) -> 0
+        title.contains(phrase) -> 1
+        else -> 2
+    }
+
+    private fun normalize(text: String): String =
+        text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+}

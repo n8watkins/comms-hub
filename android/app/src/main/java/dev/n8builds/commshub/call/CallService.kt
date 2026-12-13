@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -37,22 +38,29 @@ class CallService : Service() {
     private var shownId: Int? = null
     private var hasMicrophoneType = false
 
+    /** The surface the ringing notification was last posted for, to alert again only on a change. */
+    private var renderedSurface: IncomingSurface? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_INCOMING_PUSH) {
             readPush(intent)?.let(graph.callController::onIncomingPush)
         }
         // Android requires startForeground() promptly after startForegroundService(),
         // whatever the outcome, so render now, before anything else can fail.
-        render(graph.callController.state.value)
+        val controller = graph.callController
+        render(controller.state.value, controller.incomingSurface.value)
         if (!observing) {
             observing = true
-            scope.launch { graph.callController.state.collect(::render) }
+            scope.launch { combine(controller.state, controller.incomingSurface, ::Pair).collect { (call, surface) -> render(call, surface) } }
         }
         return START_NOT_STICKY
     }
 
-    private fun render(call: CallSession?) {
+    /** [surface]: where a ringing incoming call shows ([IncomingSurfaces]); it decides the notification's form. */
+    private fun render(call: CallSession?, surface: IncomingSurface?) {
         val notifications = graph.notifications
+        val previousSurface = renderedSurface
+        renderedSurface = surface.takeIf { call?.isRinging == true }
         when {
             call == null || call.isEnded -> {
                 if (shownId == null) {
@@ -66,7 +74,8 @@ class CallService : Service() {
                 stopSelf()
             }
             call.isRinging -> {
-                goForeground(CallNotifications.ID_INCOMING, notifications.incoming(call), withMicrophone = false)
+                val alertAgain = surface != null && IncomingSurfaces.alertsAgain(previousSurface, surface)
+                goForeground(CallNotifications.ID_INCOMING, notifications.incoming(call, surface, alertAgain), withMicrophone = false)
             }
             else -> {
                 goForeground(CallNotifications.ID_ONGOING, notifications.ongoing(call), withMicrophone = true)

@@ -107,6 +107,18 @@ class CallActivity : ComponentActivity() {
         }
     }
 
+    // While this screen shows, the ringing notification stays quiet (no banner over it); when the owner
+    // leaves it while the call still rings, the banner comes back with its Answer (IncomingSurfaces).
+    override fun onStart() {
+        super.onStart()
+        controller.onCallScreenVisible(true)
+    }
+
+    override fun onStop() {
+        controller.onCallScreenVisible(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleAnswerExtra(intent)

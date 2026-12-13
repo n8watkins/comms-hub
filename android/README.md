@@ -142,6 +142,7 @@ The app rings by itself, like the system phone app, instead of leaving the sound
 - The ringtone plays through Android's `Ringtone` with ringtone audio attributes, so the ring volume applies; the vibration uses the ringtone vibration usage, so the phone's ring vibration strength applies.
 - Neither takes audio focus or changes the audio mode, and both end with the process, since the player and the vibration belong to it.
 - The incoming-call notification (channel `incoming_calls_v2`, "Incoming calls") is silent and does not vibrate; it only shows the call and opens the full-screen call screen.
+  So where the call shows (below) never changes whether it rings.
   The old channel `incoming_calls_v1`, which carried the ringtone, is deleted at start, because a channel's sound cannot change once it exists.
 
 Why: on the owner's phone, calls only vibrated, with the ringer on.
@@ -161,8 +162,46 @@ The ringtone choice: Settings, "Ringtone", opens Android's ringtone picker (ring
 The choice is kept in the plain settings file (`data/RingtoneSetting.kt`); "Default" follows the phone's own default ringtone when that changes.
 If the chosen sound can no longer be opened (deleted, or its app removed), the phone's default plays and Settings shows the default.
 
-"Test ring" in Settings counts down five seconds, so the phone can be locked first, then rings for eight seconds exactly as a call does (the ringtone, the vibration and the incoming notification with its full-screen call screen), with "Test caller".
+"Test ring" in Settings counts down five seconds, so the phone can be locked first, then rings for eight seconds exactly as a call does (the ringtone, the vibration and the incoming call on the one surface below), with "Test caller".
 It never touches Telnyx or Telecom and places no call; Answer, Decline and Stop end it, and a real call takes over at once.
+
+### One Answer on screen: where a ringing call shows
+
+A ringing call shows on exactly one surface, like the system phone app (`call/IncomingSurface.kt`, `IncomingSurfaces.choose`):
+
+| The phone when the call arrives | What shows |
+|---|---|
+| Comms Hub on screen, unlocked | The call screen only; the notification is posted quietly (no banner over the call screen). |
+| Unlocked, in another app or on the home screen | The heads-up banner only, with Answer and Decline; no screen takeover. |
+| Locked or screen off | The full-screen call screen, through the notification's full-screen intent. |
+
+- Leaving the call screen while it still rings (Home, Back, another app) brings the banner back once, so Answer is always one tap away; the call stays in the shade and the status bar as well.
+- The power button on the call screen does not bring anything back: the call screen is still on top and shows again when the screen comes on.
+- Without the full-screen permission ("Full screen notifications" off), a locked phone gets a lasting banner instead, also on the lock screen.
+- When nothing can show the call (the "Incoming calls" category is switched off, or before Android 13 the app's notifications are off) and the app is not on screen, the call is turned away at once, so it reaches the receptionist instead of ringing with no Answer.
+  This applies to pushed calls and socket invites alike.
+- On Android 13+ the call notification needs no notification permission, because the app manages its own calls through Telecom; on an Android 16 emulator it showed with the permission revoked.
+- Outgoing calls and a second call that is turned away while one is up never get a surface.
+- `IncomingSurfaceTracker` keeps the choice current while the call rings, `CallService` posts the notification in the chosen form (quiet with `setSilent`, or alerting with the full-screen intent), and `CallActivity` reports when it shows or hides.
+- The app opens its call screen itself only when one of its screens is visible (counted from activity starts and stops in `AndroidSurfaceConditions`).
+
+Why: on the owner's Samsung (version 0.1.10) a call arriving while he used another app showed the banner and the full call screen at the same time.
+The cause, checked in the code and on an emulator: every socket invite started the call screen directly, besides the notification, with a comment saying it was for "the app is on screen", which nothing checked.
+On stock Android 16 the emulator blocks that start from the background ("Background activity launch blocked"), so only the banner showed there; with the app on screen it showed the call screen with the banner over it.
+On the Samsung the start went through, so both showed.
+
+Sources:
+
+- [Full-screen intent (`Notification.Builder.setFullScreenIntent`)](https://developer.android.com/reference/android/app/Notification.Builder#setFullScreenIntent(android.app.PendingIntent,%20boolean)): from Android 13 "the system UI will display a heads up notification, instead of launching this intent, while the user is using the device", and without `USE_FULL_SCREEN_INTENT` it is a banner even when locked.
+- [Heads-up notifications](https://developer.android.com/develop/ui/compose/notifications): a high-importance channel triggers them, and they appear only while the device is unlocked.
+- [`NotificationCompat.Builder.setSilent`](https://developer.android.com/reference/androidx/core/app/NotificationCompat.Builder#setSilent(boolean)): silences that post and "prevents the notification from peeking on screen", whatever the channel's importance.
+- [Background activity starts](https://developer.android.com/guide/components/activities/background-starts): a foreground service is not an exemption; a visible window and a notification tap are.
+- [Notification permission, Exemptions](https://developer.android.com/develop/ui/views/notifications/notification-permission): a self-managed calling app needs no `POST_NOTIFICATIONS` for `CallStyle` notifications.
+
+Checking it on an emulator without the live server: debug builds have `DebugIncomingCallReceiver` (`app/src/debug`), which rings a made-up call as if its invite had come over the socket.
+`adb shell am broadcast -n dev.n8builds.commshub/.call.DebugIncomingCallReceiver --es name Caller --es number +15555550123`
+Only adb can send it (it is guarded by `android.permission.DUMP`); Decline ends the made-up call, and Answer cannot connect because no Telnyx call exists.
+"Test ring" follows the same table when it starts ringing, but leaving its call screen does not bring a banner back.
 
 ### The full-screen call screen on a locked phone
 
@@ -324,7 +363,7 @@ One Gradle module, `app`, package `dev.n8builds.commshub`:
 | `AppGraph`, `CommsHubApp` | The objects for the whole process and the connection policy (below). No DI framework: the graph is small and explicit. |
 | `telnyx` | `TelnyxSession` wraps the one `TelnyxClient`: connect, status for the status line, call events, and decline-from-push. `RegistrationStatus` and `TelnyxErrors` turn SDK errors into plain sentences. The home status line is `HomeStatusResolver` (ui/home): "ready" means the phone will ring (by push, or over the background connection while it is logged in), not that the socket is up. |
 | `connection` | `StayConnectedService` (the quiet foreground service that keeps the app running so the socket stays up while the app is closed), `StartAtBootReceiver` (starts it after a restart or an update), and `ConnectionPolicy.kt` (when the service runs and the socket is wanted, the retry backoff, the token refresh timing). |
-| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `IncomingPushRouting` (the duplicate-call guard), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing, missed-call and background-connection notifications), `CallActionReceiver` (Decline and Hang up from the notification), `RingingController` and `RingPolicy` (the app's ringer), `AndroidRinger.kt` (the ringtone, vibration, ringer settings and audio mode on the phone), `TestRing` (Settings, "Test ring"). |
+| `call` | `CallController` (the one place that decides what happens to a call), `CallState.kt` (the call as data plus `CallReducer`), `IncomingPushRouting` (the duplicate-call guard), `CallService` (phone-call foreground service), `CallNotifications` (ringing, ongoing, missed-call and background-connection notifications), `CallActionReceiver` (Decline and Hang up from the notification), `IncomingSurface.kt`, `IncomingSurfaceTracker` and `AndroidSurfaceConditions` (where a ringing call shows), `RingingController` and `RingPolicy` (the app's ringer), `AndroidRinger.kt` (the ringtone, vibration, ringer settings and audio mode on the phone), `TestRing` (Settings, "Test ring"). |
 | `push` | `CommsHubMessagingService` (FCM), `PushMessageParser`, `FirebasePushTokens`. |
 | `auth` | `GoogleSignIn` (Credential Manager) and `SignInProblem` (what the sign-in screen explains). |
 | `hub` | `HubApi` and `HttpHubApi` (the Worker's sign-in, calling token, session and sign-out routes) and `CallingTokens` (Telnyx login tokens, cached until shortly before expiry). |
@@ -636,6 +675,12 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Silent mode and vibrate mode: no ringtone, vibration only in vibrate mode; Do Not Disturb stays quiet unless it lets calls from anyone through.
 - [ ] Settings, Ringtone: pick another ringtone, then Test ring: the new one plays; pick "Default": the phone's ringtone plays.
 - [ ] Settings, Test ring, lock the phone during the countdown: the call screen fills the locked screen with "Test caller", rings and vibrates, and stops after a few seconds or on Decline.
+- [ ] One Answer on screen, Comms Hub open: call the business number; the call screen opens with no banner over it, and it rings.
+- [ ] One Answer on screen, phone unlocked in another app (or on the home screen): call; only the banner shows (no call screen takes over), and it rings; Answer on the banner answers.
+- [ ] One Answer on screen, phone locked: call; the call screen fills the locked screen with no banner, and it rings.
+- [ ] While it rings on the call screen, press Home: the banner comes back with Answer; tap the banner: the call screen returns without a banner.
+- [ ] While it rings on the call screen, press the power button: the screen stays off until pressed again (it keeps ringing), then the call screen is back.
+- [ ] Settings, Test ring, stay in Settings: the call screen opens with no banner; again, then go to the home screen during the countdown: only the banner.
 - [ ] After a call has ended, another app's notification plays its normal sound (the phone is not left "in a call").
 - [ ] Settings, Hide the connected notification: switch off "Background connection": the notice is gone, the status line still says connected in the background, and a call still rings at once.
 - [ ] Decline from the notification while locked: ringing stops at once and the caller reaches the receptionist right away.

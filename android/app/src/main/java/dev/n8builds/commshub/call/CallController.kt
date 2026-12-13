@@ -1,7 +1,6 @@
 package dev.n8builds.commshub.call
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.telecom.DisconnectCause
 import android.util.Log
@@ -18,7 +17,6 @@ import dev.n8builds.commshub.push.PushMessage
 import dev.n8builds.commshub.telnyx.RegistrationStatus
 import dev.n8builds.commshub.telnyx.SessionEvent
 import dev.n8builds.commshub.telnyx.TelnyxSession
-import dev.n8builds.commshub.ui.call.CallActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -54,6 +52,8 @@ class CallController(
     private val sessionStore: SessionStore,
     private val logins: LoginSource,
     private val notifications: CallNotifications,
+    /** Reads whether the app is on screen, the lock screen and the permissions, for [IncomingSurfaces]. */
+    private val surfaceConditions: AndroidSurfaceConditions,
     /**
      * True while the background connection service keeps the app running. A socket invite can
      * then ring with a plain full-screen notification when Android refuses a second foreground
@@ -74,6 +74,15 @@ class CallController(
 ) {
     private val _state = MutableStateFlow<CallSession?>(null)
     val state: StateFlow<CallSession?> = _state.asStateFlow()
+
+    private val surfaces = IncomingSurfaceTracker(surfaceConditions::read)
+
+    /**
+     * Where the ringing incoming call shows ([IncomingSurfaces]); null when no incoming call rings.
+     * [CallService] renders the notification from it, and the call screen reports itself through
+     * [onCallScreenVisible].
+     */
+    val incomingSurface: StateFlow<IncomingSurface?> = surfaces.surface
 
     /** Actions to run inside the Telecom call scope; null when no call is registered. */
     private var telecomActions: Channel<TelecomAction>? = null
@@ -121,6 +130,7 @@ class CallController(
         clearJob?.cancel()
         answerWhenInviteArrives = false
         val localId = UUID.randomUUID().toString()
+        val surface = surfaces.onRingingStarted(localId)
         // Replaces an ended call still on screen in one step, so the call service never sees
         // "no call" in between and stops itself while this one starts ringing.
         _state.value = CallReducer.reduce(
@@ -133,6 +143,15 @@ class CallController(
                 callerNumber = callerNumber,
             ),
         )
+        surfaces.onCall(_state.value)
+        if (surface == IncomingSurface.NONE) {
+            // Nothing could show it (the "Incoming calls" notifications are off and the app is not on
+            // screen): turn it away so it reaches the receptionist instead of ringing with no Answer.
+            Log.w(TAG, "No way to show the pushed call; declining it")
+            decline()
+            return
+        }
+        if (surface == IncomingSurface.CALL_SCREEN) openCallScreen()
         when (IncomingPushRouting.connectFor(session.status.value)) {
             PushConnect.CONNECT_WITH_METADATA -> session.connect(pushMetadata = push.metadataJson)
             PushConnect.WAIT_FOR_INVITE -> scope.launch {
@@ -192,6 +211,7 @@ class CallController(
         clearJob?.cancel()
         explainJob?.cancel()
         _state.value = null
+        surfaces.onCall(null)
         val telnyxId = try {
             session.placeCall(number)
         } catch (e: IllegalStateException) {
@@ -284,6 +304,15 @@ class CallController(
 
     // region Telnyx
 
+    /**
+     * Debug builds only (`DebugIncomingCallReceiver` in `app/src/debug`): rings as if an invite had
+     * come over the socket, with no Telnyx call behind it, so the incoming-call screens can be tried on
+     * an emulator without the live server. Answering such a call cannot connect.
+     */
+    internal fun simulateSocketInvite(callerName: String?, callerNumber: String?) {
+        onSessionEvent(SessionEvent.Invite(UUID.randomUUID(), callerName, callerNumber))
+    }
+
     private fun onSessionEvent(event: SessionEvent) {
         val call = _state.value
         when (event) {
@@ -324,41 +353,31 @@ class CallController(
                 // The app is open and connected, so the invite came straight over the socket.
                 clearJob?.cancel()
                 _state.value = null
+                surfaces.onCall(null)
                 answerWhenInviteArrives = false
+                val localId = UUID.randomUUID().toString()
+                // Chosen before the call is in the state, so the call service's first notification
+                // already has the right form.
+                val surface = surfaces.onRingingStarted(localId)
                 reduce(
                     CallEvent.IncomingInvite(
-                        localId = UUID.randomUUID().toString(),
+                        localId = localId,
                         telnyxCallId = callId,
                         callerName = event.callerName,
                         callerNumber = event.callerNumber?.let { PhoneNumbers.toE164(it) ?: it },
                     ),
                 )
-                if (!CallService.start(context)) {
-                    val ringing = _state.value
-                    if (backgroundConnectionRunning() && ringing != null && notifications.canNotify()) {
-                        // The background connection keeps the app alive, so ring with the same
-                        // notification the call service would show. Answering opens the call
-                        // screen, and from there the call service can start.
-                        Log.i(TAG, "Ringing a socket invite without the call service")
-                        notifications.update(CallNotifications.ID_INCOMING, notifications.incoming(ringing))
-                    } else {
-                        // Android did not let the app ring from the background: reject so the
-                        // call falls back to the receptionist at once instead of ringing nowhere.
-                        endTelnyx(callId)
-                        reduce(CallEvent.Ended(EndReason.FAILED, clock(), callId))
-                        return
-                    }
+                if (surface == IncomingSurface.NONE || !CallService.start(context) && !ringsWithoutService(surface)) {
+                    // Nothing can show the call, or Android did not let the app ring from the background:
+                    // reject so the call falls back to the receptionist at once instead of ringing nowhere.
+                    endTelnyx(callId)
+                    reduce(CallEvent.Ended(EndReason.FAILED, clock(), callId))
+                    return
                 }
                 registerWithTelecom()
-                // The app is on screen, where Android shows only a heads-up notification:
-                // open the call screen directly, like the system phone app does.
-                try {
-                    context.startActivity(
-                        Intent(context, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "Could not open the call screen", e)
-                }
+                // Only while the app is on screen: elsewhere the notification is the one surface
+                // (a banner while the phone is in use, the full-screen intent while it is locked).
+                if (surface == IncomingSurface.CALL_SCREEN) openCallScreen()
             }
             call.isWaitingForInvite -> {
                 reduce(
@@ -384,6 +403,28 @@ class CallController(
             }
         }
     }
+
+    /**
+     * The call service could not start for a socket invite. With the background connection keeping the
+     * app alive, ring with the same notification the call service would show; answering opens the call
+     * screen, and from there the call service can start. With the call screen as the surface (the app is
+     * on screen) the screen alone is enough. Returns false when the call cannot ring.
+     */
+    private fun ringsWithoutService(surface: IncomingSurface): Boolean {
+        if (surface == IncomingSurface.CALL_SCREEN) return true
+        val ringing = _state.value ?: return false
+        if (!backgroundConnectionRunning() || !notifications.canNotify()) return false
+        Log.i(TAG, "Ringing a socket invite without the call service")
+        notifications.update(CallNotifications.ID_INCOMING, notifications.incoming(ringing, surface))
+        return true
+    }
+
+    private fun openCallScreen() {
+        if (!surfaceConditions.openCallScreen()) surfaces.onCallScreenNotOpened()
+    }
+
+    /** The call screen started (true) or stopped (false); see [IncomingSurfaceTracker.onCallScreenVisible]. */
+    fun onCallScreenVisible(visible: Boolean) = surfaces.onCallScreenVisible(visible)
 
     private fun onTelnyxCallState(state: CallState) {
         when (state) {
@@ -567,6 +608,7 @@ class CallController(
         val after = CallReducer.reduce(before, event)
         if (after == before) return
         _state.value = after
+        surfaces.onCall(after)
         if (after != null && after.isEnded && before?.isEnded != true) onEnded(after)
     }
 

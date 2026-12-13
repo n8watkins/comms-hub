@@ -171,8 +171,12 @@ const FILTER_SQL: Record<CallFilter, string> = {
   missed: "c.route = 'voicemail'",
   voicemail: "c.route = 'voicemail' AND r.call_session_id IS NOT NULL",
   assistant: "c.route = 'assistant'",
-  // The Android app's Messages inbox: calls the receptionist handled, and voicemails that were recorded.
-  messages: "(c.route = 'assistant' OR (c.route = 'voicemail' AND r.call_session_id IS NOT NULL))",
+  // The Android app's Messages inbox: receptionist calls where the caller said something (a stored
+  // transcript line with the "user" role; the primary key (call_session_id, seq) makes it an index
+  // lookup), and voicemails that were recorded.
+  messages: `((c.route = 'assistant' AND EXISTS (SELECT 1 FROM transcript_messages tm
+                                                  WHERE tm.call_session_id = c.call_session_id AND tm.role = 'user'))
+              OR (c.route = 'voicemail' AND r.call_session_id IS NOT NULL))`,
   human: "c.route = 'human'",
   blocked: "c.route = 'blocked'",
   flagged: `EXISTS (SELECT 1 FROM insights fi JOIN insight_flags ff ON ff.conversation_id = fi.conversation_id

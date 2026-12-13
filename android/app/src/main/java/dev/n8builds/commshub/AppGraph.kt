@@ -12,9 +12,13 @@ import dev.n8builds.commshub.auth.GoogleSignInResult
 import dev.n8builds.commshub.auth.SignInProblem
 import dev.n8builds.commshub.call.AndroidRingEnvironment
 import dev.n8builds.commshub.call.AndroidRingOutputs
+import dev.n8builds.commshub.call.AndroidSurfaceConditions
 import dev.n8builds.commshub.call.AppAudioMode
 import dev.n8builds.commshub.call.CallController
 import dev.n8builds.commshub.call.CallNotifications
+import dev.n8builds.commshub.call.CallScreenState
+import dev.n8builds.commshub.call.IncomingSurface
+import dev.n8builds.commshub.call.IncomingSurfaces
 import dev.n8builds.commshub.call.RingingController
 import dev.n8builds.commshub.call.RingtoneChoice
 import dev.n8builds.commshub.call.TestRing
@@ -229,6 +233,9 @@ class AppGraph(private val context: Context) {
     private val ringEnvironment = AndroidRingEnvironment(context)
     val ringing = RingingController(AndroidRingOutputs(context, ringtones), ringEnvironment::decide, scope)
 
+    /** Whether the app is on screen, the lock screen and the permissions: where a ringing call shows. */
+    private val surfaceConditions = AndroidSurfaceConditions(context, notifications)
+
     val callController = CallController(
         context = context,
         scope = scope,
@@ -237,6 +244,7 @@ class AppGraph(private val context: Context) {
         sessionStore = sessionStore,
         logins = callingTokens,
         notifications = notifications,
+        surfaceConditions = surfaceConditions,
         backgroundConnectionRunning = { backgroundConnection.value },
         outgoingResults = { number, since ->
             sessionStore.load()?.let { current -> (api.outgoingResult(current, number, since) as? HubResult.Ok)?.value }
@@ -248,7 +256,13 @@ class AppGraph(private val context: Context) {
     val testRing = TestRing(
         scope = scope,
         ringing = ringing,
-        showNotification = { call -> notifications.update(CallNotifications.ID_TEST_RING, notifications.incoming(call)) },
+        // The same one-surface rule as a real call: the call screen when the app is on screen, otherwise
+        // the banner (phone in use) or the full-screen call screen (locked).
+        showNotification = { call ->
+            val surface = IncomingSurfaces.choose(CallScreenState.NOT_OPENED, surfaceConditions.read())
+            notifications.update(CallNotifications.ID_TEST_RING, notifications.incoming(call, surface))
+            if (surface == IncomingSurface.CALL_SCREEN) surfaceConditions.openCallScreen()
+        },
         hideNotification = { notifications.cancel(CallNotifications.ID_TEST_RING) },
         callInProgress = { callController.state.value != null },
         callerName = context.getString(R.string.test_ring_caller),

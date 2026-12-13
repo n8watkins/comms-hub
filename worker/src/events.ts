@@ -124,6 +124,8 @@ export interface EventDeps {
   transcription?: { speechToText: SpeechToText; waitMs?: number } | null;
   /** The clock, for quiet hours. Defaults to the real time. */
   now?: () => Date;
+  /** Phone notifications (push/notify.ts): tells the owner's phone about a saved voicemail. Never throws. */
+  notifyVoicemail?: (callId: string, recordingSecs: number | null) => Promise<void>;
   /** Runs work after the event has been answered (`ctx.waitUntil`). It must never throw. */
   background: (work: Promise<unknown>) => void;
   log: (event: string, data?: Record<string, unknown>) => void;
@@ -509,6 +511,7 @@ async function onRecordingSaved(deps: EventDeps, event: CallEvent, sessionId: st
           transcript,
         ),
       );
+      if (deps.notifyVoicemail) deps.background(deps.notifyVoicemail(sessionId, recordingSecs));
     }
   }
 }

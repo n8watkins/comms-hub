@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.n8builds.commshub.AppGraph
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.CallItem
+import dev.n8builds.commshub.notify.OpenTarget
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
 import dev.n8builds.commshub.ui.history.CallDetailRoute
@@ -66,6 +67,13 @@ fun MessagesRoute(graph: AppGraph, chrome: TabChrome, loader: CallListLoader, li
     var searching by rememberSaveable { mutableStateOf(false) }
     // The loader and the scroll position belong to the main screen; showing the tab again refreshes quietly.
     LaunchedEffect(loader) { loader.show() }
+    // A tapped message notification opens that message.
+    val opening by graph.notificationOpens.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(opening) {
+        val target = opening as? OpenTarget.Message ?: return@LaunchedEffect
+        openId = target.callId
+        graph.notificationOpens.consume(target)
+    }
 
     // On the list itself Back is the tab shell's; only an open message is closed here.
     BackHandler(enabled = openId != null) { openId = null }

@@ -22,7 +22,10 @@ describe("GET /health/deep", () => {
     expect(Object.keys(body.checks)).toEqual(
       expect.arrayContaining(["d1", "migrations", "email_binding", "limits_config", "TELNYX_API_KEY", "TELNYX_PUBLIC_KEY", "ASSISTANT_ID", "EMAIL_TO", "EMAIL_FROM", "LINK_SECRET", "HEALTH_TOKEN"]),
     );
-    expect(Object.values(body.checks).every((v) => v === true)).toBe(true);
+    // Every check passes except the optional phone notifications, which are not set up in the test env.
+    const { push_config: pushConfig, ...rest } = body.checks;
+    expect(pushConfig).toBe(false);
+    expect(Object.values(rest).every((v) => v === true)).toBe(true);
     for (const secret of ["test-api-key", "assistant-test-0000", "owner@example.test", TEST_HEALTH_TOKEN]) expect(text).not.toContain(secret);
   });
 

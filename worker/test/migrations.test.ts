@@ -31,6 +31,7 @@ const NAMES = [
   "0014_db_backups.sql",
   "0015_balance_checks.sql",
   "0016_owner_settings.sql",
+  "0017_push_notifications.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -86,7 +87,7 @@ beforeEach(async () => {
 });
 
 describe("migrations", () => {
-  it("are exactly 0001 to 0016, in order, with no gap", () => {
+  it("are exactly 0001 to 0017, in order, with no gap", () => {
     expect(migrations.map((m) => m.name)).toEqual(NAMES);
   });
 
@@ -115,6 +116,7 @@ describe("migrations", () => {
         "limit_alerts",
         "oauth_states",
         "owner_settings",
+        "push_sends",
         "transcript_messages",
         "voicemail_numbers",
       ].sort(),
@@ -128,6 +130,8 @@ describe("migrations", () => {
     expect(await columns("calls")).toEqual(expect.arrayContaining(["voicemail_transcript", "voicemail_transcript_status", "voicemail_transcript_at"]));
     expect(await indexes("calls")).toEqual(["calls_control_id", "calls_conversation_id", "calls_from_number", "calls_received_at"]);
     expect(await columns("call_digests")).toEqual(["day_key", "claimed_at", "sent_at", "window_start", "window_end", "call_count"]);
+    expect(await columns("device_tokens")).toEqual(expect.arrayContaining(["push_token", "push_token_at"]));
+    expect(await columns("push_sends")).toEqual(["event_key", "claimed_at", "sent_at"]);
   });
 
   it("are each detected by the deep health check, which fails until the last one is applied", async () => {
@@ -173,6 +177,7 @@ describe("migrations", () => {
     await apply("0014_db_backups.sql");
     await apply("0015_balance_checks.sql");
     await apply("0016_owner_settings.sql");
+    await apply("0017_push_notifications.sql");
 
     const later = [
       "answered_by",

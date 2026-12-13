@@ -34,13 +34,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.call.CallSession
 import dev.n8builds.commshub.call.CallText
+import dev.n8builds.commshub.notify.BadgeText
+import dev.n8builds.commshub.notify.UnreadCounts
 import dev.n8builds.commshub.ui.theme.LocalCallColors
 
 /** The four tabs of the bottom navigation. Setup is not a tab: it opens from the gear in the top bar. */
@@ -71,9 +76,10 @@ class TabChrome(
             activeCall: CallSession?,
             onReturnToCall: () -> Unit,
             snackbarHostState: SnackbarHostState,
+            badges: UnreadCounts = UnreadCounts.NONE,
         ) = TabChrome(
             topBar = { MainTopBar(setupItemsMissing, onOpenSetup, activeCall, onReturnToCall) },
-            bottomBar = { MainNavigationBar(selected, onSelect) },
+            bottomBar = { MainNavigationBar(selected, onSelect, badges) },
             snackbarHost = { SnackbarHost(snackbarHostState) },
         )
     }
@@ -105,24 +111,42 @@ fun MainTopBar(
     }
 }
 
+/** The tab bar; [badges] puts the server's unread counts on Messages and Meetings (no badge at zero). */
 @Composable
-fun MainNavigationBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
+fun MainNavigationBar(selected: MainTab, onSelect: (MainTab) -> Unit, badges: UnreadCounts = UnreadCounts.NONE) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         MainTab.entries.forEach { tab ->
             val isSelected = tab == selected
+            val count = when (tab) {
+                MainTab.MESSAGES -> badges.messages
+                MainTab.MEETINGS -> badges.meetings
+                else -> 0
+            }
             NavigationBarItem(
                 selected = isSelected,
                 onClick = { onSelect(tab) },
                 icon = {
-                    Icon(
-                        if (isSelected) tab.selectedIcon else tab.icon,
-                        contentDescription = null,
-                    )
+                    BadgedBox(badge = { TabBadge(tab, count) }) {
+                        Icon(
+                            if (isSelected) tab.selectedIcon else tab.icon,
+                            contentDescription = null,
+                        )
+                    }
                 },
                 label = { Text(stringResource(tab.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
         }
     }
+}
+
+@Composable
+private fun TabBadge(tab: MainTab, count: Int) {
+    val text = BadgeText.of(count) ?: return
+    val description = when (tab) {
+        MainTab.MESSAGES -> pluralStringResource(R.plurals.tab_badge_messages, count, count)
+        else -> pluralStringResource(R.plurals.tab_badge_meetings, count, count)
+    }
+    Badge { Text(text, modifier = Modifier.semantics { contentDescription = description }) }
 }
 
 @Composable

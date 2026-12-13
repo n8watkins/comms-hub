@@ -28,6 +28,7 @@ import { API_SECURITY_HEADERS, apiError, json, methodNotAllowed, readJsonObject 
 import { handleSearch } from "./search";
 import { businessNumber, handleNativeSignIn, NATIVE_SIGN_IN_PATH, type NativeEnv } from "./native";
 import { handleSettings } from "./settings";
+import { handleCounts, handlePushToken } from "./push";
 import { callingConfigured, readStatus, type StatusEnv } from "./status";
 import type { JWTVerifyGetKey } from "jose";
 
@@ -346,6 +347,10 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
         return await handleDevices(request, env, caller, rest);
       case "app":
         return await handleAppBuilds(request, env, rest);
+      case "push":
+        return await handlePushToken(request, env.DB, caller, rest);
+      case "counts":
+        return await handleCounts(request, env.DB, rest);
       case "calling":
         if (rest.length === 1 && rest[0] === "outgoing") {
           return request.method === "GET" ? await handleOutgoingResult(url, env.DB) : methodNotAllowed("GET");

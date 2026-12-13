@@ -44,7 +44,12 @@ const TARGETS = {
       "GOOGLE_ANDROID_CLIENT_ID",
       "BUSINESS_NUMBER",
       "FCM_SERVICE_ACCOUNT",
+      "GOOGLE_CALENDAR_ID",
+      "GOOGLE_BUSY_CALENDAR_IDS",
     ],
+    // Optional secrets not declared in the file above because wrangler.jsonc already has a var of the same
+    // name (typed there). When set in pass, the secret replaces the var's value ("primary").
+    optionalOverridingVars: ["GOOGLE_CALENDAR_ID"],
     optionalDeclarations: "src/optional-secrets.d.ts",
   },
   failover: {
@@ -77,7 +82,8 @@ if (!declared || declared.join(",") !== [...target.required].sort().join(",")) {
 if (target.optionalDeclarations) {
   const source = readFileSync(join(cwd, target.optionalDeclarations), "utf8");
   const names = [...source.matchAll(/^\s*([A-Z][A-Z0-9_]*)\?:\s*string;/gm)].map((m) => m[1]).sort();
-  if (names.join(",") !== [...target.optional].sort().join(",")) {
+  const declaredHere = target.optional.filter((n) => !(target.optionalOverridingVars ?? []).includes(n));
+  if (names.join(",") !== [...declaredHere].sort().join(",")) {
     console.error(`The optional secrets here do not match ${target.folder}${target.optionalDeclarations}. Update this script.`);
     process.exit(1);
   }

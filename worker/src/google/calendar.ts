@@ -143,20 +143,42 @@ interface FreeBusyResponse {
   calendars?: Record<string, { busy?: Array<{ start?: string; end?: string }>; errors?: Array<{ reason?: string }> }>;
 }
 
-export async function freeBusy(google: GoogleClient, calendarId: string, fromMs: number, toMs: number, timeZone: string): Promise<Busy[]> {
+/** Google answers at most this many calendars in one free/busy request (calendarExpansionMax). */
+export const MAX_BUSY_CALENDARS = 50;
+
+/**
+ * Busy ranges from every listed calendar, merged, in one free/busy request. Position 1 is the first id in
+ * `calendarIds`. If any calendar is missing from the answer or reports an error, this throws (so the
+ * caller offers no times, never wrong ones), and the message names the failed positions, never an id.
+ */
+export async function freeBusy(google: GoogleClient, calendarIds: readonly string[], fromMs: number, toMs: number, timeZone: string): Promise<Busy[]> {
+  if (calendarIds.length === 0 || calendarIds.length > MAX_BUSY_CALENDARS) {
+    throw new GoogleError(`free/busy needs between 1 and ${MAX_BUSY_CALENDARS} calendars, not ${calendarIds.length}`, null);
+  }
   const data = await google.json<FreeBusyResponse>("POST", `${CALENDAR}/freeBusy`, {
     timeMin: new Date(fromMs).toISOString(),
     timeMax: new Date(toMs).toISOString(),
     timeZone,
-    items: [{ id: calendarId }],
+    items: calendarIds.map((id) => ({ id })),
   });
-  const calendar = data?.calendars?.[calendarId] ?? Object.values(data?.calendars ?? {})[0];
-  if (!calendar || (calendar.errors && calendar.errors.length > 0)) throw new GoogleError("free/busy was not available for the calendar", null);
-  return (calendar.busy ?? []).flatMap((b) => {
-    const start = Date.parse(b.start ?? "");
-    const end = Date.parse(b.end ?? "");
-    return Number.isNaN(start) || Number.isNaN(end) ? [] : [{ start, end }];
+  const failed: number[] = [];
+  const busy: Busy[] = [];
+  calendarIds.forEach((id, index) => {
+    const calendar = data?.calendars?.[id];
+    if (!calendar || (calendar.errors && calendar.errors.length > 0)) {
+      failed.push(index + 1);
+      return;
+    }
+    for (const b of calendar.busy ?? []) {
+      const start = Date.parse(b.start ?? "");
+      const end = Date.parse(b.end ?? "");
+      if (!Number.isNaN(start) && !Number.isNaN(end)) busy.push({ start, end });
+    }
   });
+  if (failed.length > 0) {
+    throw new GoogleError(`free/busy was not available for calendar position ${failed.join(", ")} of ${calendarIds.length} (position 1 is the events calendar)`, null);
+  }
+  return busy;
 }
 
 const eventsUrl = (calendarId: string): string => `${CALENDAR}/calendars/${encodeURIComponent(calendarId)}/events`;
@@ -174,7 +196,10 @@ export interface HoldDetails {
   endMs: number;
 }
 
-/** A tentative event with no guests and no notifications: the owner's calendar shows the time as taken. */
+/**
+ * A tentative event with no guests and no notifications: the owner's calendar shows the time as taken.
+ * It is written to rules.calendarId; the caller stores that id on the booking for every later change.
+ */
 export async function createHoldEvent(google: GoogleClient, rules: MeetingRules, hold: HoldDetails): Promise<string> {
   const event = await google.json<{ id?: string }>("POST", `${eventsUrl(rules.calendarId)}?sendUpdates=none`, {
     summary: `HOLD: ${hold.guestName} (${hold.kindLabel})`,
@@ -200,7 +225,7 @@ export interface ConfirmDetails extends HoldDetails {
  * Turns the hold into a real event: confirmed, the guest invited by Google (sendUpdates=all), and for a
  * call a Google Meet link created with it (conferenceData.createRequest + conferenceDataVersion=1).
  */
-export async function confirmEvent(google: GoogleClient, rules: MeetingRules, c: ConfirmDetails): Promise<void> {
+export async function confirmEvent(google: GoogleClient, rules: MeetingRules, calendarId: string, c: ConfirmDetails): Promise<void> {
   const body: Record<string, unknown> = {
     summary: `${c.kind === "call" ? "Call" : "Meeting"} with ${c.guestName}`,
     description: `Reason: ${c.reason}`,
@@ -211,16 +236,16 @@ export async function confirmEvent(google: GoogleClient, rules: MeetingRules, c:
   if (c.kind === "call") {
     body.conferenceData = { createRequest: { requestId: `hub-${c.bookingId}`, conferenceSolutionKey: { type: "hangoutsMeet" } } };
   }
-  await google.json("PATCH", `${eventsUrl(rules.calendarId)}/${encodeURIComponent(c.eventId)}?conferenceDataVersion=1&sendUpdates=all`, body);
+  await google.json("PATCH", `${eventsUrl(calendarId)}/${encodeURIComponent(c.eventId)}?conferenceDataVersion=1&sendUpdates=all`, body);
 }
 
 /**
  * Moves an event to a new time without telling anyone (sendUpdates=none): the owner tells the guest himself.
  * Returns false when the event no longer exists (404 or 410), so the caller can say so.
  */
-export async function moveEvent(google: GoogleClient, rules: MeetingRules, eventId: string, startMs: number, endMs: number): Promise<boolean> {
+export async function moveEvent(google: GoogleClient, rules: MeetingRules, calendarId: string, eventId: string, startMs: number, endMs: number): Promise<boolean> {
   try {
-    await google.json("PATCH", `${eventsUrl(rules.calendarId)}/${encodeURIComponent(eventId)}?sendUpdates=none`, {
+    await google.json("PATCH", `${eventsUrl(calendarId)}/${encodeURIComponent(eventId)}?sendUpdates=none`, {
       start: wallTime(startMs, rules.timeZone),
       end: wallTime(endMs, rules.timeZone),
     });
@@ -232,9 +257,9 @@ export async function moveEvent(google: GoogleClient, rules: MeetingRules, event
 }
 
 /** Deletes an event without telling anyone. A missing event counts as deleted. */
-export async function deleteEvent(google: GoogleClient, rules: MeetingRules, eventId: string): Promise<void> {
+export async function deleteEvent(google: GoogleClient, rules: MeetingRules, calendarId: string, eventId: string): Promise<void> {
   try {
-    await google.json("DELETE", `${eventsUrl(rules.calendarId)}/${encodeURIComponent(eventId)}?sendUpdates=none`);
+    await google.json("DELETE", `${eventsUrl(calendarId)}/${encodeURIComponent(eventId)}?sendUpdates=none`);
   } catch (error) {
     if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) return;
     throw error;

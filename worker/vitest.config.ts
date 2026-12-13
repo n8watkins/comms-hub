@@ -19,6 +19,10 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,
+            // The settings that change which emails go out are pinned, so tests never follow the live values.
+            CALL_EMAILS: "each",
+            WEEKLY_SUMMARY: "off",
+            WEEKLY_SUMMARY_DAY: "monday",
             // Obviously fake values for the secrets; tests set their own where it matters.
             TELNYX_API_KEY: "test-api-key",
             ASSISTANT_ID: "assistant-test-0000",

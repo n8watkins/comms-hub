@@ -453,6 +453,7 @@ describe("a failed backup", () => {
       ["contacts_refresh", true],
       ["hold_expiry", true],
       ["daily_digest", true],
+      ["weekly_summary", true],
       ["db_backup", true],
       ["balance_check", true],
     ]);

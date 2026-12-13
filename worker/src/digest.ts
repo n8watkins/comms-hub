@@ -195,7 +195,7 @@ export interface DigestEmailInput {
 }
 
 /** One line for every call, or null ("All lines") when they came in on different lines. */
-function commonLine(items: DigestItem[]): Line | null {
+export function commonLine(items: Array<{ toNumber: string | null }>): Line | null {
   const ids = new Set(items.map((i) => lineFor(i.toNumber).id));
   return ids.size === 1 ? lineFor(items[0]?.toNumber) : null;
 }
@@ -295,7 +295,7 @@ export async function claimDigest(db: D1Database, dayKey: string, now: Date): Pr
 /** Where this list starts: the end of the previous one, at most DIGEST_LOOKBACK_MS back; 24 hours for the first. */
 async function windowStartFor(db: D1Database, dayKey: string, windowEnd: Date): Promise<string> {
   const previous = await db
-    .prepare("SELECT window_end FROM call_digests WHERE day_key <> ?1 AND sent_at IS NOT NULL AND window_end IS NOT NULL ORDER BY window_end DESC LIMIT 1")
+    .prepare("SELECT window_end FROM call_digests WHERE day_key <> ?1 AND day_key NOT LIKE 'week-%' AND sent_at IS NOT NULL AND window_end IS NOT NULL ORDER BY window_end DESC LIMIT 1")
     .bind(dayKey)
     .first<string>("window_end");
   const floor = new Date(windowEnd.getTime() - DIGEST_LOOKBACK_MS).toISOString();

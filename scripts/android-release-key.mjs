@@ -3,7 +3,8 @@
 //
 // The keystore password comes from pass as ANDROID_RELEASE_STORE_PASSWORD (listed in .env.pass; create the
 // entry first with `pass-env generate comms-hub/ANDROID_RELEASE_STORE_PASSWORD`). It reaches keytool through
-// the environment (`-storepass:env`), never on a command line, and is never printed.
+// the environment (keytool's ":env" form of its password options names the variable to read), never on a
+// command line, and is never printed.
 //
 // What it does:
 //   1. Refuses to run if the keystore already exists: a new key could never update the installed app.
@@ -63,6 +64,13 @@ if (password.length < 24) {
   );
 }
 
+/**
+ * keytool's option that reads the store or key password from the environment variable named after it
+ * (for example the ":env" form of the store password option). The second element is the variable's NAME,
+ * never its value.
+ */
+const passwordFromEnvironment = (which) => [`-${which}pass:env`, PASSWORD_VAR];
+
 mkdirSync(dirname(KEYSTORE), { recursive: true, mode: 0o700 });
 keytool([
   "-genkeypair",
@@ -73,12 +81,14 @@ keytool([
   "-keysize", "4096",
   "-validity", VALIDITY_DAYS,
   "-dname", SUBJECT,
-  "-storepass:env", PASSWORD_VAR,
-  "-keypass:env", PASSWORD_VAR,
+  ...passwordFromEnvironment("store"),
+  ...passwordFromEnvironment("key"),
 ]);
 chmodSync(KEYSTORE, 0o600);
 
-const listing = keytool(["-list", "-v", "-keystore", KEYSTORE, "-storetype", "PKCS12", "-alias", ALIAS, "-storepass:env", PASSWORD_VAR]);
+const listing = keytool([
+  "-list", "-v", "-keystore", KEYSTORE, "-storetype", "PKCS12", "-alias", ALIAS, ...passwordFromEnvironment("store"),
+]);
 const fingerprint = (name) => new RegExp(`^\\s*${name}:\\s*([0-9A-F:]+)\\s*$`, "m").exec(listing)?.[1];
 const sha1 = fingerprint("SHA1");
 const sha256 = fingerprint("SHA256");

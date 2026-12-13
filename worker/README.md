@@ -19,10 +19,11 @@ On `call.initiated` the Worker decides, in this order:
    The block list is checked first, so a number on both lists is blocked.
 3. Spam flag: Telnyx's screening marked the call as likely spam, so the caller gets voicemail.
 4. Spending limit: the estimated assistant spend for today or this month is at its limit, so the caller gets voicemail (`fallback_reason` `daily_limit` or `monthly_limit`) and the owner gets one email per period.
+   The same happens, without an email, when `MAX_OPEN_ASSISTANT_CALLS` assistant calls are already open (`open_calls_limit`), or when the limits cannot be read (`limit_unavailable`).
 5. Ring the owner (only when `RING_MODE` is not `off`, outside quiet hours and with `DND` `off`): the caller's leg is left unanswered and keeps hearing ringback while the Worker dials the owner's phone app, then his cell with "press 1 to accept".
    When the owner accepts, the two are bridged and the call gets route `human`.
    Nothing else happens on that call: no assistant, no summary, no tools, no Google request, no email.
-6. The assistant: the caller is answered with the assistant attached (route `assistant`).
+6. The assistant: the caller is answered with the assistant attached (route `assistant`), once the limits of step 4 have been checked again in one statement that also counts the call (see "Spending limit").
    At its start Telnyx asks `POST /telnyx/variables` for the caller card (who this probably is, from the owner's Google contacts), and during the call the assistant may use the two calendar tools (`find_times`, `hold_time`).
 7. Voicemail fallback: if the assistant cannot be attached, or cannot start, the caller hears the voicemail greeting and may leave a message of up to two minutes (route `voicemail`).
    The caller is never left in silence.
@@ -34,7 +35,8 @@ After the call:
 - A voicemail: the recording is copied to R2 and the owner gets one voicemail email.
 - Every call has a private call page behind a signed link.
 
-If D1 cannot be read or written, a call is still handled: the block list, the voicemail list and the spending limit fail open, ringing the owner is skipped (the call goes straight to the assistant), and the call flow carries its state in `client_state`.
+If D1 cannot be read or written, a call is still handled: the block list and the voicemail list fail open, ringing the owner is skipped, the spending limit fails to voicemail (the caller hears the greeting and may leave a message, `fallback_reason` `limit_unavailable`), and the call flow carries its state in `client_state`.
+The spending limit fails to voicemail, not to the assistant, because a voicemail costs a few cents at most and still serves the caller, while the assistant with no working limit could run without any bound for as long as D1 is down.
 
 ## Guardrails
 
@@ -91,27 +93,48 @@ Emails, the call page and the plain text show it beside the number the call came
 ### Spending limit
 
 The Worker estimates what assistant calls cost from its own D1 history.
-For each call routed to the assistant and answered, billed minutes are its length rounded up to a whole minute (at least one), times `ASSISTANT_CENTS_PER_MINUTE`.
+A call counts from the moment the Worker gives it to the assistant (`assistant_started_at`, migration 0022); calls stored before that migration count once answered.
+Billed minutes are a call's length rounded up to a whole minute (at least one), times `ASSISTANT_CENTS_PER_MINUTE`.
 The length counts from the answer when the answer is known, so the time a caller waited while the owner's phones rang is not counted; otherwise it counts from the first event of the call.
-A call that is still running counts as one minute.
+A call without a known length (still running, or its hangup event never arrived) counts at the assistant's maximum length, 6 minutes (`ASSISTANT_MAX_SECS` in `src/limits.ts`, the `time_limit_secs` of `assistant/receptionist.json`; a test fails when the two differ).
 "Today" and "this month" are in the America/Los_Angeles time zone, including the change between standard and daylight time.
 At or over a limit, the next call goes to voicemail; calls in progress are not interrupted.
 If both limits are exceeded, the reason stored is `monthly_limit`.
 Calls the owner answered himself are never counted.
 
+At most `MAX_OPEN_ASSISTANT_CALLS` (3) assistant calls may be open at the same time; the next caller gets voicemail with `fallback_reason` `open_calls_limit`, and no email.
+A call is open from the moment it is given to the assistant until its hangup is stored.
+A call with no hangup 11 minutes after it was given to the assistant (the 6 minute maximum plus a 5 minute margin, `OPEN_CALL_MARGIN_SECS`) is taken as over: it no longer holds a place, and still counts at 6 minutes.
+
+The decision to give a call to the assistant is one conditional `UPDATE` (`claimAssistant` in `src/limits.ts`): it sets `assistant_started_at` only if, at that instant, both estimates are under their limits and fewer than `MAX_OPEN_ASSISTANT_CALLS` calls are open.
+D1 runs one statement at a time, so of many calls arriving together only as many as fit get the assistant; the rest get voicemail (tested with a burst of parallel `call.initiated` events in `test/limits-open.test.ts`).
+After ringing the owner's phones, the claim is made again when the ringing falls through to the assistant, since other calls may have taken the places meanwhile.
+A redelivered event of a call that already has the assistant keeps its place.
+So a burst can pass the daily limit by at most one call's 6 minutes (34 cents at the default rate), and never with more than `MAX_OPEN_ASSISTANT_CALLS` calls at once.
+
+If the limits cannot be read or the claim fails (D1 trouble), or the call's row could not be stored, the caller gets voicemail with `fallback_reason` `limit_unavailable`, never the assistant and never silence.
+
 The first time a limit is hit in a day (or month), the owner gets one email, claimed in D1 first (`limit_alerts`), so overlapping calls send exactly one.
 If the email fails, the claim is released and the next call tries again; a claim older than two minutes may be taken again.
 A missing, negative or non-numeric limit falls back to the default, and a limit of `0` sends every call to voicemail.
+`MAX_OPEN_ASSISTANT_CALLS` must be a whole number (otherwise 3); `0` sends every call to voicemail.
 The estimate is not Telnyx's invoice: check the real spending in the Telnyx portal and adjust the rate if it drifts.
+
+What this limit does not count, each with its own bound:
+
+- Voicemail calls: the greeting, a recording of at most 120 seconds and the transcript, a few cents each at most (see "Voicemail transcripts"); a flood of them is not capped by the Worker.
+- Ringing the owner: the caller's leg waits unanswered while the app and the cell ring, and the owner's legs cost the per-minute rates in "Ringing the owner first"; a call the owner answers costs about a cent a minute and is never counted here.
+- Calls the owner places from the app: Telnyx's own daily spending cap on the outbound voice profile (5 USD, `scripts/telnyx-setup-calling.mjs`) and the 4 hour limit per call.
+- Texts: Telnyx's daily spending cap on the messaging profile (2 USD) and the Worker's `TEXT_DAILY_CAP`.
 
 ### Deep health check
 
 `GET /health/deep` needs the header `Authorization: Bearer <HEALTH_TOKEN>`.
 It returns JSON with `ok` and one boolean per check, and never a secret value: 200 when everything passes and 503 otherwise.
-The checks are `d1`, `migrations` (every migration from 0002 to 0019 is applied, one probe each), `email_binding`, `limits_config` (the three limit variables are usable numbers), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
+The checks are `d1`, `migrations` (every migration from 0002 to 0022 is applied, one probe each; 0021 only while `TEXTING` is on), `email_binding`, `limits_config` (the three limit variables are usable numbers and `MAX_OPEN_ASSISTANT_CALLS` a whole number), `ring_config` (the ring variables are usable and every phone `RING_MODE` names has its secret), `transcription_config` (voicemail transcripts are off, or on with the `AI` binding) and one entry per required secret (present and not empty).
 It does not check the R2 bucket or the Google connection: a missing bucket shows as `recording_copy_error` in the logs, and a broken Google connection as `invalid_grant`.
 The failover Worker calls it every five minutes.
-The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`) and `0019` (`bookings.rescheduled_at`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
+The `migrations` check includes `0014` (`db_backups`), `0015` (`balance_checks`, `balance_alerts`), `0016` (`owner_settings`) `0017` (`device_tokens.push_token`, `push_sends`), `0019` (`bookings.rescheduled_at`) and `0022` (`calls.assistant_started_at`), so apply those migrations before deploying the Worker that carries them, or the check fails and the failover Worker sees an unhealthy main Worker.
 One more entry, `push_config`, says whether phone notifications are set up (`FCM_SERVICE_ACCOUNT` is present and readable); it is reported only and never makes `ok` false, because the Worker works without it.
 
 ### Nightly database backup
@@ -1429,6 +1452,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 
 | `0019_booking_cancelled.sql` | Widens `bookings.status` to take `cancelled` (the table is rebuilt, every row kept) and adds `bookings.rescheduled_at` (when the owner last moved a confirmed meeting from the app). Number 0018 belongs to another branch, so the numbers rise with a gap until it lands. |
 | `0020_booking_calendar.sql` | Adds `bookings.calendar_id` (the calendar the booking's event is on; null for bookings made before, which the Worker treats as `primary`). |
+| `0022_assistant_started.sql` | Adds `calls.assistant_started_at` (when the Worker gave the call to the assistant, see "Spending limit") and an index on it. Apply it before deploying the code that uses it: without the column every claim fails, so every caller gets voicemail (`limit_unavailable`) and `/health/deep` reports `migrations` false. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -1445,6 +1469,7 @@ A missing or unusable value falls back to its default and is logged.
 | `ASSISTANT_NAME` | `Hazel` | What the emails and pages call the assistant. Empty reads "the assistant". |
 | `ASSISTANT_CENTS_PER_MINUTE` | `5.7` | Estimated cost of one assistant minute, US cents. |
 | `DAILY_LIMIT_CENTS`, `MONTHLY_LIMIT_CENTS` | `300`, `2500` | Spending limits, US cents. |
+| `MAX_OPEN_ASSISTANT_CALLS` | `3` | Assistant calls open at the same time, at most; the next caller gets voicemail. A whole number; `0` sends every call to voicemail. |
 | `RING_MODE` | `off` | `off`, `app`, `app_then_cell` or `cell`. Anything else is `off`. |
 | `VOICEMAIL_TRANSCRIPTION` | `off` | `on` writes each voicemail's words into its email and call page with Workers AI; anything else is `off`. Costs money past the daily free allowance: see "Voicemail transcripts". |
 | `CALL_EMAILS` | `each` | `each` (an email per call and voicemail), `daily` (only flagged calls at once, the rest in one daily list) or `both`. Anything else is `each`. See "Daily list of calls". |
@@ -1617,6 +1642,9 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
 - Spending limit: temporarily deploy with `DAILY_LIMIT_CENTS` set to `1`, place one call to the assistant, then a second one.
   The second call must hear the voicemail greeting, the row must have `fallback_reason` `daily_limit`, and exactly one "daily spending limit reached" email must arrive.
   Put the real limit back and deploy again.
+- Open assistant calls: temporarily deploy with `MAX_OPEN_ASSISTANT_CALLS` set to `1` (and `RING_MODE` `off`), call from one phone and stay on with the assistant, then call from a second phone.
+  The second call must hear the voicemail greeting, with `fallback_reason` `open_calls_limit` and no limit email; after the first call hangs up, a third call reaches the assistant.
+  Put the real value back and deploy again.
 - Deep health: call `/health/deep` without the token (401), and with it (200).
 
 ### Emails, call page and recordings

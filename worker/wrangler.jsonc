@@ -70,6 +70,11 @@
     "ASSISTANT_CENTS_PER_MINUTE": "5.7",
     "DAILY_LIMIT_CENTS": "300",
     "MONTHLY_LIMIT_CENTS": "2500",
+    // At most this many calls with the AI receptionist at the same time; the next caller gets voicemail,
+    // as when a spending limit is reached (`fallback_reason` `open_calls_limit`). With each open call counted
+    // at its full 6 minutes, this bounds how far a burst of calls can run past the daily limit.
+    // A whole number; `0` sends every call to voicemail.
+    "MAX_OPEN_ASSISTANT_CALLS": "3",
     // Human-first routing (see README, "Ringing the owner first"). `off` keeps today's behavior:
     // every call goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first.
     // Switched from `cell` to `app_then_cell` by the owner on 2026-12-12, once the app rang reliably,

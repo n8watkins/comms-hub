@@ -33,6 +33,31 @@ export default defineConfig(async () => {
             // Pinned so the suite does not change with the owner's live choice in wrangler.jsonc: the tests
             // that check an email per call assume `each`, and the daily list tests set their own value.
             CALL_EMAILS: "each",
+            // Pinned the same way: the burst tests in test/limits-open.test.ts assume 3 open calls at most.
+            MAX_OPEN_ASSISTANT_CALLS: "3",
+            // Pinned at today's values because tests were found to depend on them (each one changed alone in
+            // wrangler.jsonc made tests fail): the cron times (backup, balance), the meeting rules and tool
+            // limits (google-flow, owner-api, seams), the calendar id, the owner's first name and a label.
+            BACKUP_TIME: "03:00",
+            BALANCE_CHECK_TIME: "09:00",
+            GOOGLE_CALENDAR_ID: "primary",
+            OWNER_FIRST_NAME: "Nathan",
+            LABEL_PERSONAL: "Personal",
+            MEETING_TIME_ZONE: "America/Los_Angeles",
+            CALL_WINDOW_START: "08:00",
+            CALL_WINDOW_END: "12:00",
+            IN_PERSON_WINDOW_START: "17:00",
+            IN_PERSON_WINDOW_END: "20:00",
+            MEETING_DAYS: "1,2,3,4,5",
+            MEETING_MINUTES: "30",
+            MEETING_BUFFER_MINUTES: "15",
+            MEETING_EARLIEST_DAYS_AHEAD: "1",
+            MEETING_HORIZON_DAYS: "14",
+            FIND_TIMES_MAX_PER_CALL: "2",
+            HOLD_MAX_PER_CALL: "1",
+            HOLD_MAX_PER_NUMBER: "2",
+            HOLD_MAX_PENDING: "5",
+            HOLD_EXPIRY_HOURS: "24",
           },
           // An empty database of its own for test/migrations.test.ts, which applies the migrations one
           // by one (DB itself has them all applied by test/apply-migrations.ts).

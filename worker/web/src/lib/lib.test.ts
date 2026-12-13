@@ -94,6 +94,12 @@ describe("words", () => {
     expect(whyWords({ fallbackReason: "daily_limit", route: "voicemail", screening: null, endedBy: null, kind: "voicemail" }, "juniper")).toContain("juniper did not answer");
     expect(whyWords({ fallbackReason: null, route: "assistant", screening: null, endedBy: "assistant_ended_early", kind: "assistant" }, "juniper")).toBe("Juniper ended the call early.");
   });
+
+  it("explains the open-calls limit and an unreadable spending limit, not as a failed start", () => {
+    const why = (reason: string) => whyWords({ fallbackReason: reason, route: "voicemail", screening: null, endedBy: null, kind: "voicemail" }, "juniper");
+    expect(why("open_calls_limit")).toBe("Juniper was already on as many calls as allowed at once, so this one went to voicemail.");
+    expect(why("limit_unavailable")).toBe("The spending limit could not be checked, so juniper did not answer.");
+  });
 });
 
 describe("router", () => {

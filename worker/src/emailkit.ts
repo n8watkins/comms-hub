@@ -131,6 +131,8 @@ export function outcomeFor(input: OutcomeInput): Outcome {
     if (reason === VOICEMAIL_LIST_REASON) return { text: "Voicemail: on your voicemail list", tone: "neutral" };
     if (reason === "daily_limit") return { text: "Voicemail: daily spending limit reached", tone: "warn" };
     if (reason === "monthly_limit") return { text: "Voicemail: monthly spending limit reached", tone: "warn" };
+    if (reason === "open_calls_limit") return { text: `Voicemail: ${name} was on too many calls`, tone: "warn" };
+    if (reason === "limit_unavailable") return { text: "Voicemail: spending could not be checked", tone: "warn" };
     if (reason !== "") return { text: `Voicemail: ${name} could not start`, tone: "warn" };
     if (input.screening === "flagged") return { text: "Voicemail: flagged as likely spam", tone: "warn" };
     return { text: "Voicemail", tone: "neutral" };

@@ -13,7 +13,11 @@ import {
   type CallingToken,
   type Device,
   type LineStatus,
+  type Retention,
+  type RetentionPeriod,
+  type RetentionPreview,
   type Session,
+  type StorageUse,
 } from "./types";
 
 export interface Api {
@@ -50,6 +54,13 @@ export interface Api {
   voicemailList(): Promise<BlockedNumber[] | null>;
   addToVoicemailList(number: string, note?: string): Promise<void>;
   removeFromVoicemailList(number: string): Promise<void>;
+  /** How long recordings and transcripts are kept; null on a server without retention. */
+  retention(): Promise<Retention | null>;
+  saveRetention(recordings: RetentionPeriod, transcripts: RetentionPeriod): Promise<Retention>;
+  /** What a choice would delete; nothing is changed. */
+  retentionPreview(recordings: RetentionPeriod, transcripts: RetentionPeriod): Promise<RetentionPreview>;
+  /** What the server holds; null on a server without the storage view. */
+  storage(): Promise<StorageUse | null>;
 }
 
 const NOT_YET = "This server does not support that yet. Nothing was changed.";
@@ -175,4 +186,13 @@ export const httpApi: Api = {
       await request<unknown>("/api/voicemail-list", { method: "POST", ...json({ number, note }) });
     }),
   removeFromVoicemailList: (number) => plannedWrite(() => request<void>(`/api/voicemail-list/${encodeURIComponent(number)}`, { method: "DELETE" })),
+  retention: () => planned(async () => (await request<{ retention: Retention }>("/api/settings/retention")).retention),
+  saveRetention: (recordings, transcripts) =>
+    plannedWrite(async () => (await request<{ retention: Retention }>("/api/settings/retention", { method: "PUT", ...json({ recordings, transcripts }) })).retention),
+  retentionPreview: (recordings, transcripts) =>
+    plannedWrite(async () => {
+      const q = new URLSearchParams({ recordings, transcripts });
+      return (await request<{ preview: RetentionPreview }>(`/api/settings/retention/preview?${q.toString()}`)).preview;
+    }),
+  storage: () => planned(async () => (await request<{ storage: StorageUse }>("/api/storage")).storage),
 };

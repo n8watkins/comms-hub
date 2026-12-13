@@ -149,7 +149,7 @@ test.describe("preview build", () => {
       const ready = await page.evaluate(() => new Promise<boolean>((r) => requestAnimationFrame(() => r(document.querySelector(".detail .trace") !== null && document.querySelector(".sk") === null))));
       expect(ready, `${id} opens with its details`).toBe(true);
     }
-    for (const section of ["line", "google", "calling", "devices", "display", "account"]) {
+    for (const section of ["line", "google", "calling", "devices", "data", "display", "account"]) {
       await page.evaluate((h) => (window.location.hash = h), `hub-settings-${section}`);
       const ready = await page.evaluate(() => new Promise<boolean>((r) => requestAnimationFrame(() => r(document.querySelector(".settings-panel section") !== null && document.querySelector(".sk") === null))));
       expect(ready, `Settings ${section} has nothing to load`).toBe(true);

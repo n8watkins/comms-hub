@@ -4,7 +4,7 @@
 // managed here.
 
 import { useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import type { Device, GoogleStatus, LineStatus } from "../api/types";
+import type { Device, GoogleStatus, LineStatus, Retention, RetentionPeriod, RetentionPreview } from "../api/types";
 import { clearCache, useResource } from "../app/data";
 import { useCalling, useHub } from "../app/hub";
 import type { DemoEngine } from "../calling/demo";
@@ -24,12 +24,13 @@ export const SECTION_INFO: Record<SettingsSection, { label: string; icon: IconNa
   google: { label: "Contacts and calendar", icon: "calendar", lede: "Google contacts name your callers; your calendar is where Hazel holds proposed meetings." },
   calling: { label: "Calling", icon: "phone", lede: "Take and place calls in this browser while the Hub is open." },
   devices: { label: "Devices", icon: "device", lede: "The Android app signs in with a device token. Create one here, paste it into the app once, and revoke it if the phone is lost." },
+  data: { label: "Data and storage", icon: "server", lede: "What the server keeps about your calls, and for how long." },
   app: { label: "Get the app", icon: "download", lede: "Install or update the Android app on your phone. Open this page on the phone and tap Download." },
   display: { label: "Display", icon: "sun", lede: "How the Hub looks on this device." },
   account: { label: "Account", icon: "human", lede: "Who is signed in, and what this device keeps." },
 };
 
-const ORDER: SettingsSection[] = ["line", "google", "calling", "devices", "app", "display", "account"];
+const ORDER: SettingsSection[] = ["line", "google", "calling", "devices", "data", "app", "display", "account"];
 
 /** Cloudflare Access ends the session at this path on the app's own hostname. The preview has no session. */
 export const SIGN_OUT_URL = __PREVIEW__ ? "#calls" : "/cdn-cgi/access/logout";
@@ -472,6 +473,176 @@ function DevicesSection() {
   );
 }
 
+/**
+ * A size as the Android app shows it: binary megabytes, one decimal under 10 MB, so the backup's 20 MB
+ * ceiling reads "20 MB" (format.ts's megabytes() is decimal, for downloads).
+ */
+export function storageSize(bytes: number): string {
+  if (bytes <= 0) return "0 MB";
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(Math.round((mb / 1024) * 10) / 10).toString()} GB`;
+  if (mb >= 10) return `${Math.round(mb).toString()} MB`;
+  return `${(Math.round(Math.max(mb, 0.1) * 10) / 10).toString()} MB`;
+}
+
+const plural = (n: number, one: string, many: string): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+/** "This deletes 14 recordings and 3 transcripts older than 90 days." */
+export function deletionSentence(p: RetentionPreview, label: (id: RetentionPeriod) => string): string {
+  const rec = plural(p.recordings.count, "recording", "recordings");
+  const tx = plural(p.transcripts.count, "transcript", "transcripts");
+  const recAge = label(p.recordings.period).toLowerCase();
+  const txAge = label(p.transcripts.period).toLowerCase();
+  if (p.recordings.count > 0 && p.transcripts.count > 0) {
+    return recAge === txAge ? `This deletes ${rec} and ${tx} older than ${recAge}.` : `This deletes ${rec} older than ${recAge} and ${tx} older than ${txAge}.`;
+  }
+  return p.recordings.count > 0 ? `This deletes ${rec} older than ${recAge}.` : `This deletes ${tx} older than ${txAge}.`;
+}
+
+function DataSection() {
+  const { api, reportError } = useHub();
+  const storage = useResource("storage", () => api.storage());
+  const retention = useResource("retention", () => api.retention());
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pending, setPending] = useState<RetentionPreview | null>(null);
+  const r = retention.data;
+  const s = storage.data;
+  const label = (id: RetentionPeriod): string => r?.choices.find((c) => c.id === id)?.label ?? id;
+
+  const fail = (error: unknown) => {
+    setBusy(false);
+    reportError(error);
+    setProblem(error instanceof Error ? error.message : "Nothing was changed.");
+  };
+  const save = (recordings: RetentionPeriod, transcripts: RetentionPeriod) => {
+    setBusy(true);
+    setPending(null);
+    api.saveRetention(recordings, transcripts).then(() => {
+      setBusy(false);
+      retention.reload();
+    }, fail);
+  };
+  // Never saved blind: what the choice would delete is counted first, and anything at all is asked about.
+  const propose = (recordings: RetentionPeriod, transcripts: RetentionPeriod) => {
+    setBusy(true);
+    setProblem(null);
+    api.retentionPreview(recordings, transcripts).then((p) => {
+      if (p.recordings.count === 0 && p.transcripts.count === 0) save(recordings, transcripts);
+      else {
+        setBusy(false);
+        setPending(p);
+      }
+    }, fail);
+  };
+
+  return (
+    <section aria-labelledby="sec-data">
+      <SectionHead id="data" />
+      {storage.error ? <Notice tone="error">{storage.error.message}</Notice> : null}
+      {problem ? <Notice tone="error">{problem}</Notice> : null}
+      {storage.loading && !s ? (
+        <LoadingBlock label="Loading what the server holds" height={160} />
+      ) : s === null && r === null ? (
+        <Notice icon="server">This server does not report its storage or keep these settings yet.</Notice>
+      ) : (
+        <>
+          {s ? (
+            <Group title="Space used" icon="server">
+              <dl className="kv">
+                <dt>Database</dt>
+                <dd>
+                  <span className="num">{s.database.bytes === null ? "Size not known yet" : `${storageSize(s.database.bytes)} of ${storageSize(s.database.backupLimitBytes)}`}</span>
+                  {s.database.bytes !== null ? (
+                    <div
+                      className={`meter${s.database.attention ? " over" : ""}`}
+                      role="meter"
+                      aria-valuemin={0}
+                      aria-valuemax={s.database.backupLimitBytes}
+                      aria-valuenow={s.database.bytes}
+                      aria-label="Database size against the backup limit"
+                    >
+                      <span style={{ width: `${Math.min(100, (s.database.bytes / s.database.backupLimitBytes) * 100).toString()}%` }} />
+                    </div>
+                  ) : null}
+                  <span className="quiet">
+                    {s.database.attention
+                      ? `Nearly too big for the nightly backup (${storageSize(s.database.backupLimitBytes)} at most). Keeping recordings and transcripts for less time makes room.`
+                      : `The nightly backup copies up to ${storageSize(s.database.backupLimitBytes)}.`}
+                  </span>
+                </dd>
+                <dt>Audio</dt>
+                <dd>
+                  <span className="num">
+                    {plural(s.recordings.count, "recording", "recordings")}, {storageSize(s.recordings.bytes)}
+                  </span>
+                  <span className="quiet"> (stored apart from the database)</span>
+                </dd>
+                <dt>Calls</dt>
+                <dd>
+                  <span className="num">{plural(s.calls.count, "call", "calls")}</span>
+                  {s.calls.oldest ? <span className="quiet">, oldest from {fullTime(s.calls.oldest)}</span> : null}
+                </dd>
+              </dl>
+            </Group>
+          ) : null}
+          {r ? (
+            <Group title="How long to keep" icon="clock">
+              {!r.chosen ? (
+                <div className="group-text" style={{ display: "grid", gap: 12, justifyItems: "start" }}>
+                  <p style={{ margin: 0 }}>
+                    <strong>Nothing is deleted yet.</strong> Everything is kept until you choose. Suggested: recordings for {label(r.recommended.recordings).toLowerCase()}, transcripts and summaries for{" "}
+                    {label(r.recommended.transcripts).toLowerCase()}.
+                  </p>
+                  <button type="button" className="btn btn-primary" disabled={busy} onClick={() => propose(r.recommended.recordings, r.recommended.transcripts)}>
+                    Use suggested
+                  </button>
+                </div>
+              ) : null}
+              <div className="fields">
+                <PeriodPick id="keep-rec" title="Recordings (voicemail and call audio)" value={r.recordings} retention={r} disabled={busy || pending !== null} onPick={(p) => propose(p, r.transcripts)} />
+                <PeriodPick id="keep-tx" title="Transcripts and summaries" value={r.transcripts} retention={r} disabled={busy || pending !== null} onPick={(p) => propose(r.recordings, p)} />
+              </div>
+              {pending ? (
+                <div className="confirm-row" role="alert">
+                  <span>{deletionSentence(pending, label)} This cannot be undone. The calls stay in your call log.</span>
+                  <button type="button" className="btn btn-danger" disabled={busy} onClick={() => save(pending.recordings.period, pending.transcripts.period)}>
+                    Delete
+                  </button>
+                  <button type="button" className="btn" onClick={() => setPending(null)}>
+                    Keep everything
+                  </button>
+                </div>
+              ) : null}
+              <p className="group-text">
+                Your call log is always kept. Calls with an upcoming meeting keep everything until it has passed. Internal logs are kept {r.logDays} days.
+              </p>
+            </Group>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+function PeriodPick({ id, title, value, retention, disabled, onPick }: { id: string; title: string; value: RetentionPeriod; retention: Retention; disabled: boolean; onPick: (p: RetentionPeriod) => void }) {
+  const suggested = id === "keep-rec" ? retention.recommended.recordings : retention.recommended.transcripts;
+  return (
+    <div className="field">
+      <label htmlFor={id}>{title}</label>
+      <select id={id} value={value} disabled={disabled} onChange={(e) => onPick(e.target.value as RetentionPeriod)}>
+        {retention.choices.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.label}
+            {c.id === suggested ? " (suggested)" : ""}
+            {c.id === value && !retention.chosen ? " (not chosen yet)" : ""}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 function AppSection() {
   const { api } = useHub();
   const res = useResource("app-build", () => api.latestBuild());
@@ -581,12 +752,14 @@ function useSectionHints(): Partial<Record<SettingsSection, string>> {
   const calling = useCalling();
   const status = useResource("status", () => api.status());
   const build = useResource("app-build", () => api.latestBuild());
+  const storage = useResource("storage", () => api.storage());
   const g = status.data?.google;
   const who = session.status === "ready" ? session.session.signedInAs : null;
   return {
     line: status.data?.spend ? `${dollars(status.data.spend.today.cents)} today` : undefined,
     google: g ? (g.connected ? "Connected" : "Not connected") : undefined,
     calling: calling.line === "ready" ? "Ready" : calling.line === "not_configured" ? "Not set up" : calling.line === "error" ? "Problem" : calling.line === "offline" ? "Offline" : "Connecting",
+    data: storage.data?.database.bytes != null ? `${storageSize(storage.data.database.bytes)} of ${storageSize(storage.data.database.backupLimitBytes)}` : undefined,
     app: build.data ? `Version ${build.data.versionName}` : undefined,
     display: { system: "System", light: "Light", dark: "Dark" }[readTheme()],
     account: who ? (who.kind === "access" ? who.email : who.name) : undefined,
@@ -651,6 +824,7 @@ export function SettingsPanel({ section }: { section: SettingsSection | null }) 
       {shown === "google" ? <GoogleSection /> : null}
       {shown === "calling" ? <CallingSection /> : null}
       {shown === "devices" ? <DevicesSection /> : null}
+      {shown === "data" ? <DataSection /> : null}
       {shown === "app" ? <AppSection /> : null}
       {shown === "display" ? <DisplaySection /> : null}
       {shown === "account" ? <AccountSection /> : null}

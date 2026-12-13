@@ -326,6 +326,8 @@ export function usePrefetch(enabled: boolean, callIds: readonly string[]): void 
       store.prefetch("bookings", () => api.bookings());
       store.prefetch("status", () => api.status());
       store.prefetch("devices", () => api.devices());
+      store.prefetch("storage", () => api.storage());
+      store.prefetch("retention", () => api.retention());
       // Then every call's details, a few at a time.
       const queue = ids.split(" ").filter((id) => id !== "" && !store.get(callKey(id))?.confirmed);
       const next = (): void => {

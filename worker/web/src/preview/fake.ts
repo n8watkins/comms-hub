@@ -3,7 +3,19 @@
 // Blocking, unblocking and device tokens work in memory for the visit; nothing leaves the page.
 
 import type { Api } from "../api/client";
-import { ApiError, type BlockedNumber, type CallDetail, type CallFilter, type CallListItem, type ContactInfo, type Device, type LineStatus, type Session } from "../api/types";
+import {
+  ApiError,
+  type BlockedNumber,
+  type CallDetail,
+  type CallFilter,
+  type CallListItem,
+  type ContactInfo,
+  type Device,
+  type LineStatus,
+  type Retention,
+  type RetentionPeriod,
+  type Session,
+} from "../api/types";
 import audio from "virtual:preview-audio";
 import { CONTACTS, SUGGESTIONS, makeBookings, makeGoogle, makeVoicemailList, prepareCalls, withExtras } from "./extras";
 import raw from "./fixtures.json";
@@ -42,6 +54,9 @@ const recorded = { calls: move(data.calls), details: move(data.details) };
 const bookings = demo === "nogoogle" ? [] : makeBookings(Date.now());
 prepareCalls(recorded.calls, recorded.details, makeBookings(Date.now()));
 
+/** A new server's retention: nothing chosen, everything kept. */
+const UNCHOSEN: Pick<Retention, "recordings" | "transcripts" | "chosen" | "updatedAt"> = { recordings: "forever", transcripts: "forever", chosen: false, updatedAt: null };
+
 const state = {
   calls: recorded.calls,
   details: recorded.details,
@@ -52,6 +67,7 @@ const state = {
   contacts: demo === "nogoogle" ? {} : { ...CONTACTS },
   seen: new Set<string>(),
   voicemailList: makeVoicemailList(Date.now()),
+  retention: UNCHOSEN,
 };
 
 const extras = <T extends CallListItem | CallDetail>(call: T): T => withExtras(call, state);
@@ -161,4 +177,52 @@ export const fakeApi: Api = {
     state.voicemailList = state.voicemailList.filter((v) => v.number !== number);
     return wait(undefined);
   },
+  // Retention in memory for the visit: it starts unchosen, as on a new server, and deletes nothing.
+  retention: () => wait(retentionView()),
+  saveRetention: (recordings, transcripts) => {
+    state.retention = { recordings, transcripts, chosen: true, updatedAt: new Date().toISOString() };
+    return wait(retentionView());
+  },
+  retentionPreview: (recordings, transcripts) => {
+    const old = (period: RetentionPeriod) => {
+      const days = PERIOD_DAYS[period];
+      return days === null ? [] : state.calls.all.filter((c) => Date.parse(c.startedAt) < Date.now() - days * 86_400_000);
+    };
+    const audio = old(recordings).filter((c) => c.audio !== "none");
+    return wait({
+      recordings: { period: recordings, cutoff: null, count: audio.length, bytes: audio.length * 400_000 },
+      transcripts: { period: transcripts, cutoff: null, count: old(transcripts).length },
+    });
+  },
+  storage: () => {
+    const all = state.calls.all;
+    const audio = all.filter((c) => c.audio !== "none");
+    const oldest = all.reduce<string | null>((o, c) => (o === null || c.startedAt < o ? c.startedAt : o), null);
+    return wait({
+      database: { bytes: 540_000, backupLimitBytes: 20 * 1024 * 1024, percentOfBackupLimit: 2.6, attention: false },
+      calls: { count: all.length, oldest },
+      recordings: { count: audio.length, bytes: audio.length * 400_000, oldest },
+      transcripts: { count: all.length, oldest },
+      measuredAt: new Date().toISOString(),
+    });
+  },
 };
+
+/** Roughly how many days each period keeps, for the preview's made-up counts only. */
+const PERIOD_DAYS: Record<RetentionPeriod, number | null> = { "30d": 30, "90d": 90, "6m": 182, "1y": 365, "2y": 730, forever: null };
+
+function retentionView(): Retention {
+  return {
+    ...state.retention,
+    recommended: { recordings: "90d", transcripts: "1y" },
+    choices: [
+      { id: "30d", label: "30 days" },
+      { id: "90d", label: "90 days" },
+      { id: "6m", label: "6 months" },
+      { id: "1y", label: "1 year" },
+      { id: "2y", label: "2 years" },
+      { id: "forever", label: "Keep forever" },
+    ],
+    logDays: 30,
+  };
+}

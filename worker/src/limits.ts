@@ -82,7 +82,7 @@ export function localClock(now: Date): { dayKey: string; minutes: number } {
 }
 
 /** The UTC instant at which the given Los Angeles calendar day starts. */
-function localMidnightUtc(year: number, month: number, day: number): number {
+export function localMidnightUtc(year: number, month: number, day: number): number {
   const naive = Date.UTC(year, month - 1, day);
   const offsetAt = (ms: number): number => localParts(ms).asUtcMs - Math.floor(ms / 1000) * 1000;
   let guess = naive - offsetAt(naive);

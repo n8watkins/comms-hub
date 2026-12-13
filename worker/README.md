@@ -236,6 +236,7 @@ It is switched off by default (`RING_MODE` `off`), and then every call goes to t
    The caller keeps hearing ringback, is not billed as an assistant call, and cannot reach anyone's voicemail.
    The call row has no route yet, so the assistant's tools refuse it.
 3. App step: the Worker dials `APP_SIP_URI` (Dial, `POST /calls`) for `RING_APP_SECS` seconds.
+   The caller's own number stays the caller id, and the ring screen shows the caller's name when one is known (see "The caller's name on the app" below).
    When the app answers, the Worker bridges the app's leg to the caller.
 4. Cell step: the Worker dials `OWNER_CELL` for `RING_CELL_SECS` seconds.
    When the cell answers, it hears "Call for Nathan Watkins. Press 1 to accept." (`gather_using_speak`, one digit, a five second wait, played at most twice).
@@ -247,6 +248,28 @@ A step is skipped when its secret is missing or malformed (logged as `config_mis
 `app_then_cell` with only `OWNER_CELL` set rings only the cell.
 A phone that cannot be dialed at all is skipped at once.
 The human steps are skipped during quiet hours (`QUIET_START` to `QUIET_END`, America/Los_Angeles, or the owner's own hours when he saved them, see below), always when `DND` is `on`, and whenever D1 cannot be read or written at `call.initiated`, because without D1 a ringing leg could not be found again to cancel it.
+
+### The caller's name on the app
+
+The app's Dial carries `from_display_name`, which the app shows as the caller's name on the ring screen, in the notification and to Android's call handling (`src/ringname.ts`).
+Telnyx's Dial reference (developers.telnyx.com/api-reference/call-commands/dial, read 2026-12-13): "The `from_display_name` string to be used as the caller id name (SIP From Display Name). The string should have a maximum of 128 characters, containing only letters, numbers, spaces, and -_~!.+ special characters. If ommited, the display name will be the same as the number in the `from` field."
+
+The name is, in order:
+
+1. The owner's Google contact for the caller's number, from the contacts cache in D1 (its name, or its organization when it has no name); Google itself is never asked while the phone rings.
+2. The name the carrier sent with the call (`caller_id_name`), unless it is only the number or a placeholder such as "WIRELESS CALLER" or "UNAVAILABLE".
+3. Nothing: the app shows the number, as before.
+
+The lookup may take at most 300 milliseconds (`RING_NAME_BUDGET_MS`); a slower or failed lookup goes on without the contact's name, and the ring is never delayed past that or skipped.
+The name is made safe for Telnyx: accents are dropped (José becomes Jose), apostrophes removed, every other character outside letters, numbers, spaces and `-_~!.+` (quotes, commas, brackets, control characters, other scripts) becomes a space, and it is cut to 40 characters.
+A name with no letter left is not sent, so a name written only in another script shows the number.
+If Telnyx refuses the Dial with 400 or 422 while a name is on it, the app is dialed again at once without the name, so a name can never cost the ring.
+The cell step never gets a name, and calls that are not rung (`RING_MODE` `off`, quiet hours, the receptionist) are unchanged.
+
+Caller ID can be faked, so a name found by number is only as good as the number.
+When the carrier says the number is not verified (STIR/SHAKEN attestation `C`, or `shaken_stir_validated` false, see "Carrier verification"), the name ends with " - not verified", for example "Jordan Sample - not verified"; the name is shortened first so the marker always fits.
+Attestation `A` or `B`, or no attestation at all, carries no marker.
+Calls that arrive without attestation (from carriers or networks that do not sign calls) are common and say nothing either way, and `B` is usual for calls from business phone systems, so marking those would put a warning on ordinary calls from real clients and teach the owner to ignore it.
 
 ### Ringing hours set from the app
 

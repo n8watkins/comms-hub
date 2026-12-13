@@ -4,7 +4,8 @@
 // ringback, is not billed as an assistant call and can never land in anyone's voicemail. For each step
 // the Worker places a new outbound leg with Dial (POST /calls) and bridges it to the waiting caller only
 // when a human accepts:
-//   app step:  Dial APP_SIP_URI for RING_APP_SECS. On call.answered: bridge.
+//   app step:  Dial APP_SIP_URI for RING_APP_SECS, with the caller's name for the ring screen when one is
+//              known (ringname.ts). On call.answered: bridge.
 //   cell step: Dial OWNER_CELL for RING_CELL_SECS. On call.answered: "Press 1 to accept" (gather_using_speak,
 //              one digit, two tries). Only a 1 bridges; anything else hangs the cell leg up.
 // A leg that ends without having been bridged (no answer, declined, unregistered, failed, rejected at the
@@ -20,8 +21,9 @@
 // Human steps only run while D1 works (the caller checks that first): without it a leg could not be found
 // again to cancel, so the call goes straight to the assistant.
 
-import { getCall, upsertCall, type CallPatch, type HumanDevice } from "./calls";
+import { getCall, upsertCall, type Attestation, type CallPatch, type HumanDevice } from "./calls";
 import { TIME_ZONE } from "./limits";
+import { ringDisplayName } from "./ringname";
 import { decideWithHours, type RingHours } from "./ringhours";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 
@@ -249,6 +251,10 @@ export interface RingStart {
   from: string | null;
   to: string | null;
   connectionId: string;
+  /** For the name the app shows (ringname.ts): the carrier's caller name and its verdict on the number. */
+  carrierName?: string | null;
+  attestation?: Attestation | null;
+  attestationValidated?: boolean | null;
 }
 
 async function bestEffort(deps: RingDeps, op: string, fn: () => Promise<unknown>): Promise<void> {
@@ -282,7 +288,7 @@ async function hangUpLeg(deps: RingDeps, callControlId: string, commandId: strin
  * Rings the first phone of `steps` that can be dialed. Returns false when none could be (each failure is
  * logged), so the caller goes on to the assistant. Never throws.
  */
-async function ringNext(deps: RingDeps, base: Omit<LegState, "s" | "w" | "p">, steps: HumanDevice[]): Promise<boolean> {
+async function ringNext(deps: RingDeps, base: Omit<LegState, "s" | "w" | "p">, steps: HumanDevice[], appName: string | null = null): Promise<boolean> {
   const { config } = deps;
   for (let i = 0; i < steps.length; i += 1) {
     const w = steps[i];
@@ -299,17 +305,17 @@ async function ringNext(deps: RingDeps, base: Omit<LegState, "s" | "w" | "p">, s
       continue;
     }
     try {
-      const leg = await deps.client.dial(
-        {
-          connection_id: base.x,
-          to,
-          from,
-          ...(showCaller ? { diversion: base.t } : {}),
-          timeout_secs: w === "app" ? config.appSecs : config.cellSecs,
-          client_state: encode(state),
-        },
-        `ring-${w}-${base.k}`,
-      );
+      const body = {
+        connection_id: base.x,
+        to,
+        from,
+        ...(showCaller ? { diversion: base.t } : {}),
+        timeout_secs: w === "app" ? config.appSecs : config.cellSecs,
+        client_state: encode(state),
+      };
+      // Only the app gets the caller's name (ringname.ts), and only with the caller's own number as caller id.
+      const name = w === "app" && showCaller ? appName : null;
+      const leg = await dialWithName(deps, body, name, `ring-${w}-${base.k}`);
       deps.log("ring_dialed", { step: w, sessionId: base.k });
       // Remember the ringing leg on the caller's leg and in D1, so a caller who hangs up can have it cancelled.
       try {
@@ -326,6 +332,23 @@ async function ringNext(deps: RingDeps, base: Omit<LegState, "s" | "w" | "p">, s
   return false;
 }
 
+/**
+ * Dials, with `from_display_name` when there is a name. Should Telnyx refuse the request itself (400 or 422,
+ * for example a name it will not take), the phone is dialed again without the name: a name is never worth
+ * a ring that does not happen.
+ */
+async function dialWithName(deps: RingDeps, body: Record<string, unknown>, name: string | null, commandId: string) {
+  if (!name) return deps.client.dial(body, commandId);
+  try {
+    return await deps.client.dial({ ...body, from_display_name: name }, commandId);
+  } catch (error) {
+    if (!(error instanceof TelnyxCommandError) || (error.status !== 400 && error.status !== 422)) throw error;
+    deps.log("ring_name_refused", { status: error.status });
+    // A command id of its own: Telnyx would treat the same id as the refused request.
+    return deps.client.dial(body, `${commandId}-noname`);
+  }
+}
+
 /** Starts ringing the owner's phones for a new call. Falls through to the assistant if none can be rung. */
 export async function startRinging(deps: RingDeps, start: RingStart, steps: HumanDevice[]): Promise<void> {
   const base = {
@@ -335,7 +358,15 @@ export async function startRinging(deps: RingDeps, start: RingStart, steps: Huma
     t: start.to !== null && E164.test(start.to) ? start.to : null,
     x: start.connectionId,
   };
-  if (!(await ringNext(deps, base, steps))) await deps.toAssistant(start.callerControlId, start.sessionId);
+  // The name is looked up only when the app is rung, within its small time budget; it never fails the ring.
+  const appName =
+    steps.includes("app") && deps.config.appSipUri
+      ? await ringDisplayName(
+          { db: deps.db, log: deps.log },
+          { from: base.f, carrierName: start.carrierName ?? null, attestation: start.attestation ?? null, attestationValidated: start.attestationValidated ?? null },
+        )
+      : null;
+  if (!(await ringNext(deps, base, steps, appName))) await deps.toAssistant(start.callerControlId, start.sessionId);
 }
 
 /**

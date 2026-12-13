@@ -30,7 +30,9 @@ import { businessNumber, handleNativeSignIn, NATIVE_SIGN_IN_PATH, type NativeEnv
 import { handleSettings } from "./settings";
 import { handleCounts, handlePushToken } from "./push";
 import { callingConfigured, readStatus, type StatusEnv } from "./status";
-import { handlePeople } from "./people";
+import { handlePeople, handlePersonDelete } from "./people";
+import { BACKUP_WARN_SHARE, MAX_DB_BYTES } from "../backup";
+import { readStorage } from "../retention";
 import { handleTexts, textingOff } from "./texts";
 import { textingOn, type TextingEnv } from "../texting/config";
 import { searchTexts } from "../texting/search";
@@ -362,7 +364,14 @@ export async function handleApi(request: Request, env: ApiEnv, deps: ApiDeps): P
       case "texts":
         return textingOn(env) ? await handleTexts(request, env, { fetch: deps.fetch, log: deps.log }, rest) : textingOff();
       case "people":
+        if (rest.length === 2 && rest[1] === "delete") {
+          return await handlePersonDelete(request, { db: env.DB, bucket: env.RECORDINGS, log: deps.log }, rest[0] ?? "", textingOn(env));
+        }
         return await handlePeople(request, env.DB, rest, textingOn(env));
+      case "storage":
+        if (rest.length > 0) return notFound();
+        if (request.method !== "GET") return methodNotAllowed("GET");
+        return json(200, { storage: await readStorage(env.DB, MAX_DB_BYTES, BACKUP_WARN_SHARE) });
       case "blocked":
         return await handleBlocked(request, env, rest);
       case "voicemail-list":

@@ -29,6 +29,7 @@ import {
 } from "./links";
 import { listState, numberActions, type ListState } from "./blocklist";
 import { copyRecording, getRecording, needsRetry, type RecordingDeps, type RecordingRow } from "./recordings";
+import { PERIOD_LABELS, isPeriod } from "./retention";
 import { assistantNameCapitalized } from "./assistant";
 import { lineFor } from "./lines";
 import { DEFAULT_CENTS_PER_MINUTE } from "./limits";
@@ -249,6 +250,10 @@ function messagesHtml(call: CallRow, messages: TranscriptMessage[], assistant: s
 
 /** The recording: a Listen button like the emails', a seek bar once it plays, and the native player as fallback. */
 function audioHtml(recording: RecordingRow | null, audioUrl: string | null, lengthSecs: number | null): string {
+  if (recording?.removed_at) {
+    const label = isPeriod(recording.removed_after) && recording.removed_after !== "forever" ? PERIOD_LABELS[recording.removed_after] : null;
+    return `<p class="none">${label ? `Recording removed after ${escapeHtml(label)}.` : "The recording was removed."}</p>`;
+  }
   if (!(recording?.stored_at && audioUrl)) return `<p class="none">The recording is still being saved. Reload this page in a minute.</p>`;
   const len = lengthSecs !== null && lengthSecs > 0 ? relative(lengthSecs) : "";
   return `<audio id="rec" controls preload="metadata" src="${escapeHtml(audioUrl)}"${lengthSecs ? ` data-len="${Math.round(lengthSecs)}"` : ""}></audio>
@@ -468,7 +473,7 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
   if (needsRetry(recording)) deps.background(copyRecording(deps, sessionId, [], recording?.recording_id ?? null));
 
   const origin = url.origin;
-  const audioUrl = recording?.stored_at ? await buildCallLink(origin, deps.linkSecret, "audio", sessionId, AUDIO_LINK_TTL_SECONDS) : null;
+  const audioUrl = recording?.stored_at && !recording.removed_at ? await buildCallLink(origin, deps.linkSecret, "audio", sessionId, AUDIO_LINK_TTL_SECONDS) : null;
   const actions = await numberActions(origin, deps.linkSecret, call.from_number, state, PAGE_LINK_TTL_SECONDS, deps.assistantName);
   const listsUrl = hubListsUrl(deps.hubUrl) ?? (await buildListsLink(origin, deps.linkSecret, PAGE_LINK_TTL_SECONDS));
 

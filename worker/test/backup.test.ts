@@ -454,6 +454,7 @@ describe("a failed backup", () => {
       ["hold_expiry", true],
       ["daily_digest", true],
       ["db_backup", true],
+      ["retention", true],
       ["balance_check", true],
     ]);
     // The job logs through the Worker's own logger; its record in D1 shows it failed.

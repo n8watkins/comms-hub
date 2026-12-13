@@ -42,6 +42,12 @@ export const MAX_ATTEMPTS = 4;
 export const BACKUP_CLAIM_TTL_MS = 10 * 60 * 1000;
 /** A database larger than this is not dumped in one Worker run (128 MB of memory): the job fails visibly instead. */
 export const MAX_DB_BYTES = 20 * 1024 * 1024;
+/**
+ * The owner is warned well before that ceiling: at this share the app's "Data and storage" turns amber and the
+ * backup emails once a month; at BACKUP_URGENT_SHARE it emails again (storage_alerts, migration 0022).
+ */
+export const BACKUP_WARN_SHARE = 0.7;
+export const BACKUP_URGENT_SHARE = 0.9;
 
 /** The step that failed. A fixed word, so a log line or a stored error never holds data. */
 export type BackupStep = "schema" | "too_large" | "schema_changed" | "read" | "encode" | "upload" | "verify" | "unknown";
@@ -100,6 +106,8 @@ export interface DumpResult {
   sql: string;
   tables: number;
   rows: number;
+  /** D1's own size of the database (meta.size_after), or 0 when D1 did not say. */
+  sizeBytes: number;
 }
 
 /** Reads the whole database (every table, from one instant) and returns it as SQL text. */
@@ -143,7 +151,7 @@ export async function dumpDatabase(db: D1Database, now: Date): Promise<DumpResul
   });
   // Indexes, triggers and views last, so loading the rows is not slowed by them.
   for (const o of objects) if (o.type !== "table") lines.push(`${o.sql};`);
-  return { sql: `${lines.join("\n")}\n`, tables: tables.length, rows };
+  return { sql: `${lines.join("\n")}\n`, tables: tables.length, rows, sizeBytes: size };
 }
 
 async function gzip(text: string): Promise<Uint8Array> {
@@ -227,6 +235,56 @@ export function composeBackupAlert(days: number, lastStep: string, now: Date): A
     ].join("\n"),
     html: shell(subject, `Failed ${days} days in a row. Calls are not affected.`, rows),
   };
+}
+
+export type SizeLevel = "warn70" | "warn90";
+
+const megabytes = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
+
+export function composeSizeWarning(bytes: number, now: Date): AlertEmail {
+  const percent = Math.round((bytes / MAX_DB_BYTES) * 100);
+  const subject = `Comms Hub: the database is at ${percent}% of what the nightly backup can copy`;
+  const lead = `The call database is ${megabytes(bytes)} MB. The nightly backup refuses a database over ${megabytes(MAX_DB_BYTES)} MB, so it will stop working if this keeps growing. Calls are not affected.`;
+  const fix =
+    "Choose how long recordings and transcripts are kept in the app (Settings, Data and storage), which frees space at the next cleanup. If the call log itself has grown this large, the backup needs to move to the D1 export (see \"Nightly database backup\" in worker/README.md).";
+  const rows = [
+    paragraph(lead),
+    panel("What to do", escapeHtml(fix), "warn"),
+    footnote([`Sent ${now.toISOString().slice(0, 16).replace("T", " ")} UTC. You get this at most once a month, and once more at 90%.`]),
+  ].join("\n");
+  return {
+    subject,
+    text: [lead, fix, "You get this at most once a month, and once more at 90%.", ""].join("\n"),
+    html: shell(subject, `${megabytes(bytes)} MB of ${megabytes(MAX_DB_BYTES)} MB. Calls are not affected.`, rows),
+  };
+}
+
+/** Emails once per month and level when the database passes BACKUP_WARN_SHARE (and BACKUP_URGENT_SHARE) of the ceiling. Never throws. */
+export async function warnIfNearCeiling(deps: Pick<BackupDeps, "db" | "send" | "log">, bytes: number, now: Date): Promise<SizeLevel | null> {
+  const level: SizeLevel | null = bytes >= MAX_DB_BYTES * BACKUP_URGENT_SHARE ? "warn90" : bytes >= MAX_DB_BYTES * BACKUP_WARN_SHARE ? "warn70" : null;
+  if (!level) return null;
+  const month = localClock(now).dayKey.slice(0, 7);
+  try {
+    const claim = await deps.db
+      .prepare("INSERT OR IGNORE INTO storage_alerts (level, period_key, claimed_at) VALUES (?1, ?2, ?3)")
+      .bind(level, month, now.toISOString())
+      .run();
+    if (claim.meta.changes !== 1) return null;
+    try {
+      await deps.send(composeSizeWarning(bytes, now));
+    } catch {
+      await deps.db.prepare("DELETE FROM storage_alerts WHERE level = ?1 AND period_key = ?2").bind(level, month).run();
+      deps.log("db_size_warning_failed", { level });
+      return null;
+    }
+    await deps.db.prepare("UPDATE storage_alerts SET emailed_at = ?3 WHERE level = ?1 AND period_key = ?2").bind(level, month, now.toISOString()).run();
+    deps.log("db_size_warning_sent", { level });
+    return level;
+  } catch {
+    // Migration 0022 not applied yet, or D1 refused: the warning waits, the backup is unaffected.
+    deps.log("db_size_warning_failed", { level });
+    return null;
+  }
 }
 
 // -- The job ----------------------------------------------------------------------------------------
@@ -332,6 +390,7 @@ export async function runDatabaseBackup(deps: BackupDeps, now: Date = new Date()
     } catch {
       deps.log("db_backup_prune_failed", {});
     }
+    await warnIfNearCeiling(deps, dump.sizeBytes, now);
     return "ok";
   } catch (error) {
     const code: BackupStep = error instanceof BackupStepError ? error.step : step;

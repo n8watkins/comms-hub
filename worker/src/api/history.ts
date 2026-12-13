@@ -12,6 +12,7 @@ import { formatPhone } from "../phone";
 import { MAX_TRANSCRIPT_CHARS, voicemailTranscriptOf } from "../transcribe";
 import { bookingsByCall, type Booking } from "./meetings";
 import { clean } from "../summary";
+import { PERIOD_LABELS, isPeriod } from "../retention";
 import {
   FLAG_LABELS,
   TYPE_LABELS,
@@ -81,6 +82,25 @@ export interface CallListItem {
   to: string | null;
   /** How an outgoing call ended (outbound.ts, `Outcome`), or null for an incoming call or while it is on. */
   outgoingResult: string | null;
+  /** Set when the retention cleanup removed the recording (audio is then "none"): "Recording removed after 90 days". */
+  recordingRemoved: Removal | null;
+  /** Set when the retention cleanup removed what was said (summary, conversation, voicemail words). */
+  transcriptRemoved: Removal | null;
+}
+
+/** What the retention cleanup removed and under which period (retention.ts). */
+export interface Removal {
+  removedAt: string;
+  /** The period word, such as "90d". */
+  period: string;
+  /** Its words, such as "90 days". */
+  periodLabel: string;
+}
+
+function removalOf(at: string | null, period: string | null): Removal | null {
+  if (!at) return null;
+  const known = isPeriod(period) ? period : null;
+  return { removedAt: at, period: known ?? "", periodLabel: known ? PERIOD_LABELS[known] : "" };
 }
 
 /** A Google contact as the clients show it. The email address stays on the server. */
@@ -151,6 +171,10 @@ interface Row {
   rec_stored_at: string | null;
   direction: string | null;
   end_reason: string | null;
+  rec_removed_at: string | null;
+  rec_removed_after: string | null;
+  transcript_removed_at: string | null;
+  transcript_removed_after: string | null;
 }
 
 const SELECT = `
@@ -158,9 +182,9 @@ SELECT c.call_session_id, c.from_number, c.to_number, c.caller_name, c.received_
        c.duration_secs, c.recording_secs, c.screening, c.route, c.fallback_reason,
        c.call_control_id, c.answered_by, c.caller_attestation, c.caller_attestation_validated,
        c.voicemail_transcript, c.voicemail_transcript_status, c.voicemail_transcript_at, c.seen_at,
-       c.direction, c.end_reason,
+       c.direction, c.end_reason, c.transcript_removed_at, c.transcript_removed_after,
        (SELECT i.summary_json FROM insights i WHERE i.call_session_id = c.call_session_id ORDER BY i.received_at DESC LIMIT 1) AS summary_json,
-       r.call_session_id AS rec_row, r.stored_at AS rec_stored_at,
+       r.call_session_id AS rec_row, r.stored_at AS rec_stored_at, r.removed_at AS rec_removed_at, r.removed_after AS rec_removed_after,
        cc.display_name AS contact_name, cc.organization AS contact_organization, cc.is_personal AS contact_personal
 FROM calls c
 LEFT JOIN call_recordings r ON r.call_session_id = c.call_session_id
@@ -253,7 +277,7 @@ function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null
     fallbackReason: row.fallback_reason,
     flags: (summary?.flags ?? []).map((code) => ({ code, label: FLAG_LABELS[code] })),
     isSpam: summary?.isSpam ?? false,
-    audio: row.rec_stored_at ? "ready" : hasRecording ? "saving" : "none",
+    audio: row.rec_removed_at ? "none" : row.rec_stored_at ? "ready" : hasRecording ? "saving" : "none",
     recordingSecs: row.recording_secs,
     contact: contactOf(row),
     booking,
@@ -265,6 +289,8 @@ function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null
     direction: outgoing ? "outgoing" : "incoming",
     to: row.to_number,
     outgoingResult: outgoing && isOutcome(row.end_reason) ? row.end_reason : null,
+    recordingRemoved: removalOf(row.rec_removed_at, row.rec_removed_after),
+    transcriptRemoved: removalOf(row.transcript_removed_at, row.transcript_removed_after),
   };
 }
 

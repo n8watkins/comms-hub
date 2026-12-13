@@ -36,6 +36,7 @@ const NAMES = [
   "0019_booking_cancelled.sql",
   "0020_booking_calendar.sql",
   "0021_texting.sql",
+  "0022_retention.sql",
 ];
 
 async function apply(name: string): Promise<void> {
@@ -124,6 +125,10 @@ describe("migrations", () => {
         "oauth_states",
         "owner_settings",
         "push_sends",
+        "recording_deletes",
+        "retention_days",
+        "retention_settings",
+        "storage_alerts",
         "text_messages",
         "text_opt_outs",
         "transcript_messages",
@@ -195,6 +200,23 @@ describe("migrations", () => {
     expect(await db.prepare("SELECT media_count, status_rank, read_at FROM text_messages WHERE id = 't1'").first()).toEqual({ media_count: 0, status_rank: 0, read_at: null });
     await db.prepare("INSERT INTO text_opt_outs (number, keyword, opted_out_at) VALUES ('+15555550123', 'STOP', 'x')").run();
     await expect(db.prepare("INSERT INTO text_opt_outs (number, keyword, opted_out_at) VALUES ('+15555550123', 'STOP', 'y')").run()).rejects.toThrow(/UNIQUE|PRIMARY/);
+  });
+
+  it("0022 needs none of texting's tables, keeps every row and takes only known periods", async () => {
+    // The live database may not have 0018 to 0021; 0022 must apply on top of 0017 alone.
+    for (const name of NAMES.slice(0, NAMES.indexOf("0019_booking_cancelled.sql"))) await apply(name);
+    const call = await fullRow("s-kept", "voicemail");
+    await db.prepare("INSERT INTO call_recordings (call_session_id, recording_id, created_at) VALUES ('s-kept', 'rec-1', 'c')").run();
+    await apply("0022_retention.sql");
+    expect((await readRow("s-kept"))?.call_session_id).toBe(call.call_session_id);
+    expect(await db.prepare("SELECT removed_at, removed_after FROM call_recordings").first()).toEqual({ removed_at: null, removed_after: null });
+    expect(await db.prepare("SELECT transcript_removed_at, transcript_removed_after FROM calls").first()).toEqual({ transcript_removed_at: null, transcript_removed_after: null });
+    // No row means nothing was chosen.
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM retention_settings").first<number>("n")).toBe(0);
+    await db.prepare("INSERT INTO retention_settings (id, recordings, transcripts, updated_at) VALUES (1, '90d', 'forever', 'u')").run();
+    await expect(db.prepare("UPDATE retention_settings SET recordings = '7d'").run()).rejects.toThrow(/CHECK/);
+    await expect(db.prepare("INSERT INTO retention_settings (id, recordings, transcripts, updated_at) VALUES (2, '90d', '1y', 'u')").run()).rejects.toThrow(/CHECK/);
+    expect(await indexes("events")).toEqual(expect.arrayContaining(["events_received_at"]));
   });
 
   it("are each detected by the deep health check, which fails until the last one is applied", async () => {

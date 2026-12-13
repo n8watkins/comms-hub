@@ -54,6 +54,12 @@ export interface TelnyxClient {
   downloadRecording(url: string): Promise<RecordingFile>;
   /** GET /recordings/{recording_id}: its `download_urls.mp3` (or `.wav`), or null when it has none. */
   recordingDownloadUrl(recordingId: string): Promise<string | null>;
+  /**
+   * DELETE /recordings/{recording_id}: permanently deletes Telnyx's own copy of a recording. Resolves when it is
+   * gone (2xx, or 404 because it already was); throws TelnyxCommandError otherwise. Only the retention cleanup and
+   * "delete this person's data" call it (retention.ts). Not tried against the live account yet.
+   */
+  deleteRecording(recordingId: string): Promise<void>;
 }
 
 export interface TelnyxClientOptions {
@@ -156,6 +162,17 @@ export function createTelnyxClient(options: TelnyxClientOptions): TelnyxClient {
       const urls = json.data?.download_urls;
       const pick = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
       return pick(urls?.mp3) ?? pick(urls?.wav);
+    },
+
+    async deleteRecording(recordingId) {
+      try {
+        const response = await send("recording_delete", "DELETE", `/recordings/${encodeURIComponent(recordingId)}`);
+        await response.body?.cancel();
+      } catch (error) {
+        // Already gone counts as done: a repeated delete must not keep failing.
+        if (error instanceof TelnyxCommandError && error.status === 404) return;
+        throw error;
+      }
     },
 
     async command(callControlId, action, body, commandId) {

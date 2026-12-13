@@ -230,6 +230,7 @@ class ScreenshotTest {
             onRefresh = {},
             onLoadMore = {},
             onOpen = {},
+            onSearch = {},
         )
     }
 

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Search across the calls: the field on the Messages tab and the search screen -->
+    <string name="search_entry">Search calls and messages</string>
+    <string name="search_field_hint">Search calls and messages</string>
+    <string name="search_back">Close search</string>
+    <string name="search_clear">Clear search</string>
+    <string name="search_too_short">Type at least 2 characters</string>
+    <string name="search_too_short_body">Search finds names, numbers, summaries, conversations and voicemail words.</string>
+    <string name="search_nothing">Nothing found</string>
+    <string name="search_nothing_body">Try other words, or part of a name or number.</string>
+    <string name="search_searching">Searching…</string>
+    <string name="search_more_failed">More results could not be loaded.</string>
+    <string name="search_kind_receptionist">Receptionist</string>
+    <string name="search_kind_voicemail">Voicemail</string>
+    <string name="search_kind_answered">Answered</string>
+    <string name="search_kind_missed">Missed</string>
+    <string name="search_kind_outgoing">You called</string>
+    <string name="search_kind_blocked">Blocked</string>
+    <string name="search_kind_other">Call</string>
+</resources>

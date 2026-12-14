@@ -42,6 +42,7 @@ export const MIGRATION_PROBES = [
   "SELECT assistant_started_at FROM calls LIMIT 1", // 0022
   "SELECT r.removed_at, c.transcript_removed_at FROM call_recordings r, calls c LIMIT 1", // 0023
   "SELECT 1 FROM retention_settings, recording_deletes, retention_days, storage_alerts LIMIT 1", // 0023
+  "SELECT l.id, s.line_id, c.line_id, b.line_id, cs.line_id FROM lines l, line_settings s, calls c, bookings b, contact_suggestions cs LIMIT 1", // 0024
 ] as const;
 
 /**

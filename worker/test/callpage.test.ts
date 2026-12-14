@@ -463,6 +463,9 @@ describe("GET /brand/...", () => {
       ["n8-mark-24.png", 24],
       ["n8-mark-48.png", 48],
       ["n8-mark-72.png", 72],
+      ["tfp-tile-24.png", 24],
+      ["tfp-tile-48.png", 48],
+      ["tfp-tile-72.png", 72],
       // Every email icon: action icons at 54 px (18 px drawn), detail icons at 48 px (16 px drawn).
       ...Object.keys(ICON_FILES).map((f) => [f, f.endsWith("-gray.png") ? 48 : 54] as const),
     ] as const;

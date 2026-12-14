@@ -784,6 +784,7 @@ The icons are small PNGs served by this Worker under `/brand/` (public, cached f
   The tile carries its own dark background, so it does; the transparent cyan and navy mark would lose its navy 8 on dark.
 - The pages show the same tile, in light and dark (`n8-tile-*`, 24, 48 and 72 px), so the brand looks the same in an email and on the page it opens; the tile's own navy and its blue edge read on the white card and on the dark one.
   The transparent mark (`n8-mark-*`) is still served for anything that wants the bare mark on a light background.
+- Tech for Pros' line shows its app icon as a tile (`tfp-tile-*`, 24, 48 and 72 px) in the emails and on the pages: a blue rounded tile of its own, so it reads on white and on Gmail's dark surfaces alike.
 - The line icons are drawn once, as SVG, in `src/icons.ts`. The pages show them inline in the text color; the emails show PNG renderings of the same drawings (`src/iconfiles.ts`, `icon-<name>-<color>.png`), because Gmail strips SVG and has no web fonts.
   - Action icons, 18 px drawn (54 px files): Listen (a play symbol), Read transcript (a page), Block (a ring with a slash, red #d23f31), Send to voicemail (the voicemail reels), Unblock (an undo arrow: a check would read as "confirm"), Let Hazel answer (a speech bubble), Call back (a handset), Save contact (a person with a plus, on the email link and the page's button), Add this email (an envelope). Blue #2f7ae5 on outlined buttons and links, white on filled ones.
   - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Called from and Phone (a handset), Callback (a handset with an outgoing arrow), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the contact match and Name (a person), and the title of a voicemail's "What they said" (a page, as on Read transcript).
@@ -1289,6 +1290,7 @@ When a detail is opened for a call whose recording copy failed, the copy is retr
    Outgoing calls show `businessNumber` from the sign-in answer or `/api/session`.
 5. On sign-out it calls `DELETE /api/devices/<its own id>` (from `/api/session`), which revokes its token.
 6. A 401 means the token was revoked: the app forgets it and asks for a new one.
+7. It reads `GET /api/lines`; with more than one line it shows each item's `line`, offers the line filter, shows which line is ringing and asks which line to call from (see "Lines").
 
 ### Setting up Cloudflare Access (run later, by the operator)
 
@@ -1444,6 +1446,108 @@ The free allowance is shared with the recordings bucket (call audio, kept 90 day
   The Hub already refreshes the list after every call, so they appear as soon as the server has them.
 - The exact signaling hosts of the SDK beyond `rtc.telnyx.com`; the policy allows `wss://*.telnyx.com`.
 
+## Lines
+
+The account can answer more than one business number: today n8builds.dev (the default line) and Tech for Pros, on the same Telnyx account, the same Worker and the same app.
+Each line has its own icon, its own receptionist and settings of its own; everything else is shared.
+The code is `src/lines.ts` (the model and the icons), `src/linesettings.ts` (per-line settings over the shared ones) and `src/api/lines.ts` (the API).
+
+### The model
+
+Migration `0024_lines.sql` adds the `lines` table, one row per number, and `line_settings`, one row per line that has settings of its own.
+It also adds `line_id` to `calls`, `bookings` and `contact_suggestions`, and fills it for every row already stored: a call by its number (the number called, or the number called from for an outgoing call), else the default line.
+It creates only the default line, `n8builds`, with no number, so with one line every call, email and API answer is what it was before.
+A `line_id` that is null (a row written before the column was filled) reads as the default line everywhere.
+`account_id` is reserved for an account that owns lines later; nothing reads it yet.
+
+| Per line | Shared by every line |
+| --- | --- |
+| The number, the name and the icon (or chip colors when there is no icon) | The block list and spam screening |
+| The receptionist (`assistant_id`; one Hazel per line, same name and voice) | The spending limit (one total; spend is shown per line) |
+| Ring hours and "the receptionist takes every call" | Retention, storage and backups |
+| Meeting settings, and the calendar holds are written to (`booking_calendar_id`) | Google contacts (one list; a contact saved from a call gets its line's label) |
+| Where its call emails go (`summary_email`, else `EMAIL_TO`) | Devices, push, alerts and the daily and weekly emails |
+| The caller id of its outgoing calls | Free and busy: every line's calendar is checked |
+| `texting` (always off; texting per line is not built) | |
+
+A call to a number no line has is the default line's.
+A line other than the default without an assistant takes a message (`no_assistant_configured`), never another line's receptionist.
+Free and busy times are read from the shared busy calendars plus every line's booking calendar, so a meeting on one line blocks that time on the other.
+A contact saved from a call gets `lines.contact_label`, else `LABEL_N8BUILDS` on the default line and `LABEL_TECHFORPROS` on `techforpros`, else the line's name; Google creates the label if it is missing.
+
+### Settings per line
+
+Each per-line setting is either the line's own value or "Same as all lines" (null), which follows the shared setting (`owner_settings` and the variables).
+`GET /api/lines/<id>/settings` answers the line's own values, the shared ones and what applies (`effective`).
+Owner actions from the app (confirming, declining, cancelling or moving a meeting) use the shared meeting rules; the receptionist's lookups and holds use the line's.
+
+### The emails
+
+A call email, a voicemail email and a hold email show the line's icon and name at the top and go to the line's `summary_email` (a verified Email Routing destination), else to `EMAIL_TO`.
+The daily list and the weekly summary are one email each: with calls on one line they look as before, with several lines they have a section per line, its icon first, default line first.
+
+### Owner API
+
+Every call, meeting, search hit and person-history item carries `line: {id, name, numberLast4, icon}`.
+`icon` is `{x1, x2, x3}`, the tile's URLs on this Worker at 24, 48 and 72 px (`/brand/n8-tile-*.png` for N8 Builds, `/brand/tfp-tile-*.png` for Tech for Pros), or null for a line without an icon: show `name` then, in the line's chip colors from `GET /api/lines`.
+Only the last four digits of a number are ever sent.
+
+```json
+{
+  "id": "v3:session-0001",
+  "from": "+15555550101",
+  "kind": "assistant",
+  "line": { "id": "techforpros", "name": "techforpros.com", "numberLast4": "0188", "icon": null }
+}
+```
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/lines` | `{lines: [{id, name, numberLast4, icon, isDefault, position, chip: {bg, fg}, configured: {number, assistant, bookingCalendar, summaryEmail}, texting}]}`, default first. `configured` says only whether a value is set, never the value. |
+| `GET /api/lines/<id>/settings` | `{line, ringing: {takeAll, schedules, effective}, meetings: {own, shared, effective}, updatedAt}`. `takeAll`, `schedules` and `own` are null for "Same as all lines". 404 for an unknown line. |
+| `PUT /api/lines/<id>/settings/ringing` | Body `{takeAll, schedules}`, both required, each a value or null. `schedules` has the shape of `PUT /api/settings/ringing`. 400 `bad_settings`. |
+| `PUT /api/lines/<id>/settings/meetings` | Body `{meetings: {minutes?, bufferMinutes?, callWindow?, inPersonWindow?, days?} \| null}`; windows are minutes after midnight, days 1 (Monday) to 7. 400 `bad_settings`. |
+| `GET /api/calls?line=<id>` | The call list of one line (with every filter). 400 `bad_line` for an unknown line. |
+| `GET /api/calls/ringing` | `{calls: [{id, from, callerIdName, receivedAt, line}]}`: incoming calls ringing the owner now (started in the last 3 minutes, not answered, not ended), newest first. |
+| `POST /api/contacts` | Takes an optional `line` (a line id): the new contact gets that line's label. 400 `unknown_line`. |
+
+`GET /api/status` adds `spend.byLine: [{line: {id, name}, today, month}]`, one entry per line; the limit stays one total.
+
+### Which line is ringing (for the Android app)
+
+The app learns the line of an incoming call three ways, the first that arrives wins:
+
+1. The SIP INVITE of the app's leg carries `X-Hub-Line: <line id>` and `X-Hub-Call: <call id>` (Telnyx `custom_headers` on the Dial).
+   The Telnyx Android SDK hands INVITE headers to the app once the call is up on its socket, on the push path and the socket path alike.
+   The headers are sent only while the account has more than one line, so a single line rings exactly as before.
+2. Before the socket is up (a push woke the app), `GET /api/calls/ringing` lists the calls ringing now with their line; match the push's caller number to `from`.
+3. Push notifications about a call (message, voicemail, meeting hold) carry `line_id` in their data, again only with more than one line.
+
+The app shows the line's icon (or name) on the incoming call screen, in the call list and on each call, and can filter the list with `?line=`.
+
+### Which line a call goes out on
+
+The app (or the Hub) names the line in the outgoing call's `X-Hub-Line` custom header: a line id, or a line's number.
+Without the header the Worker uses the line the person last called (a call back), else the default line.
+The caller id is the line's number, or `BUSINESS_NUMBER` on the default line while it has none.
+A header naming no line of the account is refused before anything is dialed, with the outcome `refused:unknown_line` (the app should word it as "That line is not one of yours").
+
+### Setting up a line (the owner, in this order)
+
+Nothing here runs on its own; every step changes the live account and waits for the owner's word.
+
+1. Apply migration 0024 on its own, the same way as 0022 and 0023: `migrations apply` would also apply 0021, which must stay unapplied.
+   `npx wrangler d1 execute comms-hub-calls --remote --file migrations/0024_lines.sql`, then record it so a later `migrations apply` skips it: `npx wrangler d1 execute comms-hub-calls --remote --command "INSERT INTO d1_migrations (name) VALUES ('0024_lines.sql')"`.
+   Then deploy the Worker; with one line it behaves as before.
+2. Create the line's receptionist: `pass-env run -- node scripts/telnyx-assistant-sync.mjs techforpros` (try `--dry-run` first; it changes no number).
+3. Add the line with its number and that assistant id, and move its past calls onto it:
+   `pass-env run -- node scripts/line-set.mjs techforpros --create --name techforpros.com --number env:<NAME> --assistant-id <id> --backfill --dry-run`, then again without `--dry-run`.
+   `env:<NAME>` reads a value from the environment, so a real number never appears on the command line or in the repository.
+4. Optionally set `--calendar-id` (where its holds go), `--summary-email` (a verified Email Routing destination) and `--contact-label`.
+5. Point the number's Telnyx connection at this Worker's Call Control app (the same one as the default line's number), and add any other Tech for Pros calendar to `GOOGLE_BUSY_CALENDAR_IDS` (a line's booking calendar already counts as busy).
+
+`node scripts/line-set.mjs --list` shows each line and what is set on it, never the values.
+
 ## Events
 
 State between events travels in `client_state` (base64 JSON), so the flow also works while D1 is down.
@@ -1529,6 +1633,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0020_booking_calendar.sql` | Adds `bookings.calendar_id` (the calendar the booking's event is on; null for bookings made before, which the Worker treats as `primary`). |
 | `0022_assistant_started.sql` | Adds `calls.assistant_started_at` (when the Worker gave the call to the assistant, see "Spending limit") and an index on it. Apply it before deploying the code that uses it: without the column every claim fails, so every caller gets voicemail (`limit_unavailable`) and `/health/deep` reports `migrations` false. |
 | `0023_retention.sql` | Adds `retention_settings` (empty until the owner chooses, which reads as Keep forever), `call_recordings.removed_at` and `removed_after`, `calls.transcript_removed_at` and `transcript_removed_after`, `recording_deletes` (Telnyx deletes still to retry), `retention_days` (the cleanup's daily report) and `storage_alerts` (when the database-size email last went out). It needs nothing from 0021. Apply it before deploying the Worker that carries it: the call list reads its columns and `/health/deep` checks it. |
+| `0024_lines.sql` | Adds `lines` (one row per business number; only the default line `n8builds` is created, with no number) and `line_settings`, and `line_id` on `calls`, `bookings` and `contact_suggestions`, filled for every row already stored (see "Lines"). It needs nothing from 0021 and applies on a database with 0020, 0022 and 0023 only. Apply it before deploying the Worker that carries it: new calls, holds and suggestions are written with `line_id`, and `/health/deep` checks it. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.

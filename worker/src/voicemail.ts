@@ -6,7 +6,7 @@ import { VOICEMAIL_LIST_REASON, escapeHtml, formatLength, formatLocalTime, noOrp
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, hubCallUrl } from "./links";
 import { assistantNameCapitalized, assistantName } from "./assistant";
 import { listState, numberActions } from "./blocklist";
-import { lineFor } from "./lines";
+import { BUILTIN_DEFAULT_LINE, lineOfCall, loadLines, type Line } from "./lines";
 import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
 import { actionsProminent, blockOnly, fitWords, mediaButtons, renderCallEmail, type Email } from "./summaryemail";
@@ -64,6 +64,8 @@ export interface VoicemailEmailContext {
   assetOrigin?: string | null;
   /** The owner's Google contact name for the caller's number, when the number is in the contacts. */
   contactName?: string | null;
+  /** The line the call came in on; read from the row against the built-in default line when missing. */
+  line?: Line;
 }
 
 export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
@@ -77,7 +79,7 @@ export function composeVoicemailEmail(ctx: VoicemailEmailContext): Email {
   const actions = ctx.actions ?? blockOnly(ctx.blockUrl);
   const length = formatLength(ctx.recordingSecs);
   const subject = clean(`Voicemail: ${who}${length ? ` (${length})` : ""}`, 70);
-  const line = lineFor(call.to_number);
+  const line = ctx.line ?? lineOfCall([BUILTIN_DEFAULT_LINE], call);
   const outcome = outcomeFor({
     route: "voicemail",
     endedBy: "",
@@ -191,8 +193,11 @@ export async function emailVoicemail(
     const state = await listState(deps.db, call.from_number);
     const actions = await numberActions(deps.origin, deps.linkSecret, call.from_number, state, EMAIL_LINK_TTL_SECONDS, deps.assistantName);
     const contact = call.from_number ? await lookupContact(deps.db, call.from_number).catch(() => null) : null;
-    const email = composeVoicemailEmail({
+    // The line the call came in on: its brand on the email, and its own summary address when it has one.
+    const line = lineOfCall(await loadLines(deps.db, deps.log), call);
+    const composed = composeVoicemailEmail({
       call,
+      line,
       recordingSecs,
       viewUrl,
       actions,
@@ -202,6 +207,7 @@ export async function emailVoicemail(
       assetOrigin: deps.origin,
       voicemailTranscript: words,
     });
+    const email = line.summaryEmail ? { ...composed, to: line.summaryEmail } : composed;
     try {
       await deps.send(email);
     } catch {

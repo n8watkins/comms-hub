@@ -4,7 +4,8 @@
 // managed here.
 
 import { useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import type { Device, GoogleStatus, LineStatus, Retention, RetentionPeriod, RetentionPreview } from "../api/types";
+import type { Device, GoogleStatus, LineSettings, LineStatus, LineSummary, MeetingView, Retention, RetentionPeriod, RetentionPreview } from "../api/types";
+import { LineMark } from "../ui/LineMark";
 import { clearCache, useResource } from "../app/data";
 import { useCalling, useHub } from "../app/hub";
 import type { DemoEngine } from "../calling/demo";
@@ -21,6 +22,11 @@ import { DevicePickers } from "./calling";
 
 export const SECTION_INFO: Record<SettingsSection, { label: string; icon: IconName; lede: string }> = {
   line: { label: "Line", icon: "line", lede: "How your line is set up and what it has cost. These live on the server and are read-only here." },
+  lines: {
+    label: "Phone lines",
+    icon: "keypad",
+    lede: "Each number has its own icon, its own receptionist and its own settings. A setting left as Same as all lines follows the shared one.",
+  },
   google: { label: "Contacts and calendar", icon: "calendar", lede: "Google contacts name your callers; your calendar is where Hazel holds proposed meetings." },
   calling: { label: "Calling", icon: "phone", lede: "Take and place calls in this browser while the Hub is open." },
   devices: { label: "Devices", icon: "device", lede: "The Android app signs in with a device token. Create one here, paste it into the app once, and revoke it if the phone is lost." },
@@ -30,7 +36,7 @@ export const SECTION_INFO: Record<SettingsSection, { label: string; icon: IconNa
   account: { label: "Account", icon: "human", lede: "Who is signed in, and what this device keeps." },
 };
 
-const ORDER: SettingsSection[] = ["line", "google", "calling", "devices", "data", "app", "display", "account"];
+const ORDER: SettingsSection[] = ["line", "lines", "google", "calling", "devices", "data", "app", "display", "account"];
 
 /** Cloudflare Access ends the session at this path on the app's own hostname. The preview has no session. */
 export const SIGN_OUT_URL = __PREVIEW__ ? "#calls" : "/cdn-cgi/access/logout";
@@ -78,7 +84,7 @@ function SectionHead({ id }: { id: SettingsSection }) {
 }
 
 /** A group of settings: an icon and a title, then a card. */
-function Group({ title, icon, children }: { title?: string; icon?: IconName; children: ReactNode }) {
+function Group({ title, icon, children }: { title?: ReactNode; icon?: IconName; children: ReactNode }) {
   return (
     <div className="group">
       {title ? (
@@ -167,6 +173,22 @@ function LineSection() {
                 <>
                   <Meter label="Today" spend={s.spend.today} />
                   <Meter label="This month" spend={s.spend.month} />
+                  {s.spend.byLine && s.spend.byLine.length > 1 ? (
+                    <>
+                      <dt>By line</dt>
+                      <dd>
+                        <ul className="spend-lines">
+                          {s.spend.byLine.map((b) => (
+                            <li key={b.line.id}>
+                              <span>{`${b.line.name}:`}</span>
+                              <span className="num">{`${dollars(b.today.cents)} today, ${dollars(b.month.cents)} this month`}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <span className="quiet">One limit covers every line.</span>
+                      </dd>
+                    </>
+                  ) : null}
                   <dt>Limit</dt>
                   <dd>
                     {s.spend.limitReached
@@ -190,6 +212,158 @@ function LineSection() {
                 {s.worker.deployedAt ? <span className="quiet">, deployed {fullTime(s.worker.deployedAt)}</span> : null}
               </dd>
             </dl>
+          </Group>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** "8:00 AM" for minutes after midnight. */
+function minutesClock(m: number): string {
+  const h = Math.floor(m / 60);
+  const min = m % 60;
+  return `${((h + 11) % 12) + 1}:${String(min).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** "30 minutes, Mon to Fri, calls 8:00 AM to 12:00 PM" */
+export function meetingWords(m: MeetingView): string {
+  return `${m.minutes} minutes, ${dayWords(m.days)}, calls ${minutesClock(m.callWindow[0])} to ${minutesClock(m.callWindow[1])}`;
+}
+
+type TakeAll = "same" | "on" | "off";
+const TAKE_ALL: Array<{ id: TakeAll; label: string }> = [
+  // Short enough that the three fit one row at 360 px; the lede and the "Now:" line say what it means.
+  { id: "same", label: "Same as all" },
+  { id: "on", label: "Every call" },
+  { id: "off", label: "Ring me first" },
+];
+const MEETING_LENGTHS = [15, 30, 45, 60];
+
+/** One line: what is set on the server (read-only), and the settings it may have of its own. */
+function LineCard({ line }: { line: LineSummary }) {
+  const { api, assistant, toast, reportError } = useHub();
+  const res = useResource(`line-settings:${line.id}`, () => api.lineSettings(line.id));
+  const [busy, setBusy] = useState(false);
+  const s = res.data;
+  const save = (write: () => Promise<LineSettings>, done: string) => {
+    setBusy(true);
+    write().then(
+      () => {
+        setBusy(false);
+        res.reload();
+        toast(done);
+      },
+      (error: unknown) => {
+        setBusy(false);
+        reportError(error);
+      },
+    );
+  };
+  const takeAll: TakeAll = s?.ringing.takeAll === null || s === null ? "same" : s.ringing.takeAll ? "on" : "off";
+  const ownLength = s?.meetings.own?.minutes ?? null;
+  return (
+    <Group
+      title={
+        <span className="line-title">
+          <LineMark line={line} named size={20} />
+          {line.numberLast4 ? <span className="quiet num">ending {line.numberLast4}</span> : null}
+          {line.isDefault ? <span className="quiet">(main line)</span> : null}
+        </span>
+      }
+    >
+      <dl className="kv">
+        <dt>Number</dt>
+        <dd>{line.configured.number ? "Set" : "Not set yet: no call reaches this line"}</dd>
+        <dt>Receptionist</dt>
+        <dd>{line.configured.assistant ? `${capitalize(assistant)}, this line's own` : "Not set up: callers can leave a message"}</dd>
+        <dt>Meetings go on</dt>
+        <dd>{line.configured.bookingCalendar ? "This line's calendar" : "Your main calendar"}</dd>
+        <dt>Call emails go to</dt>
+        <dd>{line.configured.summaryEmail ? "This line's address" : "Your address"}</dd>
+        <dt>Texting</dt>
+        <dd>Off</dd>
+      </dl>
+      {res.error ? <Notice tone="error">{res.error.message}</Notice> : null}
+      {!s ? (
+        res.error ? null : <LoadingBlock label={`Loading the settings of ${line.name}`} height={120} />
+      ) : (
+        <div className="fields line-fields">
+          <div className="field">
+            <span className="field-label" id={`take-all-${line.id}`}>
+              {capitalize(assistant)} takes
+            </span>
+            <div className="seg" role="group" aria-labelledby={`take-all-${line.id}`}>
+              {TAKE_ALL.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  aria-pressed={takeAll === o.id}
+                  disabled={busy}
+                  onClick={() => {
+                    if (o.id === takeAll) return;
+                    const value = o.id === "same" ? null : o.id === "on";
+                    save(() => api.saveLineTakeAll(line.id, value, s.ringing.schedules), `${line.name}: saved`);
+                  }}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            <p className="group-text">
+              Now: {s.ringing.effective.takeAll ? `${capitalize(assistant)} answers every call on this line.` : "Your phones ring first during your hours."}
+              {s.ringing.schedules ? " This line has hours of its own, set in the Android app." : ""}
+            </p>
+          </div>
+          <div className="field">
+            <label htmlFor={`length-${line.id}`}>Meeting length</label>
+            <select
+              id={`length-${line.id}`}
+              value={ownLength === null ? "same" : String(ownLength)}
+              disabled={busy}
+              onChange={(e) => {
+                const v = e.target.value;
+                const rest = { ...(s.meetings.own ?? {}) };
+                delete rest.minutes;
+                const next = v === "same" ? rest : { ...rest, minutes: Number(v) };
+                save(() => api.saveLineMeetings(line.id, Object.keys(next).length > 0 ? next : null), `${line.name}: saved`);
+              }}
+            >
+              <option value="same">Same as all lines ({s.meetings.shared.minutes} minutes)</option>
+              {MEETING_LENGTHS.map((m) => (
+                <option key={m} value={String(m)}>
+                  {m} minutes
+                </option>
+              ))}
+            </select>
+            <p className="group-text">Meetings now: {meetingWords(s.meetings.effective)}.</p>
+          </div>
+        </div>
+      )}
+    </Group>
+  );
+}
+
+function LinesSection() {
+  const { api } = useHub();
+  const res = useResource("lines", () => api.lines());
+  return (
+    <section aria-labelledby="sec-lines">
+      <SectionHead id="lines" />
+      {res.error ? <Notice tone="error">{res.error.message}</Notice> : null}
+      {res.data === null ? (
+        res.error ? null : res.loading ? (
+          <LoadingBlock label="Loading the lines" />
+        ) : (
+          <p className="quiet">This server has one line and no line settings yet.</p>
+        )
+      ) : (
+        <>
+          {res.data.map((l) => (
+            <LineCard key={l.id} line={l} />
+          ))}
+          <Group title="Shared by every line" icon="shield">
+            <p className="group-text">The block list, spam screening, the spending limit, how long recordings are kept, your contacts, devices and alerts are the same for every line. Free and busy times are checked on every line's calendar.</p>
           </Group>
         </>
       )}
@@ -753,10 +927,12 @@ function useSectionHints(): Partial<Record<SettingsSection, string>> {
   const status = useResource("status", () => api.status());
   const build = useResource("app-build", () => api.latestBuild());
   const storage = useResource("storage", () => api.storage());
+  const lines = useResource("lines", () => api.lines());
   const g = status.data?.google;
   const who = session.status === "ready" ? session.session.signedInAs : null;
   return {
     line: status.data?.spend ? `${dollars(status.data.spend.today.cents)} today` : undefined,
+    lines: lines.data ? (lines.data.length === 1 ? "One line" : `${lines.data.length} lines`) : undefined,
     google: g ? (g.connected ? "Connected" : "Not connected") : undefined,
     calling: calling.line === "ready" ? "Ready" : calling.line === "not_configured" ? "Not set up" : calling.line === "error" ? "Problem" : calling.line === "offline" ? "Offline" : "Connecting",
     data: storage.data?.database.bytes != null ? `${storageSize(storage.data.database.bytes)} of ${storageSize(storage.data.database.backupLimitBytes)}` : undefined,
@@ -821,6 +997,7 @@ export function SettingsPanel({ section }: { section: SettingsSection | null }) 
   return (
     <div className="detail settings-panel">
       {shown === "line" ? <LineSection /> : null}
+      {shown === "lines" ? <LinesSection /> : null}
       {shown === "google" ? <GoogleSection /> : null}
       {shown === "calling" ? <CallingSection /> : null}
       {shown === "devices" ? <DevicesSection /> : null}

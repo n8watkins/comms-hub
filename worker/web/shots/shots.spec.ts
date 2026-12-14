@@ -179,6 +179,11 @@ const STATES: State[] = [
       await p.waitForTimeout(300);
     },
   },
+  { name: "34-calls-one-line", hash: "calls", start: { demo: "oneline" } },
+  { name: "35-calls-line-techforpros", hash: "calls-line-techforpros" },
+  { name: "36-call-with-line", hash: "call-demo-0001-recruiter" },
+  { name: "37-settings-lines", hash: "hub-settings-lines" },
+  { name: "38-keypad-from-line", hash: "keypad", act: (p) => dial(p, "2135550142") },
 ];
 
 for (const s of STATES) {

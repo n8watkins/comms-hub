@@ -179,7 +179,8 @@ function useEntry(key: string | null): { entry: Entry | undefined; error: ApiErr
 
 // -- Call lists -------------------------------------------------------------------------------------
 
-export const listKey = (filter: CallFilter): string => `calls.${filter}`;
+/** The store key of a call list; one line's list is kept apart from every line's. */
+export const listKey = (filter: CallFilter, line?: string | null): string => (line ? `calls.${filter}.line.${line}` : `calls.${filter}`);
 export const callKey = (id: string): string => `call:${id}`;
 
 /**
@@ -196,24 +197,26 @@ export const IN_FILTER: Record<CallFilter, (c: CallListItem) => boolean> = {
   flagged: (c) => c.flags.length > 0,
 };
 
-export function useCallList(filter: CallFilter) {
+export function useCallList(filter: CallFilter, line: string | null = null) {
   const { api, store, historyVersion, reportError } = useHub();
-  const key = listKey(filter);
+  const key = listKey(filter, line);
   // Seeds the store once, so a list is never blank while the server answers: the copy kept on this
   // device, else the matching calls of the full list already here.
   if (!store.get(key)) {
     const device = readDevice(key);
-    const all = filter === "all" ? undefined : (store.get(listKey("all"))?.value as CallPage | undefined);
+    const all = filter === "all" && !line ? undefined : (store.get(listKey("all"))?.value as CallPage | undefined);
+    // A call from an older Worker has no line: it is the default line's, which the full list cannot tell apart here.
+    const onLine = (c: CallListItem) => !line || c.line?.id === line;
     if (device) store.seed(key, device);
-    else if (all) store.seed(key, { value: { calls: all.calls.filter(IN_FILTER[filter]), nextCursor: null }, at: store.get(listKey("all"))?.at ?? new Date().toISOString(), confirmed: false });
+    else if (all) store.seed(key, { value: { calls: all.calls.filter((c) => IN_FILTER[filter](c) && onLine(c)), nextCursor: null }, at: store.get(listKey("all"))?.at ?? new Date().toISOString(), confirmed: false });
   }
   const { entry, error } = useEntry(key);
   const loadingMore = useRef(false);
   const [moreBusy, setMoreBusy] = useState(false);
 
   const fetchFirst = useCallback(() => {
-    store.load(key, () => api.calls(filter), { persist: true }).catch(reportError);
-  }, [api, store, key, filter, reportError]);
+    store.load(key, () => (line ? api.calls(filter, null, line) : api.calls(filter)), { persist: true }).catch(reportError);
+  }, [api, store, key, filter, line, reportError]);
 
   useEffect(fetchFirst, [fetchFirst, historyVersion]);
   useLiveRefresh(fetchFirst);
@@ -224,7 +227,7 @@ export function useCallList(filter: CallFilter) {
     if (!current?.nextCursor || loadingMore.current) return;
     loadingMore.current = true;
     setMoreBusy(true);
-    api.calls(filter, current.nextCursor).then(
+    (line ? api.calls(filter, current.nextCursor, line) : api.calls(filter, current.nextCursor)).then(
       (next) => {
         loadingMore.current = false;
         setMoreBusy(false);
@@ -238,7 +241,7 @@ export function useCallList(filter: CallFilter) {
         reportError(err);
       },
     );
-  }, [api, store, key, filter, reportError]);
+  }, [api, store, key, filter, line, reportError]);
 
   return {
     calls: page?.calls ?? null,
@@ -328,6 +331,7 @@ export function usePrefetch(enabled: boolean, callIds: readonly string[]): void 
       store.prefetch("devices", () => api.devices());
       store.prefetch("storage", () => api.storage());
       store.prefetch("retention", () => api.retention());
+      store.prefetch("lines", () => api.lines());
       // Then every call's details, a few at a time.
       const queue = ids.split(" ").filter((id) => id !== "" && !store.get(callKey(id))?.confirmed);
       const next = (): void => {

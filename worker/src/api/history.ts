@@ -6,6 +6,8 @@
 // clients must show it as text, never as HTML.
 
 import { getTranscript } from "../calls";
+import type { ApiLine } from "../lines";
+import { callLine, lineFilterSql, type LineView } from "./lineview";
 import { suggestionForCall } from "../google/contactactions";
 import { isOutcome } from "../outbound";
 import { formatPhone } from "../phone";
@@ -86,6 +88,8 @@ export interface CallListItem {
   recordingRemoved: Removal | null;
   /** Set when the retention cleanup removed what was said (summary, conversation, voicemail words). */
   transcriptRemoved: Removal | null;
+  /** The line the call came in on, or was placed from (lines.ts). */
+  line: ApiLine;
 }
 
 /** What the retention cleanup removed and under which period (retention.ts). */
@@ -175,6 +179,7 @@ interface Row {
   rec_removed_after: string | null;
   transcript_removed_at: string | null;
   transcript_removed_after: string | null;
+  line_id: string | null;
 }
 
 const SELECT = `
@@ -182,7 +187,7 @@ SELECT c.call_session_id, c.from_number, c.to_number, c.caller_name, c.received_
        c.duration_secs, c.recording_secs, c.screening, c.route, c.fallback_reason,
        c.call_control_id, c.answered_by, c.caller_attestation, c.caller_attestation_validated,
        c.voicemail_transcript, c.voicemail_transcript_status, c.voicemail_transcript_at, c.seen_at,
-       c.direction, c.end_reason, c.transcript_removed_at, c.transcript_removed_after,
+       c.direction, c.end_reason, c.transcript_removed_at, c.transcript_removed_after, c.line_id,
        (SELECT i.summary_json FROM insights i WHERE i.call_session_id = c.call_session_id ORDER BY i.received_at DESC LIMIT 1) AS summary_json,
        r.call_session_id AS rec_row, r.stored_at AS rec_stored_at, r.removed_at AS rec_removed_at, r.removed_after AS rec_removed_after,
        cc.display_name AS contact_name, cc.organization AS contact_organization, cc.is_personal AS contact_personal
@@ -256,7 +261,7 @@ function contactOf(row: Row): ContactInfo | null {
   return name ? { name, organization: orNull(clean(row.contact_organization, 100)), personal: row.contact_personal === 1 } : null;
 }
 
-function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null): CallListItem {
+function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null, view: LineView): CallListItem {
   const route = routeOf(row.route);
   const hasRecording = row.rec_row !== null;
   const outgoing = row.direction === "outgoing";
@@ -291,6 +296,7 @@ function toItem(row: Row, summary: SummaryFields | null, booking: Booking | null
     outgoingResult: outgoing && isOutcome(row.end_reason) ? row.end_reason : null,
     recordingRemoved: removalOf(row.rec_removed_at, row.rec_removed_after),
     transcriptRemoved: removalOf(row.transcript_removed_at, row.transcript_removed_after),
+    line: callLine(view, row),
   };
 }
 
@@ -329,7 +335,8 @@ export interface CallPage {
 /** Newest first, `limit` at a time. The cursor is the last row of the previous page. */
 export async function listCalls(
   db: D1Database,
-  opts: { filter: CallFilter; cursor: { receivedAt: string; id: string } | null; limit: number },
+  opts: { filter: CallFilter; cursor: { receivedAt: string; id: string } | null; limit: number; lineId?: string | null },
+  view: LineView,
 ): Promise<CallPage> {
   const limit = Math.max(1, Math.min(MAX_PAGE, Math.floor(opts.limit)));
   const where = [FILTER_SQL[opts.filter]];
@@ -337,6 +344,10 @@ export async function listCalls(
   if (opts.cursor) {
     where.push("(c.received_at < ?1 OR (c.received_at = ?1 AND c.call_session_id < ?2))");
     binds.push(opts.cursor.receivedAt, opts.cursor.id);
+  }
+  if (opts.lineId) {
+    binds.push(opts.lineId);
+    where.push(lineFilterSql(view, opts.lineId, binds.length));
   }
   const sql = `${SELECT} WHERE ${where.join(" AND ")} ORDER BY c.received_at DESC, c.call_session_id DESC LIMIT ${limit + 1}`;
   const { results } = await db
@@ -348,9 +359,10 @@ export async function listCalls(
   const bookings = await bookingsByCall(
     db,
     page.map((row) => ({ id: row.call_session_id, controlId: row.call_control_id })),
+    view,
   );
   return {
-    calls: page.map((row) => toItem(row, parseSummary(row.summary_json), bookings.get(row.call_session_id) ?? null)),
+    calls: page.map((row) => toItem(row, parseSummary(row.summary_json), bookings.get(row.call_session_id) ?? null, view)),
     nextCursor: results.length > limit && last ? encodeCursor(last.received_at, last.call_session_id) : null,
   };
 }
@@ -362,7 +374,7 @@ function roleOf(role: string): "assistant" | "caller" | "other" {
 }
 
 /** One call with everything a client shows on its detail screen, or null when there is no such call. */
-export async function getCallDetail(db: D1Database, id: string): Promise<CallDetail | null> {
+export async function getCallDetail(db: D1Database, id: string, view: LineView): Promise<CallDetail | null> {
   const row = await db.prepare(`${SELECT} WHERE c.call_session_id = ?1`).bind(id).first<Row>();
   if (!row) return null;
   const summary = parseSummary(row.summary_json);
@@ -375,11 +387,11 @@ export async function getCallDetail(db: D1Database, id: string): Promise<CallDet
           .first()
           .then((r) => r !== null)
       : Promise.resolve(false),
-    bookingsByCall(db, [{ id, controlId: row.call_control_id }]),
+    bookingsByCall(db, [{ id, controlId: row.call_control_id }], view),
     suggestionForCall(db, row.from_number, row.received_at),
   ]);
   return {
-    ...toItem(row, summary, bookings.get(id) ?? null),
+    ...toItem(row, summary, bookings.get(id) ?? null, view),
     to: row.to_number,
     answeredAt: row.answered_at,
     screening: row.screening,

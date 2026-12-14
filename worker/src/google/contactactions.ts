@@ -33,6 +33,8 @@ export interface SuggestionRow {
   job_title: string | null;
   /** A callback number the caller gave that differs from `phone` (migration 0008). */
   callback_phone: string | null;
+  /** The line of the call it came from (migration 0024): the saved contact gets that line's label. */
+  line_id?: string | null;
 }
 
 /** Exactly what Save contact puts into Google Contacts, as labeled rows (the confirm page lists these). */
@@ -60,6 +62,8 @@ export async function contactActions(
   phone: string | null,
   fields: SummaryFields,
   labelName: string,
+  /** The line of the call (migration 0024), stored so the contact is saved with that line's label. */
+  lineId: string | null = null,
 ): Promise<QuietAction[]> {
   if (!phone) return [];
   // Everything known about the caller: the email they gave (or said with the callback), a callback
@@ -92,9 +96,9 @@ export async function contactActions(
   if (!href) return [];
   await db
     .prepare(
-      "INSERT INTO contact_suggestions (id, kind, phone, name, organization, email, resource_name, status, created_at, job_title, callback_phone) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10)",
+      "INSERT INTO contact_suggestions (id, kind, phone, name, organization, email, resource_name, status, created_at, job_title, callback_phone, line_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8, ?9, ?10, ?11)",
     )
-    .bind(row.id, row.kind, row.phone, row.name, row.organization, row.email, row.resource_name, new Date().toISOString(), row.job_title, row.callback_phone)
+    .bind(row.id, row.kind, row.phone, row.name, row.organization, row.email, row.resource_name, new Date().toISOString(), row.job_title, row.callback_phone, lineId)
     .run();
   return [{ label, href, icon: row.kind === "new" ? "contactadd" : "email" }];
 }
@@ -102,11 +106,19 @@ export async function contactActions(
 export interface ContactActionDeps {
   db: D1Database;
   google: GoogleClient | null;
+  /** The label of a contact saved from a call on the default line (or any line, without `labelFor`). */
   labelName: string;
+  /** The label for a suggestion's line (lines.ts contactLabelFor); without it every contact gets `labelName`. */
+  labelFor?: (lineId: string | null) => string;
   log: (event: string, data?: Record<string, unknown>) => void;
 }
 
-const SUGGESTION_COLUMNS = "id, kind, phone, name, organization, email, resource_name, status, job_title, callback_phone";
+/** The label a suggestion's contact is saved with: its line's. */
+export function labelOf(deps: Pick<ContactActionDeps, "labelName" | "labelFor">, row: Pick<SuggestionRow, "line_id">): string {
+  return deps.labelFor ? deps.labelFor(row.line_id ?? null) : deps.labelName;
+}
+
+const SUGGESTION_COLUMNS = "id, kind, phone, name, organization, email, resource_name, status, job_title, callback_phone, line_id";
 
 export async function getSuggestion(db: D1Database, id: string): Promise<SuggestionRow | null> {
   return db.prepare(`SELECT ${SUGGESTION_COLUMNS} FROM contact_suggestions WHERE id = ?1`).bind(id).first<SuggestionRow>();
@@ -150,7 +162,7 @@ export async function runSuggestion(deps: ContactActionDeps, row: SuggestionRow)
         jobTitle: row.job_title,
         email: row.email,
         callbackPhone: row.callback_phone,
-        label: deps.labelName,
+        label: labelOf(deps, row),
       });
       // Known from the next call on, without waiting for the next contacts refresh.
       await deps.db
@@ -179,7 +191,7 @@ export async function handleContactLink(request: Request, deps: ContactActionDep
   if (!row || (action === "save-contact") !== (row.kind === "new")) return simplePage(404, "Not found", "This suggestion does not exist. Nothing was changed.", undefined, label);
   // A new contact lists exactly what is saved; adding an email shows the contact and the address.
   const panelHtml =
-    row.kind === "new" ? fieldsPanel(savedFields(row, deps.labelName)) : fieldsPanel([["Contact", row.name], ["Phone", formatPhone(row.phone)], ["New email", row.email ?? ""]].filter((r): r is [string, string] => r[1] !== ""));
+    row.kind === "new" ? fieldsPanel(savedFields(row, labelOf(deps, row))) : fieldsPanel([["Contact", row.name], ["Phone", formatPhone(row.phone)], ["New email", row.email ?? ""]].filter((r): r is [string, string] => r[1] !== ""));
   const result = (status: number, title: string, tone: Tone, message: string): Response =>
     ownerPage(status, { title, body: `${kicker(label)}${outcome(title, tone)}${panelHtml}${note(message)}` });
   if (row.status === "done") return result(200, "Already saved", "neutral", "Nothing more was done.");
@@ -201,6 +213,6 @@ export async function handleContactLink(request: Request, deps: ContactActionDep
     case "failed":
       return result(502, "Not saved", "warn", "Google did not accept the change, so nothing was saved. Try the link again in a minute.");
     case "done":
-      return result(200, "Saved", "ok", row.kind === "new" ? `Saved to your Google contacts with the label ${deps.labelName}.` : `The email was added to ${row.name}.`);
+      return result(200, "Saved", "ok", row.kind === "new" ? `Saved to your Google contacts with the label ${labelOf(deps, row)}.` : `The email was added to ${row.name}.`);
   }
 }

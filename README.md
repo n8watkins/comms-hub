@@ -102,6 +102,9 @@ flowchart TD
   There is no login system to build, host or breach.
 - **History never lives only in a client.**
   Calls are stored in D1 from Telnyx's events, so replacing the app, the provider or the AI does not erase history.
+- **Lines in the database, settings that default to shared.**
+  A second business number is a row in the `lines` table, not a second deployment, and every per-line setting reads "Same as all lines" until it is changed.
+  Real numbers, calendar ids and addresses are set on the server with `scripts/line-set.mjs`, never written in the repo.
 - **Secrets stay out of the repo and off disk.**
   `.env.pass` lists secret names only.
   Values live in a password manager and are passed to commands at run time.
@@ -112,7 +115,11 @@ flowchart TD
 |---|---|---|
 | Personal | Friends, family, private relationships | Existing personal line, outside this repo |
 | N8 Builds | Public professional identity, networking, recruiters, developers | Dedicated Telnyx number |
-| TechForPros | Clients, leads, vendors, partners | Dedicated Telnyx number, later |
+| TechForPros | Clients, leads, vendors, partners | Dedicated Telnyx number, a second line in the same app |
+
+N8 Builds and TechForPros are two lines of one account: one app, one Worker, one call history, each call marked with its line's icon.
+Each line has its own receptionist, ring hours, meeting settings, booking calendar, summary address and outgoing caller id; the block list, spending limit, contacts and devices are shared.
+See "Lines" in `worker/README.md`.
 
 One person may appear in more than one identity.
 Do not merge history or permissions across identities because an email or number matches.

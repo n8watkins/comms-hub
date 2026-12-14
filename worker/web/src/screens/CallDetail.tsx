@@ -11,6 +11,8 @@ import { callKey, useListedCall, useMarkSeen, useOtherCalls, useResource } from 
 import { go, hrefFor } from "../lib/router";
 import { openCall } from "./Calls";
 import { useCalling, useHub } from "../app/hub";
+import { useLines } from "../app/lines";
+import { LineMark } from "../ui/LineMark";
 import { durationWords, formatDuration, formatPhone, fullTime, pacificNote } from "../lib/format";
 import { COPY_BLOCKED, copyText, selectText } from "../lib/copy";
 import { callerSubParts, callerTitle, capitalize, flagsOf, kindWithType, shownKind, tidyName, whyWords } from "../lib/words";
@@ -199,6 +201,7 @@ function DetailSkeleton() {
 
 export function CallDetailPane({ id }: { id: string }) {
   const { api, assistant, toast, reportError, bumpHistory } = useHub();
+  const { several } = useLines();
   const res = useResource(callKey(id), () => api.call(id));
   const vmList = useResource("voicemail-list", () => api.voicemailList());
   const listed = useListedCall(id);
@@ -334,6 +337,13 @@ export function CallDetailPane({ id }: { id: string }) {
           {pacific ? <span> ({pacific})</span> : null}
           {length ? <span> for {durationWords(length)}</span> : null}
         </p>
+        {several && call.line ? (
+          <p className="line-note">
+            {call.kind === "outgoing" ? "Called from " : "Called "}
+            <LineMark line={call.line} named />
+            {call.line.numberLast4 ? <span className="quiet num">, ending {call.line.numberLast4}</span> : null}
+          </p>
+        ) : null}
         <Verification call={call} />
         <Flags flags={flagsOf(call)} />
       </header>
@@ -346,9 +356,10 @@ export function CallDetailPane({ id }: { id: string }) {
             className={`btn${blockFirst ? "" : " btn-primary"}`}
             disabled={!canCall}
             title={canCall ? undefined : calling.line === "not_configured" ? "Calling from the browser is not set up yet" : undefined}
-            onClick={() => startCall(call.from ?? "")}
+            // With several lines, a call back goes out on the line of this call, so the person sees the number they know.
+            onClick={() => startCall(call.from ?? "", several ? (call.line?.id ?? null) : null)}
           >
-            <Icon name="phone" size={18} /> Call back
+            <Icon name="phone" size={18} /> {several && call.line ? `Call back from ${call.line.name}` : "Call back"}
           </button>
         ) : null}
         {call.from ? (

@@ -5,7 +5,8 @@
 import { readGoogleSecrets, readMeetingRules } from "../google/config";
 import { lastRefreshMs } from "../google/contacts";
 import { readRingHours } from "../ringhours";
-import { checkLimits, readLimitConfig, TIME_ZONE, type PeriodSpend } from "../limits";
+import { checkLimits, readLimitConfig, spendByLine, TIME_ZONE, type PeriodSpend } from "../limits";
+import { defaultLine, loadLines } from "../lines";
 import { textingOn } from "../texting/config";
 
 /** Telnyx counts as "seen recently" when an event arrived within this window. */
@@ -21,6 +22,11 @@ export interface LineStatus {
     month: SpendView;
     /** Why callers currently get voicemail instead of the assistant, or null. */
     limitReached: "daily_limit" | "monthly_limit" | null;
+    /**
+     * Each line's share of today and the month, every line listed (default first). The limits above are one total
+     * for all lines; these only show where it went.
+     */
+    byLine: Array<{ line: { id: string; name: string }; today: { calls: number; minutes: number; cents: number }; month: { calls: number; minutes: number; cents: number } }>;
   } | null;
   ringing: {
     /** null when this Worker version has no ringing settings (human-first routing not deployed). */
@@ -90,13 +96,20 @@ export function callingConfigured(env: Pick<StatusEnv, "WEBRTC_CREDENTIAL_ID" | 
 }
 
 export async function readStatus(env: StatusEnv, now: Date = new Date()): Promise<LineStatus> {
-  const [lastEvent, limits, ownHours] = await Promise.all([
+  const lines = await loadLines(env.DB);
+  const [lastEvent, limits, ownHours, perLine] = await Promise.all([
     env.DB.prepare("SELECT MAX(received_at) AS at FROM events")
       .first<{ at: string | null }>()
       .catch(() => null),
     checkLimits(env.DB, readLimitConfig(env), now).catch(() => null),
     readRingHours(env.DB).then((stored) => stored !== null).catch(() => false),
+    spendByLine(env.DB, readLimitConfig(env), defaultLine(lines).id, now).catch(() => []),
   ]);
+  const none = { calls: 0, minutes: 0, cents: 0 };
+  const byLine = lines.map((l) => {
+    const s = perLine.find((p) => p.lineId === l.id);
+    return { line: { id: l.id, name: l.name }, today: s?.day ?? none, month: s?.month ?? none };
+  });
   const lastEventAt = lastEvent?.at ?? null;
   const meta = env.CF_VERSION_METADATA;
   const dnd = setting(env.DND);
@@ -110,6 +123,7 @@ export async function readStatus(env: StatusEnv, now: Date = new Date()): Promis
           today: view(limits.daily),
           month: view(limits.monthly),
           limitReached: limits.reason,
+          byLine,
         }
       : null,
     ringing: {

@@ -147,6 +147,8 @@ export function outgoingResultWords(result: string | null): string {
       return "That is a premium or special-rate number, so it was not called.";
     case "refused:service_code":
       return "Service codes like 411 are not called through the business line.";
+    case "refused:unknown_line":
+      return "That line is not one of your lines, so the number was not called.";
     default:
       return "";
   }

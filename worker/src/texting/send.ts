@@ -56,6 +56,8 @@ const REFUSED_WORDS: Record<RefusedReason, string> = {
   premium: "Premium and special-rate numbers cannot be texted from the business line.",
   service_code: "Service codes such as 411 cannot be texted.",
   outside_us_ca: "Only US and Canadian numbers can be texted; Caribbean and US territory numbers are international.",
+  // Never returned for a text (texts go out from the default line); here so every reason has its words.
+  unknown_line: "That line is not one of your lines, so nothing was sent.",
 };
 
 async function sha256Hex(text: string): Promise<string> {

@@ -31,6 +31,7 @@ import {
   formatLength,
   formatLocalTime,
   historyLink,
+  lineSection,
   minorLines,
   noOrphan,
   outcomeFor,
@@ -44,7 +45,7 @@ import {
 } from "./emailkit";
 import { lookupContact } from "./google/contacts";
 import { workerOrigin } from "./google/bookings";
-import { lineFor, type Line } from "./lines";
+import { BUILTIN_DEFAULT_LINE, lineOfCall, loadLines, type Line } from "./lines";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, hubCallUrl } from "./links";
 import { TIME_ZONE, localClock } from "./limits";
 import { formatCallerName, formatPhone } from "./phone";
@@ -93,6 +94,8 @@ export interface DigestCall {
   contactName: string | null;
   /** The call in the Hub, or its signed call page; null when neither can be linked. */
   href: string | null;
+  /** The line the call came in on; read from the row against the built-in default line when missing. */
+  line?: Line;
 }
 
 /** What the list shows for one call. */
@@ -109,7 +112,8 @@ export interface DigestItem {
   /** "Spoken in Spanish, translated", or "". */
   translation: string;
   href: string | null;
-  toNumber: string | null;
+  /** The line the call came in on. */
+  line: Line;
   /** Estimated cents for an assistant call, 0 otherwise. */
   cents: number;
 }
@@ -177,7 +181,7 @@ export function digestItem(d: DigestCall, opts: { listDayKey: string; centsPerMi
     summary,
     translation: silent ? "" : translationNote(f),
     href: d.href,
-    toNumber: call.to_number,
+    line: d.line ?? lineOfCall([BUILTIN_DEFAULT_LINE], call),
     cents,
   };
 }
@@ -195,9 +199,23 @@ export interface DigestEmailInput {
 }
 
 /** One line for every call, or null ("All lines") when they came in on different lines. */
-export function commonLine(items: Array<{ toNumber: string | null }>): Line | null {
-  const ids = new Set(items.map((i) => lineFor(i.toNumber).id));
-  return ids.size === 1 ? lineFor(items[0]?.toNumber) : null;
+export function commonLine(items: Array<{ line: Line }>): Line | null {
+  const ids = new Set(items.map((i) => i.line.id));
+  return ids.size === 1 ? (items[0]?.line ?? null) : null;
+}
+
+/**
+ * Items grouped by line, in the order the lines are listed (the default line first, then by position), each group
+ * keeping the items' own order. For an email about several lines: one section per line.
+ */
+export function byLine<T extends { line: Line }>(items: T[]): Array<{ line: Line; items: T[] }> {
+  const groups = new Map<string, { line: Line; items: T[] }>();
+  for (const item of items) {
+    const group = groups.get(item.line.id) ?? { line: item.line, items: [] };
+    group.items.push(item);
+    groups.set(item.line.id, group);
+  }
+  return [...groups.values()].sort((a, b) => Number(b.line.isDefault) - Number(a.line.isDefault) || a.line.position - b.line.position || a.line.id.localeCompare(b.line.id));
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -228,18 +246,19 @@ export function composeDigestEmail(input: DigestEmailInput): Email {
   const meta = [since ? `Since ${since}` : "", cents > 0 ? `about ${dollars(cents)} in all` : ""];
   const moreText = input.more ? `And ${plural(input.more, "more call", "more calls")}: see the call history.` : "";
 
+  // One line: the calls as one list, as before lines existed. Several: a section per line, its icon at the top.
+  const groups = line ? [{ line, items }] : byLine(items);
+  const sectionCount = (n: number): string => plural(n, "call", "calls");
   const rows = [
     strip({ line, assetOrigin: input.assetOrigin, time: formatLocalTime(input.now.toISOString()), outcome, meta }),
-    ...items.map((i) => itemHtml(i, input.assetOrigin)),
+    ...groups.flatMap((g) => [line ? "" : lineSection(g.line, input.assetOrigin, sectionCount(g.items.length)), ...g.items.map((i) => itemHtml(i, input.assetOrigin))]),
     moreText ? panel("More", noOrphan(escapeHtml(moreText)), "neutral") : "",
   ]
     .filter((r) => r !== "")
     .join("\n");
 
-  const text = [
-    [line ? line.name : "All lines", formatLocalTime(input.now.toISOString())].filter((x) => x !== "").join(", "),
-    `Today's calls: ${plural(total, "call", "calls")}${since ? ` since ${since}` : ""}.${cents > 0 ? ` About ${dollars(cents)} in all.` : ""}`,
-    ...items.flatMap((i) => [
+  const itemText = (i: DigestItem): string[] =>
+    [
       "",
       [i.time, i.outcome.text].filter((p) => p !== "").join(". "),
       i.who,
@@ -248,7 +267,11 @@ export function composeDigestEmail(input: DigestEmailInput): Email {
       i.summary,
       i.translation,
       i.href ? `Open in call history: ${i.href}` : "",
-    ].filter((l, n) => n === 0 || l !== "")),
+    ].filter((l, n) => n === 0 || l !== "");
+  const text = [
+    [line ? line.name : "All lines", formatLocalTime(input.now.toISOString())].filter((x) => x !== "").join(", "),
+    `Today's calls: ${plural(total, "call", "calls")}${since ? ` since ${since}` : ""}.${cents > 0 ? ` About ${dollars(cents)} in all.` : ""}`,
+    ...groups.flatMap((g) => [...(line ? [] : ["", `== ${g.line.name}: ${sectionCount(g.items.length)} ==`]), ...g.items.flatMap(itemText)]),
     moreText ? `\n${moreText}` : "",
     "",
   ].join("\n");
@@ -355,6 +378,7 @@ export async function runDailyDigest(deps: DigestDeps, now: Date = new Date()): 
     }
 
     const origin = workerOrigin(deps.workerUrl);
+    const lines = await loadLines(db, deps.log);
     const contacts = new Map<string, string | null>();
     const items: DigestItem[] = [];
     for (const row of rows.results) {
@@ -364,7 +388,7 @@ export async function runDailyDigest(deps: DigestDeps, now: Date = new Date()): 
         hubCallUrl(deps.hubUrl, row.call_session_id) ?? (origin ? await buildCallLink(origin, deps.linkSecret, "view", row.call_session_id, EMAIL_LINK_TTL_SECONDS) : null);
       items.push(
         digestItem(
-          { call: row, summary: parseSummary(row.summary_json), contactName: from ? (contacts.get(from) ?? null) : null, href },
+          { call: row, summary: parseSummary(row.summary_json), contactName: from ? (contacts.get(from) ?? null) : null, href, line: lineOfCall(lines, row) },
           { listDayKey: dayKey, centsPerMinute: deps.centsPerMinute, assistantName: deps.assistantName },
         ),
       );

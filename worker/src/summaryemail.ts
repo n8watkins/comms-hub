@@ -41,7 +41,7 @@ import {
   type Outcome,
   type PanelTone,
 } from "./emailkit";
-import { lineFor, type Line } from "./lines";
+import { BUILTIN_DEFAULT_LINE, lineOfCall, type Line } from "./lines";
 import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
 import {
@@ -66,6 +66,8 @@ export interface Email {
   subject: string;
   text: string;
   html: string;
+  /** Where it goes when not EMAIL_TO: a line's own summary address (lines.ts). */
+  to?: string;
 }
 
 const BLOCK_LEVEL: readonly Flag[] = ["sales_pitch", "robocall", "abusive", "refused_to_identify", "possible_ai_caller"];
@@ -363,7 +365,7 @@ export function composeSummaryEmail(summary: Record<string, unknown>, ctx: Summa
   const contactName = (ctx.contactName ?? "").trim();
   const displayName = (silent ? contactName : f.callerName || contactName || formatCallerName(clean(call?.caller_name, 100))) || shownNumber || "Unknown caller";
   const verification = call ? carrierWords(call.caller_attestation, call.caller_attestation_validated) : "";
-  const line = ctx.line ?? lineFor(call?.to_number);
+  const line = ctx.line ?? lineOfCall([BUILTIN_DEFAULT_LINE], call);
   const media = ctx.media ?? { recording: false, transcript: true };
   const duration = call?.duration_secs ?? null;
   const outcome = outcomeFor({

@@ -19,6 +19,7 @@ import {
 import audio from "virtual:preview-audio";
 import { CONTACTS, SUGGESTIONS, makeBookings, makeGoogle, makeVoicemailList, prepareCalls, withExtras } from "./extras";
 import raw from "./fixtures.json";
+import { lineSettingsView, NO_OWN, PREVIEW_LINES, withLine, type OwnSettings } from "./lines";
 
 interface Fixtures {
   capturedAt: string;
@@ -68,9 +69,29 @@ const state = {
   seen: new Set<string>(),
   voicemailList: makeVoicemailList(Date.now()),
   retention: UNCHOSEN,
+  lineSettings: {} as Record<string, OwnSettings>,
 };
 
-const extras = <T extends CallListItem | CallDetail>(call: T): T => withExtras(call, state);
+// The recording is from before lines: its spending is split between the two preview lines, two thirds and a third.
+if (state.status.spend && demo !== "oneline") {
+  const part = (v: { calls: number; minutes: number; cents: number }, share: number) => ({
+    calls: Math.round(v.calls * share),
+    minutes: Math.round(v.minutes * share),
+    cents: Math.round(v.cents * share),
+  });
+  const { today, month } = state.status.spend;
+  state.status.spend.byLine = PREVIEW_LINES.map((l, i) => {
+    const share = i === 0 ? 2 / 3 : 1 / 3;
+    return { line: { id: l.id, name: l.name }, today: part(today, share), month: part(month, share) };
+  });
+}
+
+function lineSettingsOf(id: string) {
+  const view = lineSettingsView(id, state.lineSettings[id] ?? NO_OWN, state.status.ringing.mode === "off");
+  return view ? wait(view) : Promise.reject(new ApiError(404, "not_found", "There is nothing here."));
+}
+
+const extras = <T extends CallListItem | CallDetail>(call: T): T => withLine(withExtras(call, state));
 
 /** The simulated network delay: about what the real Worker takes from a phone. */
 const wait = <T>(value: T, ms = 260): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
@@ -81,12 +102,22 @@ export const FAKE_TOKEN_PREFIX = "chd_PREVIEW_FAKE_";
 export const fakeApi: Api = {
   session: () => (demo === "signedout" ? Promise.reject(new ApiError(401, "signed_out", "Your sign-in has ended.")) : wait(data.session, 120)),
   status: () => wait(state.status),
-  calls: (filter) =>
+  calls: (filter, _cursor, line) =>
     demo === "loading"
       ? new Promise(() => undefined)
       : demo === "error"
         ? Promise.reject(new ApiError(503, "unavailable", "The server could not be reached."))
-        : wait({ calls: demo === "empty" ? [] : state.calls[filter].map(extras), nextCursor: null }),
+        : wait({ calls: demo === "empty" ? [] : state.calls[filter].map(extras).filter((c) => !line || c.line?.id === line), nextCursor: null }),
+  lines: () => wait(demo === "oneline" ? PREVIEW_LINES.slice(0, 1) : PREVIEW_LINES),
+  lineSettings: (id) => lineSettingsOf(id),
+  saveLineTakeAll: (id, takeAll, schedules) => {
+    state.lineSettings[id] = { ...(state.lineSettings[id] ?? NO_OWN), takeAll, schedules };
+    return lineSettingsOf(id);
+  },
+  saveLineMeetings: (id, meetings) => {
+    state.lineSettings[id] = { ...(state.lineSettings[id] ?? NO_OWN), meetings };
+    return lineSettingsOf(id);
+  },
   call: (id) => {
     const call = state.details[id];
     if (!call) return Promise.reject(new ApiError(404, "not_found", "There is nothing here."));

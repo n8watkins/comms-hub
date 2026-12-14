@@ -517,6 +517,15 @@ dd > .line-dot {
     -webkit-mask-image: none;
     mask-image: none;
   }
+  /* There the lines take a row of their own under the kinds. */
+  .pane-list .chip-group {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  .pane-list .chip-group.line-chips {
+    padding: 0;
+    border-left: 0;
+  }
   .pane-list {
     border-right: 1px solid var(--line);
     background: var(--surface);
@@ -598,6 +607,50 @@ dd > .line-dot {
   background: var(--ink);
   border-color: var(--ink);
   color: var(--bg);
+}
+/* The kinds and, with several lines, the lines share the row; a thin rule parts the two groups. */
+.chip-group {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+.chip-group.line-chips {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+
+/* -- Lines ------------------------------------------------------------------------------------- */
+
+/* A line's icon tile (rounded, as the Worker draws it), or its name in the line's own colors. */
+.line-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  vertical-align: middle;
+}
+.line-icon {
+  display: block;
+  border-radius: 4px;
+}
+.line-mark.named .line-name {
+  font-weight: 650;
+}
+.line-chip {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.row-kind .line-mark {
+  margin-right: 6px;
+  vertical-align: -3px;
+}
+.row-kind .line-chip {
+  vertical-align: 1px;
 }
 /* -- Search ------------------------------------------------------------------------------------ */
 
@@ -1036,6 +1089,14 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   color: var(--ink-3);
   font-size: 14px;
 }
+.detail-head .line-note {
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.detail-head .line-note .line-mark {
+  vertical-align: -3px;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -1437,6 +1498,63 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   background: var(--card);
   font-size: 16px;
 }
+.field .field-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.group-body > .line-fields {
+  max-width: none;
+  margin: 14px 0;
+  gap: 18px;
+}
+/* One row at every width: the options share it evenly and never wrap. */
+.line-fields .seg {
+  display: flex;
+  width: 100%;
+  max-width: 420px;
+  justify-self: start;
+}
+.line-fields .seg button {
+  flex: 1 1 auto;
+  padding: 0 8px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+@media (max-width: 400px) {
+  .line-fields .seg button {
+    padding: 0 6px;
+    font-size: 13px;
+  }
+}
+.line-fields select {
+  max-width: 420px;
+}
+.line-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--ink);
+  font-size: 15px;
+}
+.line-title .quiet {
+  font-size: 13px;
+  font-weight: 600;
+}
+.spend-lines {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.spend-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
 .field .err,
 .add-form > .err {
   font-size: 13px;
@@ -1506,6 +1624,36 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   .keypad-wrap {
     padding-top: 48px;
   }
+}
+/* Which line the call goes out on, in one short row above the number. */
+.from-line {
+  grid-area: from;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.from-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+/* A line's own colors would make an unchosen line look chosen: the unchosen ones are dimmed. */
+.from-line .seg button[aria-pressed="false"] {
+  opacity: 0.7;
+}
+.from-line .seg {
+  padding: 2px;
+}
+.from-line .seg button {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+/* With the picker shown, the number takes less height, so the keys stay where they were. */
+.keypad-wrap:has(.from-line) .dial-display {
+  min-height: 44px;
 }
 .dial-display {
   min-height: 64px;
@@ -1599,7 +1747,8 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     gap: 6px;
     padding-top: 0;
   }
-  .dial-display {
+  .dial-display,
+  .keypad-wrap:has(.from-line) .dial-display {
     min-height: 40px;
   }
   .dial-hint:empty {
@@ -1709,10 +1858,11 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
+      "from keys"
       "display keys"
       "hint keys"
       "row keys";
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto 1fr;
     column-gap: 28px;
     row-gap: 4px;
     padding: 0 8px 8px;

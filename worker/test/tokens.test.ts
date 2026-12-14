@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LINES } from "../src/lines";
+import { BUILTIN_DEFAULT_LINE, NEW_LINE_CHIP } from "../src/lines";
 import { DARK, LIGHT, type Palette } from "../src/tokens";
 
 function luminance(hex: string): number {
@@ -48,6 +48,10 @@ describe("design tokens", () => {
   }
 
   it("give every line chip readable text", () => {
-    for (const line of Object.values(LINES)) expect(contrast(line.chipFg, line.chipBg), line.name).toBeGreaterThanOrEqual(4.5);
+    const chips = [
+      { name: BUILTIN_DEFAULT_LINE.name, fg: BUILTIN_DEFAULT_LINE.chipFg, bg: BUILTIN_DEFAULT_LINE.chipBg },
+      { name: "a new line", fg: NEW_LINE_CHIP.fg, bg: NEW_LINE_CHIP.bg },
+    ];
+    for (const chip of chips) expect(contrast(chip.fg, chip.bg), chip.name).toBeGreaterThanOrEqual(4.5);
   });
 });

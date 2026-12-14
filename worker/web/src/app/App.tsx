@@ -253,7 +253,7 @@ function Shell() {
             its scroll when an item opens beside it. */}
         <div className="main pane-list" role={showDetail ? "region" : "main"} aria-label={showDetail ? (callsPane ? "Calls" : "Settings sections") : undefined}>
           {showDetail ? null : <Toasts />}
-          {view.name === "calls" || view.name === "call" ? <CallsPane filter={view.name === "calls" ? view.filter : "all"} selectedId={view.name === "call" ? view.id : null} /> : null}
+          {view.name === "calls" || view.name === "call" ? <CallsPane filter={view.name === "calls" ? view.filter : "all"} line={view.name === "calls" ? (view.line ?? null) : null} selectedId={view.name === "call" ? view.id : null} /> : null}
           {view.name === "settings" ? <SettingsNav section={view.section} /> : null}
         </div>
         <div className="main pane-detail" ref={detailPane} role={showDetail ? "main" : "region"} aria-label={showDetail ? undefined : callsPane ? "Call details" : "Settings section"}>

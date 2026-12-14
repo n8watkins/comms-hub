@@ -27,6 +27,7 @@
 
 import { getCall, hasSeenEvent, markEventSeen, upsertCall, type CallPatch } from "./calls";
 import type { CallEvent } from "./events";
+import { defaultLine, lineWithNumber, loadLines, type Line } from "./lines";
 import { payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 
@@ -38,8 +39,11 @@ export const OUTBOUND_PATH = "/telnyx/outbound";
 
 // -- Which numbers may be called -------------------------------------------------------------------
 
-/** Why a number is turned away. The app has the same rules and the same words (call/DialPolicy.kt). */
-export type RefusedReason = "emergency" | "invalid" | "international" | "premium" | "service_code" | "outside_us_ca";
+/**
+ * Why a number is turned away. The app has the same rules and the same words (call/DialPolicy.kt).
+ * `unknown_line`: the call asked to go out from a line (X-Hub-Line) that is not one of the account's lines.
+ */
+export type RefusedReason = "emergency" | "invalid" | "international" | "premium" | "service_code" | "outside_us_ca" | "unknown_line";
 
 export type Destination = { kind: "ok"; e164: string; tollFree: boolean } | { kind: "refused"; reason: RefusedReason };
 
@@ -289,17 +293,30 @@ async function onAppInitiated(deps: OutboundDeps, event: CallEvent): Promise<voi
     deps.log("outbound_without_ids");
     return;
   }
-  const destination = classifyDestination(str(p.to));
+  const classified = classifyDestination(str(p.to));
+  // The line the call goes out from (the caller id the far phone sees): the one the app asked for, else the line
+  // this number last called, else the default line. A line that is not the account's turns the call away.
+  const lines = await loadLines(deps.db, deps.log);
+  const choice = chooseLine(lines, lineHeader(p.custom_headers), await lastCalledLine(deps, classified));
+  const destination: Destination = classified.kind === "ok" && choice.kind === "unknown" ? { kind: "refused", reason: "unknown_line" } : classified;
+  const line = choice.kind === "ok" ? choice.line : defaultLine(lines);
+  const callerId = line.number ?? (line.isDefault ? deps.businessNumber : null);
   const patch: CallPatch = {
     callControlId: appLeg,
     callLegId: str(p.call_leg_id),
-    from: deps.businessNumber,
+    from: callerId,
     to: destination.kind === "ok" ? destination.e164 : cleanDialed(str(p.to)),
     direction: "outgoing",
     startedAt: str(p.start_time) ?? event.occurredAt,
     status: "initiated",
+    lineId: line.id,
   };
-  deps.log("outbound_initiated", { sessionId: key, allowed: destination.kind === "ok", reason: destination.kind === "refused" ? destination.reason : null });
+  deps.log("outbound_initiated", {
+    sessionId: key,
+    allowed: destination.kind === "ok",
+    reason: destination.kind === "refused" ? destination.reason : null,
+    ...(lines.length > 1 ? { line: line.id, lineBy: choice.kind === "ok" ? choice.by : "asked" } : {}),
+  });
 
   if (destination.kind === "refused") {
     const outcome: Outcome = `refused:${destination.reason}`;
@@ -307,8 +324,8 @@ async function onAppInitiated(deps: OutboundDeps, event: CallEvent): Promise<voi
     await turnAway(deps, appLeg, key, outcome);
     return;
   }
-  if (!deps.businessNumber) {
-    deps.log("config_missing", { missing: "BUSINESS_NUMBER" });
+  if (!callerId) {
+    deps.log("config_missing", { missing: line.isDefault ? "BUSINESS_NUMBER" : "line_number", ...(line.isDefault ? {} : { line: line.id }) });
     await bestEffort(deps, "outbound_unconfigured", () => upsertCall(deps.db, key, { ...patch, endReason: "failed" }));
     await turnAway(deps, appLeg, key, "failed");
     return;
@@ -328,8 +345,8 @@ async function onAppInitiated(deps: OutboundDeps, event: CallEvent): Promise<voi
       {
         connection_id: connectionId,
         to: destination.e164,
-        // The caller id is the business number from the Worker's own settings, never what the app sent.
-        from: deps.businessNumber,
+        // The caller id is the line's number from the Worker's own settings, never a number the app sent.
+        from: callerId,
         timeout_secs: OUTBOUND_RING_SECS,
         time_limit_secs: OUTBOUND_TIME_LIMIT_SECS,
         webhook_url: `${deps.origin}${OUTBOUND_PATH}`,
@@ -360,6 +377,60 @@ async function onAppInitiated(deps: OutboundDeps, event: CallEvent): Promise<voi
     }
   } catch (error) {
     deps.log("outbound_status_unknown", { message: String(error) });
+  }
+}
+
+// -- Which line a call goes out from ------------------------------------------------------------------
+
+/** The SIP header the app sets on its INVITE to choose the line: a line id ("techforpros") or a line's number. */
+export const OUTBOUND_LINE_HEADER = "X-Hub-Line";
+
+/** The value of X-Hub-Line among the call's custom headers (Telnyx sends them as [{name, value}]), or null. */
+export function lineHeader(headers: unknown): string | null {
+  if (!Array.isArray(headers)) return null;
+  for (const h of headers as unknown[]) {
+    if (h === null || typeof h !== "object") continue;
+    const { name, value } = h as { name?: unknown; value?: unknown };
+    if (typeof name === "string" && name.toLowerCase() === OUTBOUND_LINE_HEADER.toLowerCase() && typeof value === "string") {
+      const v = value.trim();
+      return v === "" ? null : v.slice(0, 40);
+    }
+  }
+  return null;
+}
+
+export type LineChoice = { kind: "ok"; line: Line; by: "asked" | "callback" | "default" } | { kind: "unknown" };
+
+/**
+ * The line an outgoing call uses. `asked` is X-Hub-Line (a line id or a line's number); one that matches no line is
+ * `unknown`, and the call is refused rather than placed from a number the owner did not choose. Without one, a
+ * call back goes out on the line the number last called (`lastCalled`), and anything else on the default line.
+ */
+export function chooseLine(lines: readonly Line[], asked: string | null, lastCalled: string | null): LineChoice {
+  if (asked !== null) {
+    const line = lines.find((l) => l.id === asked) ?? lineWithNumber(lines, asked);
+    return line ? { kind: "ok", line, by: "asked" } : { kind: "unknown" };
+  }
+  const back = lastCalled ? lines.find((l) => l.id === lastCalled) : undefined;
+  if (back) return { kind: "ok", line: back, by: "callback" };
+  return { kind: "ok", line: defaultLine(lines), by: "default" };
+}
+
+/** The line of the newest incoming call from this number, or null. Never throws. */
+async function lastCalledLine(deps: OutboundDeps, destination: Destination): Promise<string | null> {
+  if (destination.kind !== "ok") return null;
+  try {
+    const row = await deps.db
+      .prepare(
+        `SELECT line_id FROM calls WHERE from_number = ?1 AND line_id IS NOT NULL AND (direction IS NULL OR direction = 'incoming')
+         ORDER BY received_at DESC LIMIT 1`,
+      )
+      .bind(destination.e164)
+      .first<{ line_id: string }>();
+    return row?.line_id ?? null;
+  } catch (error) {
+    deps.log("db_error", { op: "outbound_last_line", message: String(error) });
+    return null;
   }
 }
 
@@ -520,7 +591,7 @@ export async function latestOutgoing(db: D1Database, to: string, since: string):
 }
 
 const PLAIN_OUTCOMES = new Set(["connected", "no_answer", "busy", "declined", "invalid_number", "not_allowed", "no_funds", "failed", "cancelled"]);
-const REFUSED = new Set<string>(["emergency", "invalid", "international", "premium", "service_code", "outside_us_ca"]);
+const REFUSED = new Set<string>(["emergency", "invalid", "international", "premium", "service_code", "outside_us_ca", "unknown_line"]);
 
 export function isOutcome(value: string | null): value is Outcome {
   if (value === null) return false;

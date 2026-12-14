@@ -251,11 +251,13 @@ export class TelnyxEngine extends EngineBase implements CallingEngine {
     this.update({ call: this.toActive(call, phase) });
   }
 
-  async dial(number: string): Promise<void> {
+  async dial(number: string, opts: { line?: string | null } = {}): Promise<void> {
     if (!this.client || this.snapshot.line !== "ready" || this.current) return;
     const call = this.client.newCall({
       destinationNumber: number,
       audio: true,
+      // The line the call goes out on; the Worker reads it from the parked leg (worker/src/outbound.ts, lineHeader).
+      ...(opts.line ? { customHeaders: [{ name: "X-Hub-Line", value: opts.line }] } : {}),
       ...(this.snapshot.micId ? { micId: this.snapshot.micId } : {}),
       ...(this.snapshot.speakerId ? { speakerId: this.snapshot.speakerId } : {}),
     });

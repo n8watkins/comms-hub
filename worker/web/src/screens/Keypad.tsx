@@ -2,6 +2,8 @@
 
 import { useRef, useState } from "react";
 import { useCalling } from "../app/hub";
+import { lineWords, useLines } from "../app/lines";
+import { LineMark } from "../ui/LineMark";
 import { dialable, formatPhone, formatTyping } from "../lib/format";
 import { navigate, hrefFor, openSettings } from "../lib/router";
 import { Notice } from "../ui/bits";
@@ -37,9 +39,34 @@ export function LineNotice() {
   }
 }
 
+/** Which line the call goes out on: shown only with more than one line; the main line is chosen at first. */
+function FromLine({ value, onChange }: { value: string | null; onChange: (id: string) => void }) {
+  const { all, several } = useLines();
+  if (!several) return null;
+  return (
+    <div className="from-line">
+      <span className="from-label" id="from-line">
+        Call from
+      </span>
+      <div className="seg" role="group" aria-labelledby="from-line">
+        {all.map((l) => (
+          <button key={l.id} type="button" aria-pressed={value === l.id} aria-label={lineWords(l)} onClick={() => onChange(l.id)}>
+            <LineMark line={l} named />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function KeypadScreen({ initial }: { initial: string }) {
   const calling = useCalling();
   const startCall = useStartCall();
+  const { all, several } = useLines();
+  const [picked, setPicked] = useState<string | null>(null);
+  // The main line until the owner picks another; null (the Worker decides) while there is only one line.
+  const fromLine = several ? (picked ?? all.find((l) => l.isDefault)?.id ?? null) : null;
+  const call = (n: string) => startCall(n, fromLine);
   const [value, setValue] = useState(initial);
   const holdTimer = useRef<number | null>(null);
   const held = useRef(false);
@@ -55,6 +82,7 @@ export function KeypadScreen({ initial }: { initial: string }) {
       <h1>Keypad</h1>
       <LineNotice />
       <div className="keypad-wrap">
+        <FromLine value={fromLine} onChange={setPicked} />
         <div className="dial-display">
           <label htmlFor="dial" className="sr-only">
             Number to call
@@ -72,7 +100,7 @@ export function KeypadScreen({ initial }: { initial: string }) {
               sync(next);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && canCall && number) startCall(number);
+              if (e.key === "Enter" && canCall && number) call(number);
             }}
           />
         </div>
@@ -117,7 +145,7 @@ export function KeypadScreen({ initial }: { initial: string }) {
         </div>
         <div className="dial-row">
           <span />
-          <button type="button" className="call-btn" aria-label={number ? `Call ${formatPhone(number)}` : "Call"} disabled={!canCall} onClick={() => number && startCall(number)}>
+          <button type="button" className="call-btn" aria-label={number ? `Call ${formatPhone(number)}${fromLine ? ` from ${all.find((l) => l.id === fromLine)?.name ?? fromLine}` : ""}` : "Call"} disabled={!canCall} onClick={() => number && call(number)}>
             <Icon name="phone" size={30} />
           </button>
           {value ? (

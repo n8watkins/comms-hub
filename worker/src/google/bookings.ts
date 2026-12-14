@@ -8,6 +8,7 @@
 
 import { escapeHtml, formatLocalTime } from "../emailkit";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildGoogleLink, hubCallUrl } from "../links";
+import { lineById, lineForNumber, loadLines } from "../lines";
 import { formatPhone } from "../phone";
 import type { ExtraPanel } from "../summaryemail";
 import { confirmEvent, deleteEvent, moveEvent } from "./calendar";
@@ -38,10 +39,12 @@ export interface Booking {
   created_at: string;
   expires_at: string | null;
   decided_at: string | null;
+  /** The line of the call that made it (migration 0024); null reads as the default line. */
+  line_id?: string | null;
 }
 
 const COLUMNS =
-  "id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, calendar_id, created_at, expires_at, decided_at";
+  "id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, calendar_id, created_at, expires_at, decided_at, line_id";
 /** A booking stuck in "confirming" longer than this is assumed abandoned and may be retaken. */
 export const CONFIRM_CLAIM_TTL_MS = 2 * 60 * 1000;
 
@@ -59,10 +62,10 @@ export async function getBooking(db: D1Database, id: string): Promise<Booking | 
 export async function insertBooking(db: D1Database, b: Omit<Booking, "decided_at" | "event_id"> & { event_id?: string | null }): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, calendar_id, created_at, expires_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`,
+      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, event_id, calendar_id, created_at, expires_at, line_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
     )
-    .bind(b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.event_id ?? null, b.calendar_id ?? null, b.created_at, b.expires_at)
+    .bind(b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.event_id ?? null, b.calendar_id ?? null, b.created_at, b.expires_at, b.line_id ?? null)
     .run();
 }
 
@@ -78,12 +81,12 @@ export async function insertPendingLimited(
 ): Promise<boolean> {
   const result = await db
     .prepare(
-      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, created_at, expires_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+      `INSERT INTO bookings (id, status, kind, starts_at, ends_at, caller_number, call_control_id, guest_name, guest_email, email_is_new, reason, created_at, expires_at, line_id)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?16
        WHERE (SELECT COUNT(*) FROM bookings WHERE status IN ('pending', 'confirming')) < ?14
          AND (?6 IS NULL OR (SELECT COUNT(*) FROM bookings WHERE status IN ('pending', 'confirming') AND caller_number = ?6) < ?15)`,
     )
-    .bind(b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.created_at, b.expires_at, limits.total, limits.perNumber)
+    .bind(b.id, b.status, b.kind, b.starts_at, b.ends_at, b.caller_number, b.call_control_id, b.guest_name, b.guest_email, b.email_is_new, b.reason, b.created_at, b.expires_at, limits.total, limits.perNumber, b.line_id ?? null)
     .run();
   return result.meta.changes === 1;
 }
@@ -488,6 +491,7 @@ export async function expireHolds(deps: ExpiryDeps, nowMs = Date.now()): Promise
   if (expired.length > 0) {
     try {
       const calls = await heldCalls(deps.db, expired).catch(() => new Map<string, { to: string | null; session: string }>());
+      const lines = await loadLines(deps.db, deps.log);
       const origin = workerOrigin(deps.workerUrl);
       const holds = [];
       for (const b of expired) {
@@ -501,6 +505,7 @@ export async function expireHolds(deps: ExpiryDeps, nowMs = Date.now()): Promise
           reason: b.reason,
           callerNumber: b.caller_number,
           toNumber: call?.to ?? null,
+          line: b.line_id ? lineById(lines, b.line_id) : lineForNumber(lines, call?.to),
           historyUrl,
         });
       }

@@ -51,7 +51,9 @@ import {
   type Route,
 } from "./calls";
 import { copyRecording } from "./recordings";
-import { readRingHoursForCall } from "./ringhours";
+import { assistantIdFor, BUILTIN_DEFAULT_LINE, lineById, lineForNumber, loadLines, type Line } from "./lines";
+import { readHoursForLine } from "./linesettings";
+import { defaultHours } from "./ringhours";
 import { cancelRinging, decodeLegState, decodeWaitState, handleLegEvent, ringPlan, startRinging, type RingConfig, type RingDeps } from "./ring";
 import { detectSpamFlag, payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
@@ -319,27 +321,43 @@ async function answerVoicemailForLimit(
   if (refusal.status?.reason) await announceLimits(deps.db, refusal.status, deps.sendMail, deps.log);
 }
 
-/** Gives the call to the assistant when the limits allow it at this instant, else to plain voicemail. */
+/**
+ * Gives the call to the line's assistant when the limits allow it at this instant, else to plain voicemail. A line
+ * without an assistant (`assistantId` null) gets voicemail (fallback_reason no_assistant_configured).
+ */
 async function assistantOrVoicemail(
   deps: EventDeps,
   callControlId: string,
   key: string,
   sessionId: string | null,
   afterRinging: boolean,
+  assistantId: string | null,
 ): Promise<void> {
+  if (!assistantId) {
+    deps.log("config_error", { missing: "ASSISTANT_ID" });
+    await answerVoicemailForLimit(deps, callControlId, key, sessionId, { reason: NO_ASSISTANT_REASON, status: null }, afterRinging);
+    return;
+  }
   const refusal = await claimForAssistant(deps, sessionId);
   if (refusal) {
     await answerVoicemailForLimit(deps, callControlId, key, sessionId, refusal, afterRinging);
     return;
   }
-  await answerWithAssistant(deps, callControlId, key, sessionId, afterRinging);
+  await answerWithAssistant(deps, callControlId, key, sessionId, afterRinging, assistantId);
+}
+
+const NO_ASSISTANT_REASON = "no_assistant_configured";
+
+/** The lines, read once per call; while D1 is down only the built-in default line exists. */
+async function linesFor(deps: EventDeps, dbOk: boolean): Promise<Line[]> {
+  return dbOk ? loadLines(deps.db, deps.log) : [BUILTIN_DEFAULT_LINE];
 }
 
 /**
  * Rejects a blocked caller without answering. A failure is logged but never raised: raising would
  * make Telnyx try the failover webhook, which would answer the call and cost money.
  */
-async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: string | null, callControlId: string): Promise<void> {
+async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: string | null, callControlId: string, lineId: string): Promise<void> {
   const p = event.payload;
   deps.log("initiated", { sessionId, route: "blocked", payloadKeys: payloadKeys(p) });
   if (sessionId) {
@@ -358,6 +376,7 @@ async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: strin
         ...callerVerification(p),
         route: "blocked",
         status: "initiated",
+        lineId,
       }),
     );
   }
@@ -381,12 +400,13 @@ async function answerWithAssistant(
   key: string,
   sessionId: string | null,
   afterRinging: boolean,
+  assistantId: string,
 ): Promise<void> {
   try {
     await deps.client.command(
       callControlId,
       "answer",
-      { assistant: { id: deps.assistantId }, client_state: encodeState({ c: callControlId, s: "ai" }) },
+      { assistant: { id: assistantId }, client_state: encodeState({ c: callControlId, s: "ai" }) },
       `answer-${key}`,
     );
   } catch (error) {
@@ -412,11 +432,13 @@ function ringDeps(deps: EventDeps): RingDeps {
     config: deps.ring,
     defaultVoice: VOICEMAIL_VOICE,
     log: deps.log,
-    toAssistant: async (callerControlId, sessionId) => {
+    toAssistant: async (callerControlId, sessionId, lineId) => {
       deps.log("ring_fall_through", { sessionId });
+      // The line's own assistant answers (the default line's when the leg named none).
+      const line = lineById(await linesFor(deps, true), lineId);
       // The limits are checked again here, as one claim: other calls may have taken the assistant while
       // the owner's phones rang. The claim also sets the route to `assistant`.
-      await assistantOrVoicemail(deps, callerControlId, sessionId, sessionId, true);
+      await assistantOrVoicemail(deps, callerControlId, sessionId, sessionId, true, assistantIdFor(line, deps.assistantId));
     },
   };
 }
@@ -429,10 +451,14 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     deps.log("initiated_without_call_control_id", { sessionId });
     return;
   }
+  // The line is the number that was called; a number no line has is the default line, as every call was before.
+  const lines = await linesFor(deps, dbOk);
+  const line = lineForNumber(lines, str(p.to));
   if (await blockedNumber(deps, str(p.from))) {
-    await rejectBlocked(deps, event, sessionId, callControlId);
+    await rejectBlocked(deps, event, sessionId, callControlId, line.id);
     return;
   }
+  const assistantId = assistantIdFor(line, deps.assistantId);
   const screening = detectSpamFlag(p);
   let route: Route = screening.flagged ? "voicemail" : "assistant";
   let fallbackReason: string | null = null;
@@ -442,10 +468,10 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     fallbackReason = VOICEMAIL_LIST_REASON;
   }
   // Never send a caller to nowhere: without an assistant id, take a message instead.
-  if (route === "assistant" && !deps.assistantId) {
+  if (route === "assistant" && !assistantId) {
     deps.log("config_error", { missing: "ASSISTANT_ID" });
     route = "voicemail";
-    fallbackReason = "no_assistant_configured";
+    fallbackReason = NO_ASSISTANT_REASON;
   }
   // Spending limits and open assistant calls: only matter for a call that would otherwise reach the
   // assistant. This read decides whether to ring the owner at all; the assistant itself is only given
@@ -464,7 +490,7 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
   const connectionId = str(p.connection_id);
   // The owner's saved hours are read only when ringing is possible at all; a failed read falls back to the variables.
   const ringable = route === "assistant" && deps.ring.mode !== "off" && !deps.ring.dnd && dbOk;
-  const hours = ringable ? await readRingHoursForCall(deps.db, deps.log) : null;
+  const hours = ringable ? await readHoursForLine(deps.db, line.id, defaultHours(deps.ring), deps.log) : null;
   let steps = route === "assistant" ? ringPlan(deps.ring, (deps.now ?? (() => new Date()))(), deps.log, hours) : [];
   if (steps.length > 0 && (!dbOk || !sessionId || !connectionId)) {
     deps.log("ring_skipped", { reason: !dbOk ? "db_unavailable" : "missing_ids" });
@@ -486,6 +512,7 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     // While a human is rung the route stays open; it becomes `human` or `assistant` when that is decided.
     route: steps.length > 0 ? null : route,
     status: "initiated",
+    lineId: line.id,
   };
   let stored = false;
   if (sessionId) {
@@ -506,14 +533,26 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     if (stored) {
       await startRinging(
         ringDeps(deps),
-        { callerControlId: callControlId, sessionId, from: str(p.from), to: str(p.to), connectionId, carrierName: patch.callerName, attestation: patch.attestation, attestationValidated: patch.attestationValidated },
+        {
+          callerControlId: callControlId,
+          sessionId,
+          from: str(p.from),
+          to: str(p.to),
+          connectionId,
+          carrierName: patch.callerName,
+          attestation: patch.attestation,
+          attestationValidated: patch.attestationValidated,
+          // Kept out of client_state for the default line, so a single line rings exactly as before.
+          lineId: line.isDefault ? null : line.id,
+          announceLine: lines.length > 1 ? line.id : null,
+        },
         steps,
       );
       return;
     }
     deps.log("ring_skipped", { reason: "db_unavailable" });
   }
-  await assistantOrVoicemail(deps, callControlId, key, sessionId, false);
+  await assistantOrVoicemail(deps, callControlId, key, sessionId, false, assistantId);
 }
 
 async function onAnswered(deps: EventDeps, event: CallEvent, sessionId: string | null): Promise<void> {

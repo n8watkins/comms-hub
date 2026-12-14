@@ -31,7 +31,7 @@ import { listState, numberActions, type ListState } from "./blocklist";
 import { copyRecording, getRecording, needsRetry, type RecordingDeps, type RecordingRow } from "./recordings";
 import { PERIOD_LABELS, isPeriod } from "./retention";
 import { assistantNameCapitalized } from "./assistant";
-import { lineFor } from "./lines";
+import { BUILTIN_DEFAULT_LINE, lineOfCall, loadLines, type Line } from "./lines";
 import { DEFAULT_CENTS_PER_MINUTE } from "./limits";
 import { formatCallerName, formatPhone } from "./phone";
 import { clean } from "./summary";
@@ -286,13 +286,15 @@ export interface CallPageInput {
   transcriptRemovedAfter?: string | null;
   /** The nonce of the page's style and script elements. */
   nonce: string;
+  /** The line the call came in on; read from the row against the built-in default line when missing. */
+  line?: Line;
 }
 
 /** The call page's HTML. Pure: everything it shows is passed in. */
 export function renderCallPage(input: CallPageInput): string {
   const { call, summary } = input;
   const isVoicemail = call.route === "voicemail";
-  const line = lineFor(call.to_number);
+  const line = input.line ?? lineOfCall([BUILTIN_DEFAULT_LINE], call);
   const number = formatPhone(call.from_number);
   const idName = formatCallerName(clean(call.caller_name, 100));
   const silent = summary !== null && isSilent(summary);
@@ -470,7 +472,7 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
   }
   if (!call) return forbidden();
 
-  const [summary, messages, recording, state, contact, transcriptRemoved] = await Promise.all([
+  const [summary, messages, recording, state, contact, transcriptRemoved, lines] = await Promise.all([
     loadSummary(deps.db, sessionId).catch(() => null),
     getTranscript(deps.db, sessionId).catch(() => []),
     getRecording(deps.db, sessionId).catch(() => null),
@@ -482,6 +484,7 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
       .bind(sessionId)
       .first<{ transcript_removed_at: string | null; transcript_removed_after: string | null }>()
       .catch(() => null),
+    loadLines(deps.db),
   ]);
 
   // A copy that failed earlier is tried again through the API, in the background.
@@ -511,6 +514,7 @@ export async function handleCallPage(request: Request, deps: CallPageDeps): Prom
       voicemailTranscript: voicemailTranscriptOf(call),
       transcriptRemovedAfter: transcriptRemoved?.transcript_removed_at ? (transcriptRemoved.transcript_removed_after ?? "") : null,
       nonce: n,
+      line: lineOfCall(lines, call),
     }),
   );
   res.headers.set(

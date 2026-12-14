@@ -57,6 +57,8 @@ import dev.n8builds.commshub.ui.components.AvatarIcon
 import dev.n8builds.commshub.ui.components.AvatarLetter
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
+import dev.n8builds.commshub.ui.components.LineBadge
+import dev.n8builds.commshub.ui.components.shownLineDescription
 import dev.n8builds.commshub.ui.components.SectionHeading
 import dev.n8builds.commshub.ui.history.ListLoad
 import dev.n8builds.commshub.ui.history.problemText
@@ -318,6 +320,7 @@ private fun MeetingCard(
         if (whenLine.isNotEmpty()) append(". ").append(whenLine)
         if (inPerson) append(". ").append(inPersonText)
         if (meeting.reason != null) append(". ").append(meeting.reason)
+        shownLineDescription(meeting.line)?.let { append(". ").append(it) }
     }
     val callId = meeting.callId
     CardRow(
@@ -326,7 +329,7 @@ private fun MeetingCard(
             if (letter != null && meeting.guestName.isNotEmpty()) AvatarLetter(letter) else AvatarIcon(Icons.Outlined.Event)
         },
         onClick = callId?.let { id -> { onOpenCall(id) } },
-        trailing = { CallIconButton(number = meeting.callerNumber, label = title) },
+        trailing = { CallIconButton(number = meeting.callerNumber, label = title, line = meeting.line) },
         footer = when {
             hold -> {
                 { HoldActions(title, deciding, failure, onConfirm, onDecline) }
@@ -388,6 +391,7 @@ private fun MeetingCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            LineBadge(meeting.line, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

@@ -58,7 +58,11 @@ import dev.n8builds.commshub.call.AudioRoute
 import dev.n8builds.commshub.call.CallPhase
 import dev.n8builds.commshub.call.CallSession
 import dev.n8builds.commshub.call.CallText
+import androidx.compose.ui.semantics.contentDescription
+import dev.n8builds.commshub.data.LineVisibility
 import dev.n8builds.commshub.ui.components.Dialpad
+import dev.n8builds.commshub.ui.components.LineTile
+import dev.n8builds.commshub.ui.components.LocalLines
 import dev.n8builds.commshub.ui.theme.LocalCallColors
 
 /** The incoming-call and in-call screen. */
@@ -137,6 +141,8 @@ fun CallScreen(
 @Composable
 private fun CallHeader(call: CallSession, nowMillis: Long, compact: Boolean) {
     val name = CallText.displayName(call) ?: stringResource(R.string.unknown_caller)
+    // The line row already says which line; the generic "Business line" / "From your business number" would double it.
+    val lineShown = LineVisibility.callLine(call.lineId, LocalLines.current) != null
     val status = if (call.phase == CallPhase.Active) {
         call.elapsedSeconds(nowMillis)?.let(CallText::formatDuration) ?: stringResource(R.string.call_status_active)
     } else {
@@ -175,6 +181,7 @@ private fun CallHeader(call: CallSession, nowMillis: Long, compact: Boolean) {
         CallText.secondaryLine(call)?.let {
             Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        CallLine(call)
         Text(
             text = status,
             style = MaterialTheme.typography.titleMedium,
@@ -190,6 +197,7 @@ private fun CallHeader(call: CallSession, nowMillis: Long, compact: Boolean) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
+            lineShown -> Unit
             call.isRinging -> Text(
                 text = stringResource(R.string.call_via_business_line),
                 style = MaterialTheme.typography.bodyMedium,
@@ -201,6 +209,27 @@ private fun CallHeader(call: CallSession, nowMillis: Long, compact: Boolean) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/**
+ * The business line the call is on: its icon and "<name> line" for an incoming call, "From the <name> line" for an
+ * outgoing one. Nothing is drawn unless the call has a line the app knows and the account has two or more lines.
+ */
+@Composable
+private fun CallLine(call: CallSession) {
+    val line = LineVisibility.callLine(call.lineId, LocalLines.current) ?: return
+    val text = stringResource(if (call.isIncoming) R.string.line_ringing_on else R.string.call_from_line, line.name)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = text },
+    ) {
+        LineTile(line, size = 24.dp)
+        Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        line.numberLast4?.let {
+            Text(it, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -54,6 +54,12 @@ import dev.n8builds.commshub.data.TextingErrors
 import dev.n8builds.commshub.notify.TextContent
 import dev.n8builds.commshub.ui.texts.TextDrafts
 import dev.n8builds.commshub.ui.texts.TextOutbox
+import dev.n8builds.commshub.data.HttpLinesApi
+import dev.n8builds.commshub.data.HttpRingingApi
+import dev.n8builds.commshub.data.LineDirectory
+import dev.n8builds.commshub.data.LineInfo
+import dev.n8builds.commshub.data.LineVisibility
+import dev.n8builds.commshub.data.RingingApi
 import dev.n8builds.commshub.hub.CallingTokens
 import dev.n8builds.commshub.hub.HttpHubApi
 import dev.n8builds.commshub.hub.HubApi
@@ -215,6 +221,23 @@ class AppGraph(private val context: Context) {
             }
         },
     )
+    /** The business lines (`GET /api/lines`) and the "From" pick; with one line nothing about lines shows. */
+    val lineDirectory = LineDirectory(
+        HttpLinesApi(BuildConfig.HUB_URL, isOnline = { network.online.value }),
+        KeystoreSecretCipher(),
+        SharedPreferencesStore(context, CALL_CACHE_FILE),
+    )
+    private val ringingApi: RingingApi = HttpRingingApi(BuildConfig.HUB_URL, isOnline = { network.online.value })
+
+    init {
+        // A notification names its line only while the account has two or more lines (LineVisibility).
+        val shownLine: (String?) -> LineInfo? = { id ->
+            lineDirectory.line(id).takeIf { it != null && LineVisibility.show(it, lineDirectory.lines.value) }
+        }
+        notifications.lineFor = shownLine
+        hubNotifications.lineFor = shownLine
+    }
+
     val session = TelnyxSession(
         context = context,
         scope = scope,
@@ -253,6 +276,16 @@ class AppGraph(private val context: Context) {
             sessionStore.load()?.let { current -> (api.outgoingResult(current, number, since) as? HubResult.Ok)?.value }
         },
         releaseAppAudio = AppAudioMode(context)::release,
+        outgoingLine = lineDirectory::headerFor,
+        ringingLine = { number ->
+            // Only an account with two or more lines names a line; with one, the call rings as it always did.
+            val current = sessionStore.load()
+            if (current == null || !LineVisibility.hasChoice(lineDirectory.lines.value)) {
+                null
+            } else {
+                (ringingApi.lineOf(current, number) as? HubResult.Ok)?.value
+            }
+        },
     )
 
     /** "Test ring" in Settings: the real ringing path with a made-up caller, no call placed. */
@@ -333,6 +366,7 @@ class AppGraph(private val context: Context) {
                 refreshBusinessNumber()
                 unread.refresh()
                 features.refresh()
+                refreshLines()
                 syncPushRegistration()
             }
 
@@ -476,6 +510,7 @@ class AppGraph(private val context: Context) {
                 syncBackgroundConnection()
                 unread.refresh()
                 features.refresh()
+                refreshLines()
                 syncPushRegistration()
                 null
             }
@@ -497,6 +532,7 @@ class AppGraph(private val context: Context) {
         cancelRetry()
         session.disconnect()
         sessionStore.clear()
+        lineDirectory.clear()
         _signedIn.value = false
         syncBackgroundConnection()
         if (current != null) {
@@ -596,6 +632,12 @@ class AppGraph(private val context: Context) {
         }
     }
 
+    /** Asks the server for the business lines (they change without an app update: a line is added on the server). */
+    private fun refreshLines() {
+        val current = sessionStore.load() ?: return
+        scope.launch { lineDirectory.refresh(current) }
+    }
+
     private suspend fun revokePendingSession() {
         val pending = sessionStore.pendingRevoke ?: return
         if (api.signOut(pending) is HubResult.Ok && sessionStore.pendingRevoke?.deviceId == pending.deviceId) {
@@ -609,6 +651,7 @@ class AppGraph(private val context: Context) {
         cancelRetry()
         session.disconnect()
         sessionStore.clear()
+        lineDirectory.clear()
         callListCache.clear()
         messagesListCache.clear()
         legacyVoicemailCache.clear()

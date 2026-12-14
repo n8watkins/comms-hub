@@ -10,7 +10,10 @@ import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import android.graphics.BitmapFactory
 import dev.n8builds.commshub.R
+import dev.n8builds.commshub.data.LineInfo
+import dev.n8builds.commshub.ui.components.lineIconRes
 import dev.n8builds.commshub.ui.meetings.MeetingText
 import java.time.ZoneId
 import java.util.Locale
@@ -26,6 +29,19 @@ import java.util.Locale
 class HubNotifications(private val context: Context) {
 
     private val manager = NotificationManagerCompat.from(context)
+
+    /**
+     * Resolves an item's line id to the line to name, or null when none is worth naming (the account has one line, or
+     * the line is not known). Set by the app graph from its line directory.
+     */
+    var lineFor: (lineId: String?) -> LineInfo? = { null }
+
+    private fun NotificationCompat.Builder.nameLine(lineId: String?): NotificationCompat.Builder {
+        val line = lineFor(lineId) ?: return this
+        setSubText(context.getString(R.string.notify_line_subtext, line.name))
+        line.icon?.let { icon -> BitmapFactory.decodeResource(context.resources, lineIconRes(icon))?.let(::setLargeIcon) }
+        return this
+    }
 
     fun createChannels() {
         val messages = NotificationChannelCompat.Builder(CHANNEL_MESSAGES, NotificationManagerCompat.IMPORTANCE_DEFAULT)
@@ -75,6 +91,7 @@ class HubNotifications(private val context: Context) {
             .setPublicVersion(publicVersion(CHANNEL_MESSAGES, R.drawable.ic_stat_message, if (content.voicemail) R.string.notify_voicemail_title_generic else R.string.notify_message_title_generic))
             .setContentIntent(open)
             .setAutoCancel(true)
+            .nameLine(content.lineId)
         post(tag, ID_MESSAGE, builder)
     }
 
@@ -105,6 +122,7 @@ class HubNotifications(private val context: Context) {
             .setAutoCancel(true)
             // An update after a tap must not ring or pop up again.
             .setOnlyAlertOnce(true)
+            .nameLine(content.lineId)
         if (outcome == HoldOutcome.Confirming) builder.setProgress(0, 0, true).setOngoing(true)
         if (outcome == null || NotificationDecisions.keepsActions(outcome)) {
             builder.addAction(0, context.getString(R.string.notify_hold_confirm), confirmIntent(content))

@@ -32,6 +32,11 @@ data class CallSession(
     val startedAtMillis: Long? = null,
     /** Why an outgoing call did not connect or dropped, once ended; null for a normal end. */
     val failure: CallFailure? = null,
+    /**
+     * The id of the business line the call is on: the line an incoming call rings on (from its SIP header, or the
+     * server), or the line an outgoing call was placed from. Null while unknown, or with a single line.
+     */
+    val lineId: String? = null,
 ) {
     val isIncoming: Boolean get() = direction == CallDirection.INCOMING
     val isRinging: Boolean get() = phase == CallPhase.Ringing
@@ -117,7 +122,12 @@ sealed interface CallEvent {
         val telnyxCallId: String,
         val callerName: String?,
         val callerNumber: String?,
+        /** The line the invite's `X-Hub-Line` header names; null without the header (a single line). */
+        val lineId: String? = null,
     ) : CallEvent
+
+    /** The server said which line the ringing call is on (it came after the call started ringing). */
+    data class LineKnown(val localId: String, val lineId: String) : CallEvent
 
     /**
      * A push announced the call that is already here (it came first by socket): keep the push
@@ -130,6 +140,8 @@ sealed interface CallEvent {
         val telnyxCallId: String,
         val number: String,
         val nowMillis: Long = 0,
+        /** The line the call was placed from (the `X-Hub-Line` header sent); null when none was named. */
+        val lineId: String? = null,
     ) : CallEvent
 
     data object RemoteRinging : CallEvent
@@ -190,14 +202,20 @@ object CallReducer {
                 remoteName = event.callerName,
                 phase = CallPhase.Ringing,
                 telnyxCallId = event.telnyxCallId,
+                lineId = event.lineId,
             )
             state.isWaitingForInvite -> state.copy(
                 telnyxCallId = event.telnyxCallId,
                 remoteNumber = state.remoteNumber ?: event.callerNumber,
                 remoteName = state.remoteName ?: event.callerName,
+                lineId = event.lineId ?: state.lineId,
             )
             else -> state
         }
+
+        // Only the call it was asked about, only while it rings, and a line already known (the invite's header) wins.
+        is CallEvent.LineKnown -> state?.takeIf { it.localId == event.localId && it.isIncoming && !it.isEnded && it.lineId == null }
+            ?.copy(lineId = event.lineId) ?: state
 
         is CallEvent.PushJoined -> state?.takeIf { it.isIncoming && !it.isEnded }?.copy(
             pushCallId = state.pushCallId ?: event.pushCallId,
@@ -212,6 +230,7 @@ object CallReducer {
             phase = CallPhase.Dialing,
             telnyxCallId = event.telnyxCallId,
             startedAtMillis = event.nowMillis,
+            lineId = event.lineId,
         )
 
         CallEvent.RemoteRinging -> state?.takeIf { it.phase == CallPhase.Dialing }

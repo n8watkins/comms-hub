@@ -37,6 +37,7 @@ import androidx.compose.ui.window.DialogProperties
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.Meeting
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
+import dev.n8builds.commshub.ui.dialer.LocalStartCallOnLine
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -229,6 +230,7 @@ fun CancelMeetingDialog(meeting: Meeting, onCancel: () -> Unit, onKeep: () -> Un
 @Composable
 fun ChangeNoticeDialog(notice: ChangeNotice, now: Instant, zone: ZoneId, locale: Locale, onDone: () -> Unit) {
     val startCall = LocalStartCall.current
+    val startCallOnLine = LocalStartCallOnLine.current
     val who = notice.meeting.guestName.ifEmpty { stringResource(R.string.meeting_unknown_guest) }
     val number = notice.meeting.callerNumber
     val start = MeetingText.parse(notice.meeting.startsAt)
@@ -251,7 +253,7 @@ fun ChangeNoticeDialog(notice: ChangeNotice, now: Instant, zone: ZoneId, locale:
                 TextButton(
                     onClick = {
                         onDone()
-                        startCall(number)
+                        notice.meeting.line?.let { startCallOnLine(number, it.id) } ?: startCall(number)
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(stringResource(R.string.meetings_notice_call_back)) }

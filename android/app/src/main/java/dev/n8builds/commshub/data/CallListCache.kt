@@ -69,6 +69,7 @@ class CallListCache(
         val isSpam: Boolean? = null,
         val seen: Boolean? = null,
         val recordingSecs: Int? = null,
+        val line: LineInfo? = null,
     ) {
         fun toItem() = CallItem(
             id = id.orEmpty(),
@@ -82,11 +83,12 @@ class CallListCache(
             isSpam = isSpam ?: false,
             seen = seen ?: true,
             recordingSecs = recordingSecs,
+            line = line,
         )
 
         companion object {
             fun from(c: CallItem) = StoredCall(
-                c.id, c.from, c.name, c.kind.name, c.startedAt, c.durationSecs, c.audio.name, c.gist, c.isSpam, c.seen, c.recordingSecs,
+                c.id, c.from, c.name, c.kind.name, c.startedAt, c.durationSecs, c.audio.name, c.gist, c.isSpam, c.seen, c.recordingSecs, c.line,
             )
         }
     }

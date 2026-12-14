@@ -35,7 +35,10 @@ import dev.n8builds.commshub.system.Fix
 import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
 import dev.n8builds.commshub.ui.call.CallActivity
+import dev.n8builds.commshub.data.FromLine
+import dev.n8builds.commshub.ui.components.LocalLines
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
+import dev.n8builds.commshub.ui.dialer.LocalStartCallOnLine
 import dev.n8builds.commshub.ui.dialer.rememberStartCall
 import dev.n8builds.commshub.ui.home.CallsHeader
 import dev.n8builds.commshub.ui.hours.HoursStatusLine
@@ -165,7 +168,7 @@ class MainActivity : ComponentActivity() {
 
         // The one way every screen starts a call (dial pad, Call back, contacts): checks the number,
         // hands emergency numbers to the phone's dialer, asks for the microphone, then opens the call.
-        val startCall = rememberStartCall(
+        val startCallOnLine = rememberStartCall(
             graph = graph,
             snackbar = snackbar,
             onAskingMicrophone = { markAsked(Manifest.permission.RECORD_AUDIO) },
@@ -174,6 +177,10 @@ class MainActivity : ComponentActivity() {
                 if (number == dialed) dialed = ""
             },
         )
+        // Without a line named, a call goes out on the "From" picker's line.
+        val startCall: (String) -> Unit = remember(startCallOnLine) { { number -> startCallOnLine(number, null) } }
+        val lines by graph.lineDirectory.lines.collectAsStateWithLifecycle()
+        val pickedLine by graph.lineDirectory.picked.collectAsStateWithLifecycle()
 
         LaunchedEffect(handedNumber) {
             handedNumber?.let {
@@ -218,7 +225,12 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = !showSetup && tab != MainTab.CALLS) { tab = MainTab.CALLS }
 
         // Screens reach the same starter through LocalStartCall (for example the contacts list).
-        CompositionLocalProvider(LocalStartCall provides startCall, LocalOpenPerson provides openPerson) {
+        CompositionLocalProvider(
+            LocalStartCall provides startCall,
+            LocalStartCallOnLine provides startCallOnLine,
+            LocalLines provides lines,
+            LocalOpenPerson provides openPerson,
+        ) {
             val missing = SettingsSummary.needsAttention(requirements, BuildConfig.PUSH_CONFIGURED)
             if (showSetup) {
                 SettingsRoute(
@@ -299,6 +311,9 @@ class MainActivity : ComponentActivity() {
                                 dialed = dialed,
                                 onDialedChange = { dialed = it },
                                 onCall = { startCall(dialed) },
+                                lines = lines,
+                                fromLine = remember(lines, pickedLine) { FromLine.selected(lines, pickedLine) },
+                                onPickLine = graph.lineDirectory::pick,
                                 suggestions = remember(recent, dialed) { KeypadSuggestions.from(recent, dialed) },
                             )
                         }

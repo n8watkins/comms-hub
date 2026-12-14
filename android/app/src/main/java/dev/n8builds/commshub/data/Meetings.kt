@@ -28,6 +28,8 @@ data class Meeting(
     val callId: String?,
     /** The guest's number in E.164 when the server has it; what the call button dials. */
     val callerNumber: String?,
+    /** The line the guest called; null when the server did not say. Shown only with two or more lines. */
+    val line: LineInfo? = null,
 )
 
 /** Reads the server's bookings JSON (worker/src/api/meetings.ts). Pure, so it is unit tested. */
@@ -63,6 +65,7 @@ object MeetingsParser {
             reason = obj.text("reason"),
             callId = obj.text("callId")?.takeIf { SESSION_ID.matches(it) },
             callerNumber = obj.text("callerNumber")?.takeIf { E164.matches(it) },
+            line = LinesParser.line(obj.get("line")),
         )
     }
 

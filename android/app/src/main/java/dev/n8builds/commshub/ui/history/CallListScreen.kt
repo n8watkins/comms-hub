@@ -57,6 +57,8 @@ import dev.n8builds.commshub.ui.components.AvatarIcon
 import dev.n8builds.commshub.ui.components.AvatarLetter
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
+import dev.n8builds.commshub.ui.components.LineBadge
+import dev.n8builds.commshub.ui.components.shownLineDescription
 import dev.n8builds.commshub.ui.components.SectionHeading
 import dev.n8builds.commshub.ui.shell.TabChrome
 import java.time.Instant
@@ -286,17 +288,19 @@ private fun CallCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -
     val missed = direction == Direction.MISSED
     val recording = HistoryText.hasAudio(call)
     val unseen = !call.seen
+    val lineDescription = shownLineDescription(call.line)
     val description = buildString {
         if (unseen) append(stringResource(R.string.history_new)).append(". ")
         append(title).append(". ").append(outcome)
         if (time != null) append(", ").append(time)
+        if (lineDescription != null) append(". ").append(lineDescription)
         if (recording) append(". ").append(stringResource(R.string.history_has_recording))
         if (call.isSpam) append(". ").append(stringResource(R.string.history_spam))
     }
     CardRow(
         leading = { CallAvatar(call) },
         onClick = onClick,
-        trailing = { CallIconButton(number = call.from, label = title) },
+        trailing = { CallIconButton(number = call.from, label = title, line = call.line) },
     ) {
         Column(
             modifier = Modifier.clearAndSetSemantics { contentDescription = description },
@@ -339,6 +343,8 @@ private fun CallCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -
                     )
                 }
             }
+            // The line the call came in on (or went out from): shown only while the account has two or more lines.
+            LineBadge(call.line, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

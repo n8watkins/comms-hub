@@ -12,7 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import dev.n8builds.commshub.ui.components.LocalLines
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -93,18 +95,21 @@ class CallActivity : ComponentActivity() {
                         delay(TICK_MS)
                     }
                 }
+                val lines by graph.lineDirectory.lines.collectAsStateWithLifecycle()
                 call?.let { current ->
-                    CallScreen(
-                        call = current,
-                        nowMillis = now,
-                        onAnswer = ::answerWithMicrophone,
-                        onDecline = ::decline,
-                        onHangUp = controller::hangUp,
-                        onMute = controller::setMuted,
-                        onToggleSpeaker = controller::toggleSpeaker,
-                        onSelectEndpoint = controller::selectEndpoint,
-                        onDtmf = controller::sendDtmf,
-                    )
+                    CompositionLocalProvider(LocalLines provides lines) {
+                        CallScreen(
+                            call = current,
+                            nowMillis = now,
+                            onAnswer = ::answerWithMicrophone,
+                            onDecline = ::decline,
+                            onHangUp = controller::hangUp,
+                            onMute = controller::setMuted,
+                            onToggleSpeaker = controller::toggleSpeaker,
+                            onSelectEndpoint = controller::selectEndpoint,
+                            onDtmf = controller::sendDtmf,
+                        )
+                    }
                 }
             }
         }

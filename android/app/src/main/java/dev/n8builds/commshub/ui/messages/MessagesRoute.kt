@@ -39,6 +39,8 @@ import dev.n8builds.commshub.data.CallItem
 import dev.n8builds.commshub.notify.OpenTarget
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
+import dev.n8builds.commshub.ui.components.LineBadge
+import dev.n8builds.commshub.ui.components.shownLineDescription
 import dev.n8builds.commshub.ui.history.CallDetailRoute
 import dev.n8builds.commshub.ui.history.CallListLoader
 import dev.n8builds.commshub.ui.history.CallListScreen
@@ -211,10 +213,12 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
     val noPreview = stringResource(if (type == MessageType.VOICEMAIL) R.string.voicemail_no_transcript else R.string.message_no_summary)
     val unread = !call.seen
     val unreadLabel = stringResource(R.string.message_unread)
+    val lineDescription = shownLineDescription(call.line)
     val description = buildString {
         if (unread) append(unreadLabel).append(". ")
         append(title).append(". ").append(typeLabel)
         if (time != null) append(", ").append(time)
+        if (lineDescription != null) append(". ").append(lineDescription)
         append(". ").append(preview ?: noPreview)
     }
     val from = call.from
@@ -229,7 +233,7 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
             }
         },
         onClick = onClick,
-        trailing = { CallIconButton(number = call.from, label = title) },
+        trailing = { CallIconButton(number = call.from, label = title, line = call.line) },
     ) {
         Column(
             modifier = Modifier.clearAndSetSemantics { contentDescription = description },
@@ -289,6 +293,7 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            LineBadge(call.line, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

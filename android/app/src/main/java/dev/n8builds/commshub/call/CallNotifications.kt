@@ -13,7 +13,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import android.graphics.BitmapFactory
 import dev.n8builds.commshub.R
+import dev.n8builds.commshub.data.LineInfo
+import dev.n8builds.commshub.ui.components.lineIconRes
 import dev.n8builds.commshub.phone.PhoneNumbers
 import dev.n8builds.commshub.ui.MainActivity
 import dev.n8builds.commshub.ui.call.CallActivity
@@ -30,6 +33,12 @@ import dev.n8builds.commshub.ui.launch.RequestTrampolineActivity
 class CallNotifications(private val context: Context) {
 
     private val manager = NotificationManagerCompat.from(context)
+
+    /**
+     * Resolves a call's line id to the line to name, or null when none is worth naming (the account has one line, or
+     * the line is not known). Set by the app graph from its line directory.
+     */
+    var lineFor: (lineId: String?) -> LineInfo? = { null }
 
     fun createChannels() {
         // Channel settings cannot change once created: the old ringing channel, which carried the
@@ -119,11 +128,18 @@ class CallNotifications(private val context: Context) {
         val fullScreen = activityIntent(REQUEST_FULL_SCREEN, answer = false)
         val answer = activityIntent(REQUEST_ANSWER, answer = true)
         val decline = CallActionReceiver.pendingIntent(context, CallActionReceiver.ACTION_DECLINE, call)
+        val line = lineFor(call.lineId)
         val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setColor(ContextCompat.getColor(context, R.color.brand))
             .setContentTitle(displayName(call))
-            .setContentText(context.getString(R.string.notification_incoming_text))
+            .setContentText(
+                if (line != null) {
+                    context.getString(R.string.notification_incoming_text_on_line, line.name)
+                } else {
+                    context.getString(R.string.notification_incoming_text)
+                },
+            )
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(person, decline, answer))
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -135,6 +151,13 @@ class CallNotifications(private val context: Context) {
             // unless the owner just left the call screen.
             .setOnlyAlertOnce(!alertAgain)
             .setContentIntent(fullScreen)
+        if (line != null) {
+            // The line's tile beside the text, and its last four digits under the app name.
+            line.icon?.let { icon ->
+                BitmapFactory.decodeResource(context.resources, lineIconRes(icon))?.let(builder::setLargeIcon)
+            }
+            line.numberLast4?.let { builder.setSubText(context.getString(R.string.notify_line_digits, it)) }
+        }
         if (IncomingSurfaces.isQuiet(surface)) {
             // setSilent() makes NotificationCompat put it in a group that does not alert: no banner and no
             // full-screen launch (Android skips both for a group member that must not alert).

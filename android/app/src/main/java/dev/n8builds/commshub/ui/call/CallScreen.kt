@@ -141,6 +141,8 @@ fun CallScreen(
 @Composable
 private fun CallHeader(call: CallSession, nowMillis: Long, compact: Boolean) {
     val name = CallText.displayName(call) ?: stringResource(R.string.unknown_caller)
+    // The line row already says which line; the generic "Business line" / "From your business number" would double it.
+    val lineShown = LineVisibility.callLine(call.lineId, LocalLines.current) != null
     val status = if (call.phase == CallPhase.Active) {
         call.elapsedSeconds(nowMillis)?.let(CallText::formatDuration) ?: stringResource(R.string.call_status_active)
     } else {
@@ -195,6 +197,7 @@ private fun CallHeader(call: CallSession, nowMillis: Long, compact: Boolean) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
+            lineShown -> Unit
             call.isRinging -> Text(
                 text = stringResource(R.string.call_via_business_line),
                 style = MaterialTheme.typography.bodyMedium,
@@ -216,9 +219,7 @@ private fun CallHeader(call: CallSession, nowMillis: Long, compact: Boolean) {
  */
 @Composable
 private fun CallLine(call: CallSession) {
-    val known = LocalLines.current
-    val line = call.lineId?.let { id -> known.firstOrNull { it.id == id } } ?: return
-    if (!LineVisibility.show(line, known)) return
+    val line = LineVisibility.callLine(call.lineId, LocalLines.current) ?: return
     val text = stringResource(if (call.isIncoming) R.string.line_ringing_on else R.string.call_from_line, line.name)
     Row(
         verticalAlignment = Alignment.CenterVertically,

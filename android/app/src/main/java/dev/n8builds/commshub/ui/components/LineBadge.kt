@@ -50,7 +50,7 @@ fun shownLineDescription(line: LineInfo?): String? =
 
 /** The line's tile, drawn at [size]. A line without a tile of its own draws nothing: its name is shown instead. */
 @Composable
-fun LineTile(line: LineInfo, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+fun LineTile(line: LineInfo, modifier: Modifier = Modifier, size: Dp = 20.dp) {
     val icon = line.icon ?: return
     Image(
         painter = painterResource(lineIconRes(icon)),

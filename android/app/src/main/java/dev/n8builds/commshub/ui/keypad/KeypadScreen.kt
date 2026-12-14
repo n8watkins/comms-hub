@@ -104,7 +104,9 @@ fun KeypadScreen(
                     }
                     NumberDisplay(
                         dialed = dialed,
+                        // With a picker, its selected line says which number the call goes out from.
                         callerIdNumber = callerIdNumber,
+                        showFromBusiness = !showPicker,
                         minHeight = NUMBER_AREA_HEIGHT + spare,
                         onBackspace = { onDialedChange(dialed.dropLast(1)) },
                         onClear = { onDialedChange("") },
@@ -187,6 +189,7 @@ private val FIXED_HEIGHT = 12.dp + NUMBER_AREA_HEIGHT + 8.dp + KEY_GAP * 3 + 16.
 private fun NumberDisplay(
     dialed: String,
     callerIdNumber: String?,
+    showFromBusiness: Boolean,
     minHeight: Dp,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
@@ -253,15 +256,17 @@ private fun NumberDisplay(
                 }
             }
         }
-        Text(
-            text = callerIdNumber
-                ?.let { stringResource(R.string.keypad_from_business_number, PhoneNumbers.formatForDisplay(it)) }
-                ?: stringResource(R.string.keypad_from_business),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp),
-        )
+        if (showFromBusiness) {
+            Text(
+                text = callerIdNumber
+                    ?.let { stringResource(R.string.keypad_from_business_number, PhoneNumbers.formatForDisplay(it)) }
+                    ?: stringResource(R.string.keypad_from_business),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 }
 

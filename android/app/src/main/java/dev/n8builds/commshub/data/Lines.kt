@@ -72,6 +72,10 @@ object LineVisibility {
 
     /** True when the account has more than one line, so the "From" picker and the line filter make sense. */
     fun hasChoice(known: List<LineInfo>): Boolean = known.size >= 2
+
+    /** The line a call screen names (the call's line, when known and worth showing), or null. */
+    fun callLine(lineId: String?, known: List<LineInfo>): LineInfo? =
+        known.firstOrNull { it.id == lineId }?.takeIf { show(it, known) }
 }
 
 /** The words that name a line, in one place so every screen says it the same way. */

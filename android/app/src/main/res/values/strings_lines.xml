@@ -7,8 +7,6 @@
 
     <!-- The "From" picker on the dial pad -->
     <string name="line_from_label">From</string>
-    <string name="line_from_picker_description">Call from which line. Now %1$s, number ending %2$s. Tap to choose.</string>
-    <string name="line_from_picker_title">Call from</string>
     <string name="line_from_option_description">%1$s, number ending %2$s</string>
 
     <!-- The line an incoming call rings on (call screen and notification) -->

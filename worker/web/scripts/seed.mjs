@@ -113,7 +113,7 @@ export function buildSeed(now, opts = {}) {
   // A second line (migration 0024 made the default one), with two of the calls on it, so every screen shows lines.
   out.push(
     `INSERT INTO lines (id, name, number, is_default, position, icon, chip_bg, chip_fg, assistant_id, created_at, updated_at)
-     VALUES ('techforpros', 'techforpros.com', ${sql(SECOND_LINE)}, 0, 1, NULL, '#0b5e5a', '#ffffff', 'assistant-e2e-tfp', ${sql(at(now, 60 * 24))}, ${sql(at(now, 60 * 24))});`,
+     VALUES ('techforpros', 'techforpros.com', ${sql(SECOND_LINE)}, 0, 1, 'tfp', '#0b5e5a', '#ffffff', 'assistant-e2e-tfp', ${sql(at(now, 60 * 24))}, ${sql(at(now, 60 * 24))});`,
   );
   out.push(
     `UPDATE calls SET line_id = 'techforpros', to_number = ${sql(SECOND_LINE)} WHERE call_session_id IN ('demo-0006-client', 'demo-0011-collab');`,

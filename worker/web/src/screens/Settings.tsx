@@ -233,7 +233,8 @@ export function meetingWords(m: MeetingView): string {
 
 type TakeAll = "same" | "on" | "off";
 const TAKE_ALL: Array<{ id: TakeAll; label: string }> = [
-  { id: "same", label: "Same as all lines" },
+  // Short enough that the three fit one row at 360 px; the lede and the "Now:" line say what it means.
+  { id: "same", label: "Same as all" },
   { id: "on", label: "Every call" },
   { id: "off", label: "Ring me first" },
 ];

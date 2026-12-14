@@ -1508,9 +1508,24 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   margin: 14px 0;
   gap: 18px;
 }
+/* One row at every width: the options share it evenly and never wrap. */
 .line-fields .seg {
+  display: flex;
+  width: 100%;
+  max-width: 420px;
   justify-self: start;
-  flex-wrap: wrap;
+}
+.line-fields .seg button {
+  flex: 1 1 auto;
+  padding: 0 8px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+@media (max-width: 400px) {
+  .line-fields .seg button {
+    padding: 0 6px;
+    font-size: 13px;
+  }
 }
 .line-fields select {
   max-width: 420px;

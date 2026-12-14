@@ -784,6 +784,7 @@ The icons are small PNGs served by this Worker under `/brand/` (public, cached f
   The tile carries its own dark background, so it does; the transparent cyan and navy mark would lose its navy 8 on dark.
 - The pages show the same tile, in light and dark (`n8-tile-*`, 24, 48 and 72 px), so the brand looks the same in an email and on the page it opens; the tile's own navy and its blue edge read on the white card and on the dark one.
   The transparent mark (`n8-mark-*`) is still served for anything that wants the bare mark on a light background.
+- Tech for Pros' line shows its app icon as a tile (`tfp-tile-*`, 24, 48 and 72 px) in the emails and on the pages: a blue rounded tile of its own, so it reads on white and on Gmail's dark surfaces alike.
 - The line icons are drawn once, as SVG, in `src/icons.ts`. The pages show them inline in the text color; the emails show PNG renderings of the same drawings (`src/iconfiles.ts`, `icon-<name>-<color>.png`), because Gmail strips SVG and has no web fonts.
   - Action icons, 18 px drawn (54 px files): Listen (a play symbol), Read transcript (a page), Block (a ring with a slash, red #d23f31), Send to voicemail (the voicemail reels), Unblock (an undo arrow: a check would read as "confirm"), Let Hazel answer (a speech bubble), Call back (a handset), Save contact (a person with a plus, on the email link and the page's button), Add this email (an envelope). Blue #2f7ae5 on outlined buttons and links, white on filled ones.
   - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Called from and Phone (a handset), Callback (a handset with an outgoing arrow), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the contact match and Name (a person), and the title of a voicemail's "What they said" (a page, as on Read transcript).
@@ -1488,7 +1489,7 @@ The daily list and the weekly summary are one email each: with calls on one line
 ### Owner API
 
 Every call, meeting, search hit and person-history item carries `line: {id, name, numberLast4, icon}`.
-`icon` is `{x1, x2, x3}`, the tile's URLs on this Worker at 24, 48 and 72 px (`/brand/n8-tile-*.png`), or null for a line without an icon: show `name` then, in the line's chip colors from `GET /api/lines`.
+`icon` is `{x1, x2, x3}`, the tile's URLs on this Worker at 24, 48 and 72 px (`/brand/n8-tile-*.png` for N8 Builds, `/brand/tfp-tile-*.png` for Tech for Pros), or null for a line without an icon: show `name` then, in the line's chip colors from `GET /api/lines`.
 Only the last four digits of a number are ever sent.
 
 ```json

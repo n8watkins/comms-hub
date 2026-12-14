@@ -38,7 +38,7 @@ async function addLines(opts: { tfpAssistant?: string | null; n8Number?: string 
       "INSERT INTO lines (id, name, number, is_default, position, icon, chip_bg, chip_fg, created_at, updated_at) VALUES ('n8builds', 'n8builds.dev', ?1, 1, 0, 'n8', '#000924', '#ffffff', ?2, ?2)",
     ).bind(opts.n8Number ?? null, t),
     env.DB.prepare(
-      "INSERT INTO lines (id, name, number, is_default, position, icon, chip_bg, chip_fg, assistant_id, created_at, updated_at) VALUES ('techforpros', 'techforpros.com', ?1, 0, 1, NULL, ?2, ?3, ?4, ?5, ?5)",
+      "INSERT INTO lines (id, name, number, is_default, position, icon, chip_bg, chip_fg, assistant_id, created_at, updated_at) VALUES ('techforpros', 'techforpros.com', ?1, 0, 1, 'tfp', ?2, ?3, ?4, ?5, ?5)",
     ).bind(TFP_NUMBER, NEW_LINE_CHIP.bg, NEW_LINE_CHIP.fg, opts.tfpAssistant === undefined ? TFP_ASSISTANT : opts.tfpAssistant, t),
   ]);
 }
@@ -235,8 +235,13 @@ describe("the lines API", () => {
     expect(text).not.toContain(TFP_ASSISTANT);
     const { lines } = JSON.parse(text) as { lines: Array<Record<string, unknown>> };
     expect(lines.map((l) => l.id)).toEqual(["n8builds", "techforpros"]);
-    expect(lines[1]).toMatchObject({ name: "techforpros.com", numberLast4: "0188", icon: null, isDefault: false, chip: NEW_LINE_CHIP, configured: { number: true, assistant: true } });
+    expect(lines[1]).toMatchObject({ name: "techforpros.com", numberLast4: "0188", isDefault: false, chip: NEW_LINE_CHIP, configured: { number: true, assistant: true } });
     expect((lines[0]?.icon as { x1: string }).x1).toBe("https://hub.example.test/brand/n8-tile-24.png");
+    expect(lines[1]?.icon).toEqual({
+      x1: "https://hub.example.test/brand/tfp-tile-24.png",
+      x2: "https://hub.example.test/brand/tfp-tile-48.png",
+      x3: "https://hub.example.test/brand/tfp-tile-72.png",
+    });
   });
 
   it("reads and saves one line's own settings, with null for 'Same as all lines'", async () => {

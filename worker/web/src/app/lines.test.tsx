@@ -73,12 +73,12 @@ describe("with two lines", () => {
     await waitFor(() => expect(within(section).getAllByRole("group", { name: "Hazel takes" })).toHaveLength(2));
     const groups = within(section).getAllByRole("group", { name: "Hazel takes" });
     const tfp = groups[1]!;
-    expect(within(tfp).getByRole("button", { name: "Same as all lines" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(tfp).getByRole("button", { name: "Same as all" })).toHaveAttribute("aria-pressed", "true");
     await user.click(within(tfp).getByRole("button", { name: "Every call" }));
     await waitFor(() => expect(within(tfp).getByRole("button", { name: "Every call" })).toHaveAttribute("aria-pressed", "true"));
     expect(await within(section).findByText(/Hazel answers every call on this line/)).toBeInTheDocument();
     // The other line is unchanged.
-    expect(within(groups[0]!).getByRole("button", { name: "Same as all lines" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(groups[0]!).getByRole("button", { name: "Same as all" })).toHaveAttribute("aria-pressed", "true");
 
     const length = within(section).getByLabelText("Meeting length", { selector: "#length-techforpros" });
     await user.selectOptions(length, "45");

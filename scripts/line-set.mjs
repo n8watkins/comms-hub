@@ -6,14 +6,15 @@
 //   node scripts/line-set.mjs --list                                         lists the lines (what is set, not values)
 //
 // Options (each value may be env:NAME to read it from an environment variable, for values kept in pass):
-//   --create --name <name>     add the line when it does not exist yet (a new line has no icon and the teal chip)
+//   --create --name <name>     add the line when it does not exist yet (techforpros gets its icon; any other new
+//                              line has none and shows its name on the teal chip)
 //   --name <name>              the name shown beside the icon ("techforpros.com")
 //   --number <+1...>           the line's own number, E.164; calls to it are this line's
 //   --assistant-id <id>        the line's Telnyx AI assistant (scripts/telnyx-assistant-sync.mjs prints it)
 //   --calendar-id <id>         where this line's holds and meetings are written (all lines' calendars count as busy)
 //   --summary-email <address>  where this line's call emails go; it must be a verified Email Routing destination
 //   --contact-label <label>    the Google contact label of contacts saved from this line's calls
-//   --icon <n8|none>           the icon set the Worker serves for the line, or none (the name is shown)
+//   --icon <n8|tfp|none>       the icon set the Worker serves for the line, or none (the name is shown)
 //   --clear <field>            set a field back to unset: number, assistant-id, calendar-id, summary-email, contact-label
 //   --backfill                 also move past calls to or from --number onto this line (and their meetings)
 //   --local                    run on the local development database instead of the live one
@@ -27,7 +28,9 @@ import { fileURLToPath } from "node:url";
 const DATABASE = "comms-hub-calls";
 const workerDir = fileURLToPath(new URL("../worker/", import.meta.url));
 const NEW_LINE_CHIP = { bg: "#0b5e5a", fg: "#ffffff" };
-const ICON_SETS = new Set(["n8"]);
+// The icon sets the Worker serves (worker/src/lines.ts ICON_SETS), and the one a known line gets on --create.
+const ICON_SETS = new Set(["n8", "tfp"]);
+const DEFAULT_ICON_FOR = { n8builds: "n8", techforpros: "tfp" };
 
 const FIELDS = {
   number: "number",
@@ -39,7 +42,7 @@ const FIELDS = {
 
 function fail(message) {
   console.error(message);
-  console.error("Usage: pass-env run -- node scripts/line-set.mjs <line> [--create] [--name ..] [--number ..] [--assistant-id ..] [--calendar-id ..] [--summary-email ..] [--contact-label ..] [--icon n8|none] [--clear <field>] [--backfill] [--local] [--dry-run]");
+  console.error("Usage: pass-env run -- node scripts/line-set.mjs <line> [--create] [--name ..] [--number ..] [--assistant-id ..] [--calendar-id ..] [--summary-email ..] [--contact-label ..] [--icon n8|tfp|none] [--clear <field>] [--backfill] [--local] [--dry-run]");
   process.exit(1);
 }
 
@@ -151,7 +154,8 @@ const lit = (v) => ({ sql: sqlString(v.value), shown: v.shown ?? sqlString(v.val
 if (opts.create) {
   const name = lit(values.name);
   const head = "INSERT INTO lines (id, name, is_default, position, icon, chip_bg, chip_fg, created_at, updated_at) VALUES (";
-  const tail = `, 0, (SELECT COALESCE(MAX(position), 0) + 1 FROM lines), NULL, ${sqlString(NEW_LINE_CHIP.bg)}, ${sqlString(NEW_LINE_CHIP.fg)}, ${sqlString(now)}, ${sqlString(now)}) ON CONFLICT (id) DO NOTHING;`;
+  const newIcon = Object.prototype.hasOwnProperty.call(DEFAULT_ICON_FOR, lineId) ? sqlString(DEFAULT_ICON_FOR[lineId]) : "NULL";
+  const tail = `, 0, (SELECT COALESCE(MAX(position), 0) + 1 FROM lines), ${newIcon}, ${sqlString(NEW_LINE_CHIP.bg)}, ${sqlString(NEW_LINE_CHIP.fg)}, ${sqlString(now)}, ${sqlString(now)}) ON CONFLICT (id) DO NOTHING;`;
   statements.push({ sql: `${head}${sqlString(lineId)}, ${name.sql}${tail}`, shown: `${head}${sqlString(lineId)}, ${name.shown}${tail}` });
 }
 

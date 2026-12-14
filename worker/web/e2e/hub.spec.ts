@@ -94,6 +94,9 @@ test("marks each call with its line, shows one line, and has each line's setting
   const icon = page.locator(".call-row .line-icon").first();
   await expect(icon).toHaveAttribute("src", /\/brand\/n8-tile-24\.png$/);
   expect(await icon.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const tfpIcon = page.locator('.call-row .line-icon[src$="/brand/tfp-tile-24.png"]').first();
+  await expect(tfpIcon).toBeVisible();
+  expect(await tfpIcon.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
 
   await lines.getByRole("link", { name: /techforpros\.com/ }).click();
   await expect(page).toHaveURL(/\?line=techforpros$/);
@@ -111,8 +114,11 @@ test("marks each call with its line, shows one line, and has each line's setting
   await expect(tfp.getByRole("button", { name: "Every call" })).toHaveAttribute("aria-pressed", "true");
   const saved = (await (await page.request.get("/api/lines/techforpros/settings")).json()) as { ringing: { takeAll: boolean | null } };
   expect(saved.ringing.takeAll).toBe(true);
-  await tfp.getByRole("button", { name: "Same as all lines" }).click();
-  await expect(tfp.getByRole("button", { name: "Same as all lines" })).toHaveAttribute("aria-pressed", "true");
+  await tfp.getByRole("button", { name: "Same as all" }).click();
+  await expect(tfp.getByRole("button", { name: "Same as all" })).toHaveAttribute("aria-pressed", "true");
+  // The three options stay on one row.
+  const tops = await tfp.getByRole("button").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
 });
 
 test("contacts, the meeting hold, the carrier's verdict and the voicemail's words come from the server", async ({ page }) => {

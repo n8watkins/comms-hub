@@ -1622,6 +1622,11 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
   font-size: 13px;
   font-weight: 700;
   color: var(--ink-3);
+  white-space: nowrap;
+}
+/* A line's own colors would make an unchosen line look chosen: the unchosen ones are dimmed. */
+.from-line .seg button[aria-pressed="false"] {
+  opacity: 0.7;
 }
 .from-line .seg {
   padding: 2px;

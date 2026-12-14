@@ -83,15 +83,15 @@ private fun FromLineChoice(line: LineInfo, picked: Boolean, onPick: () -> Unit, 
             },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LineTile(line, size = 28.dp)
+            LineTile(line, size = 24.dp)
             Column {
                 Text(
                     text = line.name,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     color = if (picked) scheme.onPrimaryContainer else scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -1535,14 +1535,15 @@ A header naming no line of the account is refused before anything is dialed, wit
 
 Nothing here runs on its own; every step changes the live account and waits for the owner's word.
 
-1. Apply migration 0024: `npx wrangler d1 migrations apply comms-hub-calls --remote` (0021 stays unapplied).
+1. Apply migration 0024 on its own, the same way as 0022 and 0023: `migrations apply` would also apply 0021, which must stay unapplied.
+   `npx wrangler d1 execute comms-hub-calls --remote --file migrations/0024_lines.sql`, then record it so a later `migrations apply` skips it: `npx wrangler d1 execute comms-hub-calls --remote --command "INSERT INTO d1_migrations (name) VALUES ('0024_lines.sql')"`.
+   Then deploy the Worker; with one line it behaves as before.
 2. Create the line's receptionist: `pass-env run -- node scripts/telnyx-assistant-sync.mjs techforpros` (try `--dry-run` first; it changes no number).
 3. Add the line with its number and that assistant id, and move its past calls onto it:
    `pass-env run -- node scripts/line-set.mjs techforpros --create --name techforpros.com --number env:<NAME> --assistant-id <id> --backfill --dry-run`, then again without `--dry-run`.
    `env:<NAME>` reads a value from the environment, so a real number never appears on the command line or in the repository.
 4. Optionally set `--calendar-id` (where its holds go), `--summary-email` (a verified Email Routing destination) and `--contact-label`.
 5. Point the number's Telnyx connection at this Worker's Call Control app (the same one as the default line's number), and add any other Tech for Pros calendar to `GOOGLE_BUSY_CALENDAR_IDS` (a line's booking calendar already counts as busy).
-6. Deploy the Worker.
 
 `node scripts/line-set.mjs --list` shows each line and what is set on it, never the values.
 

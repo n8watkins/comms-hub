@@ -47,6 +47,7 @@ object CallText {
         CallFailure.NO_FUNDS -> R.string.call_failure_no_funds
         CallFailure.REFUSED_EMERGENCY, CallFailure.REFUSED_INTERNATIONAL, CallFailure.REFUSED_OUTSIDE_US_CA,
         CallFailure.REFUSED_PREMIUM, CallFailure.REFUSED_SERVICE_CODE -> R.string.call_failure_refused
+        CallFailure.UNKNOWN_LINE -> R.string.call_failure_unknown_line
         CallFailure.CONNECTION_LOST -> R.string.call_failure_connection_lost
         CallFailure.FAILED -> R.string.call_status_failed
     }
@@ -65,6 +66,7 @@ object CallText {
         CallFailure.REFUSED_OUTSIDE_US_CA -> R.string.dial_refused_outside_us_ca
         CallFailure.REFUSED_PREMIUM -> R.string.dial_refused_premium
         CallFailure.REFUSED_SERVICE_CODE -> R.string.dial_refused_service_code
+        CallFailure.UNKNOWN_LINE -> R.string.call_failure_unknown_line_detail
         CallFailure.CONNECTION_LOST -> R.string.call_failure_connection_lost_detail
         CallFailure.FAILED -> R.string.call_failure_failed_detail
     }

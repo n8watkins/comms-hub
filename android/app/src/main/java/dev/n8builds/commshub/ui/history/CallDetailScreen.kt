@@ -75,7 +75,9 @@ import dev.n8builds.commshub.data.CallKind
 import dev.n8builds.commshub.data.MeetingStatus
 import dev.n8builds.commshub.data.TranscriptLine
 import dev.n8builds.commshub.hub.HubError
+import dev.n8builds.commshub.ui.components.LineBadge
 import dev.n8builds.commshub.ui.components.ListCardShape
+import dev.n8builds.commshub.ui.dialer.LocalStartCallOnLine
 import dev.n8builds.commshub.ui.meetings.MeetingText
 import java.time.ZoneId
 
@@ -192,6 +194,7 @@ private fun DetailBody(
     val whenText = remember(item.startedAt, locale) { HistoryText.fullWhen(item.startedAt, ZoneId.systemDefault(), locale) }
     val length = HistoryText.duration(item.durationSecs)
     val outcome = outcomeLabel(HistoryText.outcome(item.kind))
+    val startCallOnLine = LocalStartCallOnLine.current
 
     Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val from = item.from
@@ -242,6 +245,8 @@ private fun DetailBody(
         if (whenAndLength.isNotEmpty()) {
             Text(whenAndLength, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        // Which of the account's lines this call came in on; only drawn while the account has two or more.
+        LineBadge(item.line, modifier = Modifier.padding(top = 2.dp))
         if (item.isSpam) {
             Text(stringResource(R.string.history_spam), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
         }
@@ -281,7 +286,8 @@ private fun DetailBody(
     ) {
         if (onCallBack != null && item.from != null) {
             FilledTonalButton(
-                onClick = { onCallBack(item.from) },
+                // Calls back on the line this call came in on (the "From" pick when the call has no line).
+                onClick = { if (item.line != null) startCallOnLine(item.from, item.line.id) else onCallBack(item.from) },
                 contentPadding = ActionPillPadding,
                 modifier = Modifier.heightIn(min = ActionPillHeight),
             ) {

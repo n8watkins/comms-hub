@@ -71,6 +71,16 @@ class CallController(
      * after a call ([AppAudioMode]). Nothing in the app changes the audio mode before a call is answered.
      */
     private val releaseAppAudio: () -> Unit = {},
+    /**
+     * The line id to name in an outgoing call's `X-Hub-Line` header, given the line the caller asked for (a call back's
+     * line) or null for the "From" picker's; null means no header (an account with one line). See [dev.n8builds.commshub.data.FromLine].
+     */
+    private val outgoingLine: (requested: String?) -> String? = { null },
+    /**
+     * The line of the call ringing now from this number (`GET /api/calls/ringing`), for a call that woke the app by
+     * push before its socket invite (and its `X-Hub-Line` header) arrived. Null when the server does not say.
+     */
+    private val ringingLine: suspend (callerNumber: String?) -> String? = { null },
 ) {
     private val _state = MutableStateFlow<CallSession?>(null)
     val state: StateFlow<CallSession?> = _state.asStateFlow()
@@ -144,6 +154,8 @@ class CallController(
             ),
         )
         surfaces.onCall(_state.value)
+        // The push does not say which line rings; the server does (with two or more lines).
+        learnLine(localId, callerNumber)
         if (surface == IncomingSurface.NONE) {
             // Nothing could show it (the "Incoming calls" notifications are off and the app is not on
             // screen): turn it away so it reaches the receptionist instead of ringing with no Answer.
@@ -186,6 +198,14 @@ class CallController(
         }
     }
 
+    /** Asks the server which line the ringing call is on and puts it on the call; a failed answer leaves the call as it is. */
+    private fun learnLine(localId: String, callerNumber: String?) {
+        scope.launch {
+            val lineId = ringingLine(callerNumber) ?: return@launch
+            reduce(CallEvent.LineKnown(localId, lineId))
+        }
+    }
+
     sealed interface PlaceCallResult {
         data object Started : PlaceCallResult
         data class Refused(val problem: DialProblem) : PlaceCallResult
@@ -198,7 +218,7 @@ class CallController(
      * Starts an outgoing call from the business number, after [DialPolicy] allowed the number.
      * The caller id is set by the server and Telnyx, not by this phone (worker/src/outbound.ts).
      */
-    fun placeCall(input: String): PlaceCallResult {
+    fun placeCall(input: String, lineId: String? = null): PlaceCallResult {
         val number = when (val decision = DialPolicy.check(input)) {
             is DialDecision.Place -> decision.e164
             is DialDecision.Emergency -> return PlaceCallResult.Emergency(decision.number)
@@ -212,13 +232,14 @@ class CallController(
         explainJob?.cancel()
         _state.value = null
         surfaces.onCall(null)
+        val header = outgoingLine(lineId)
         val telnyxId = try {
-            session.placeCall(number)
+            session.placeCall(number, header)
         } catch (e: IllegalStateException) {
             Log.w(TAG, "Could not start the call", e)
             null
         } ?: return PlaceCallResult.Refused(DialProblem.COULD_NOT_START)
-        reduce(CallEvent.OutgoingStarted(UUID.randomUUID().toString(), telnyxId.toString(), number, clock()))
+        reduce(CallEvent.OutgoingStarted(UUID.randomUUID().toString(), telnyxId.toString(), number, clock(), header))
         CallService.start(context)
         registerWithTelecom()
         return PlaceCallResult.Started
@@ -379,8 +400,10 @@ class CallController(
                         telnyxCallId = callId,
                         callerName = event.callerName,
                         callerNumber = event.callerNumber?.let { PhoneNumbers.toE164(it) ?: it },
+                        lineId = event.lineId,
                     ),
                 )
+                if (event.lineId == null) learnLine(localId, event.callerNumber?.let { PhoneNumbers.toE164(it) ?: it })
                 if (surface == IncomingSurface.NONE || !CallService.start(context) && !ringsWithoutService(surface)) {
                     // Nothing can show the call, or Android did not let the app ring from the background:
                     // reject so the call falls back to the receptionist at once instead of ringing nowhere.
@@ -400,6 +423,7 @@ class CallController(
                         telnyxCallId = callId,
                         callerName = event.callerName,
                         callerNumber = event.callerNumber,
+                        lineId = event.lineId,
                     ),
                 )
                 if (answerWhenInviteArrives) {

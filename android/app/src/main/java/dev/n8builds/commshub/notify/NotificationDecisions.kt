@@ -37,10 +37,24 @@ enum class SkipReason {
 data class TextContent(val textId: String, val number: String?, val who: String?, val words: String?)
 
 /** What a message notification says. Null fields mean the fetch failed: the notification uses a generic line. */
-data class MessageContent(val callId: String, val voicemail: Boolean, val who: String?, val summary: String?)
+data class MessageContent(
+    val callId: String,
+    val voicemail: Boolean,
+    val who: String?,
+    val summary: String?,
+    /** The business line it came in on (the push's `line_id`, else the fetched call's line); null when unknown. */
+    val lineId: String? = null,
+)
 
 /** What a meeting-hold notification says; null fields as for [MessageContent]. */
-data class HoldContent(val bookingId: String, val callId: String?, val guest: String?, val startsAt: String?, val reason: String?)
+data class HoldContent(
+    val bookingId: String,
+    val callId: String?,
+    val guest: String?,
+    val startsAt: String?,
+    val reason: String?,
+    val lineId: String? = null,
+)
 
 sealed interface NotifyDecision<out T> {
     data class Show<T>(val content: T) : NotifyDecision<T>
@@ -78,13 +92,13 @@ object NotificationDecisions {
     fun message(push: HubPush.Message, notificationsAllowed: Boolean, signedIn: Boolean, detail: CallDetail?): NotifyDecision<MessageContent> {
         if (!notificationsAllowed) return NotifyDecision.Skip(SkipReason.NOT_ALLOWED)
         if (!signedIn) return NotifyDecision.Skip(SkipReason.SIGNED_OUT)
-        if (detail == null) return NotifyDecision.Show(MessageContent(push.callId, push.voicemail, who = null, summary = null))
+        if (detail == null) return NotifyDecision.Show(MessageContent(push.callId, push.voicemail, who = null, summary = null, lineId = push.lineId))
         val item = detail.item
         if (item.seen) return NotifyDecision.Skip(SkipReason.ALREADY_READ)
         val voicemail = item.kind == CallKind.VOICEMAIL || (item.kind != CallKind.ASSISTANT && push.voicemail)
         val who = item.name?.takeIf { it.isNotBlank() } ?: item.from?.let(PhoneNumbers::formatForDisplay)
         val words = if (voicemail) detail.voicemailTranscript ?: item.voicemailTranscript else detail.summary ?: item.gist
-        return NotifyDecision.Show(MessageContent(push.callId, voicemail, who, oneLine(words)))
+        return NotifyDecision.Show(MessageContent(push.callId, voicemail, who, oneLine(words), lineId = push.lineId ?: item.line?.id))
     }
 
     /**
@@ -94,7 +108,7 @@ object NotificationDecisions {
     fun hold(push: HubPush.MeetingHold, notificationsAllowed: Boolean, signedIn: Boolean, holds: List<Meeting>?): NotifyDecision<HoldContent> {
         if (!notificationsAllowed) return NotifyDecision.Skip(SkipReason.NOT_ALLOWED)
         if (!signedIn) return NotifyDecision.Skip(SkipReason.SIGNED_OUT)
-        if (holds == null) return NotifyDecision.Show(HoldContent(push.bookingId, push.callId, guest = null, startsAt = null, reason = null))
+        if (holds == null) return NotifyDecision.Show(HoldContent(push.bookingId, push.callId, guest = null, startsAt = null, reason = null, lineId = push.lineId))
         val meeting = holds.firstOrNull { it.id == push.bookingId }
         if (meeting == null || meeting.status != MeetingStatus.PENDING) return NotifyDecision.Skip(SkipReason.ALREADY_DECIDED)
         return NotifyDecision.Show(
@@ -104,6 +118,7 @@ object NotificationDecisions {
                 guest = meeting.guestName.takeIf { it.isNotBlank() },
                 startsAt = meeting.startsAt?.takeIf { MeetingText.parse(it) != null },
                 reason = oneLine(meeting.reason),
+                lineId = push.lineId ?: meeting.line?.id,
             ),
         )
     }

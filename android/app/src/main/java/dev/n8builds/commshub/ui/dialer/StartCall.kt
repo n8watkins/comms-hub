@@ -47,6 +47,13 @@ import kotlinx.coroutines.launch
  */
 val LocalStartCall = staticCompositionLocalOf<(String) -> Unit> { { } }
 
+/**
+ * Like [LocalStartCall], for a call back that should go out on the line the original call came in on: the second
+ * argument is that line's id, or null to use the "From" picker's line. Only a list item that carries a line
+ * (a call, a voicemail, a meeting) has one to name.
+ */
+val LocalStartCallOnLine = staticCompositionLocalOf<(String, String?) -> Unit> { { _, _ -> } }
+
 object StartCall {
     /**
      * Opens the app and calls [number] at once, with the same checks as the dial pad. It goes through
@@ -70,6 +77,9 @@ object StartCall {
  *
  * [onAskingMicrophone] lets the activity note that it asked (Android shows the dialog only twice).
  * [onStarted] runs once the call is placed, with the number as typed.
+ *
+ * The function takes the number and the id of the line to call from: a call back names the line the original call came
+ * in on, and null means the "From" picker's line (with one line, no line is named at all; see [dev.n8builds.commshub.data.FromLine]).
  */
 @Composable
 fun rememberStartCall(
@@ -77,28 +87,32 @@ fun rememberStartCall(
     snackbar: SnackbarHostState,
     onAskingMicrophone: () -> Unit = {},
     onStarted: (String) -> Unit = {},
-): (String) -> Unit {
+): (String, String?) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val started by rememberUpdatedState(onStarted)
     val asking by rememberUpdatedState(onAskingMicrophone)
     var waitingForMic by rememberSaveable { mutableStateOf<String?>(null) }
+    var waitingLine by rememberSaveable { mutableStateOf<String?>(null) }
     val runner = remember(graph, snackbar, context, scope) { CallStarter(graph, snackbar, context, scope) }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val number = waitingForMic
+        val line = waitingLine
         waitingForMic = null
+        waitingLine = null
         if (number == null) return@rememberLauncherForActivityResult
-        if (granted) runner.place(number, started) else runner.say(DialProblem.NO_MICROPHONE)
+        if (granted) runner.place(number, line, started) else runner.say(DialProblem.NO_MICROPHONE)
     }
     return remember(runner, micLauncher) {
-        { number: String ->
+        { number: String, lineId: String? ->
             when (val decision = DialPolicy.check(number)) {
                 is DialDecision.Emergency -> runner.handOff(decision.number)
                 is DialDecision.Refused -> runner.say(decision.reason)
                 is DialDecision.Place -> if (runner.microphoneAllowed()) {
-                    runner.place(number, started)
+                    runner.place(number, lineId, started)
                 } else {
                     waitingForMic = number
+                    waitingLine = lineId
                     asking()
                     micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
@@ -116,7 +130,7 @@ private class CallStarter(
     fun microphoneAllowed(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    fun place(number: String, onStarted: (String) -> Unit) {
+    fun place(number: String, lineId: String?, onStarted: (String) -> Unit) {
         scope.launch {
             // The home screen can show "ready" while the socket login is still running; a call waits
             // for it, and starts it if the app was idle.
@@ -124,7 +138,7 @@ private class CallStarter(
                 say(DialProblems.forStatus(graph.session.status.value))
                 return@launch
             }
-            when (val result = graph.callController.placeCall(number)) {
+            when (val result = graph.callController.placeCall(number, lineId)) {
                 CallController.PlaceCallResult.Started -> {
                     onStarted(number)
                     context.startActivity(Intent(context, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

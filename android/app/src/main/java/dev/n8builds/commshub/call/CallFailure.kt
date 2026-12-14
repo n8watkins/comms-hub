@@ -20,6 +20,9 @@ enum class CallFailure {
     REFUSED_PREMIUM,
     REFUSED_SERVICE_CODE,
 
+    /** The line chosen to call from is not one of the account's (`refused:unknown_line`). */
+    UNKNOWN_LINE,
+
     /** The connection dropped during the call and did not come back. */
     CONNECTION_LOST,
 
@@ -69,6 +72,7 @@ object CallFailures {
         "refused:outside_us_ca" -> CallFailure.REFUSED_OUTSIDE_US_CA
         "refused:premium" -> CallFailure.REFUSED_PREMIUM
         "refused:service_code" -> CallFailure.REFUSED_SERVICE_CODE
+        "refused:unknown_line" -> CallFailure.UNKNOWN_LINE
         else -> null
     }
 

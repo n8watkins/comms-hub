@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.n8builds.commshub.R
+import dev.n8builds.commshub.data.LineInfo
+import dev.n8builds.commshub.data.LineVisibility
 import dev.n8builds.commshub.phone.PhoneNumbers
 import dev.n8builds.commshub.ui.shell.TabChrome
 import dev.n8builds.commshub.ui.theme.LocalCallColors
@@ -65,7 +67,12 @@ fun KeypadScreen(
     onCall: () -> Unit,
     /** Up to three people from the recent calls, above the number; tapping one fills the dial pad. */
     suggestions: List<KeypadSuggestion> = emptyList(),
+    /** The account's business lines. With two or more, a "From" picker sits under the number; with fewer, nothing shows. */
+    lines: List<LineInfo> = emptyList(),
+    fromLine: LineInfo? = null,
+    onPickLine: (String) -> Unit = {},
 ) {
+    val showPicker = LineVisibility.hasChoice(lines)
     Scaffold(
         topBar = chrome.topBar,
         bottomBar = chrome.bottomBar,
@@ -82,7 +89,8 @@ fun KeypadScreen(
                 val keyHeight = keyHeightFor(maxHeight)
                 // Spare height on a tall phone goes to the number area, so the keys keep pill proportions.
                 val suggestionsHeight = if (suggestions.isEmpty()) 0.dp else SUGGESTIONS_HEIGHT
-                val spare = (maxHeight - FIXED_HEIGHT - suggestionsHeight - keyHeight * 4).coerceAtLeast(0.dp)
+                val pickerHeight = if (showPicker) PICKER_HEIGHT else 0.dp
+                val spare = (maxHeight - FIXED_HEIGHT - suggestionsHeight - pickerHeight - keyHeight * 4).coerceAtLeast(0.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -101,6 +109,9 @@ fun KeypadScreen(
                         onBackspace = { onDialedChange(dialed.dropLast(1)) },
                         onClear = { onDialedChange("") },
                     )
+                    if (showPicker) {
+                        FromLinePicker(lines, fromLine, onPickLine, modifier = Modifier.widthIn(max = 420.dp))
+                    }
                     Spacer(Modifier.height(8.dp))
                     PillKeypad(
                         keyHeight = keyHeight,
@@ -164,6 +175,9 @@ private fun SuggestionRow(suggestions: List<KeypadSuggestion>, onPick: (KeypadSu
 private val NUMBER_AREA_HEIGHT = 112.dp
 private val CALL_HEIGHT = 60.dp
 private val KEY_GAP = 8.dp
+
+/** The "From" picker: its label, one row of choices and the gap under it. */
+private val PICKER_HEIGHT = 20.dp + 52.dp + 6.dp
 
 /** Everything on the sheet that is not a key: padding, the number area, the gaps, the Call button. */
 private val FIXED_HEIGHT = 12.dp + NUMBER_AREA_HEIGHT + 8.dp + KEY_GAP * 3 + 16.dp + CALL_HEIGHT + 16.dp

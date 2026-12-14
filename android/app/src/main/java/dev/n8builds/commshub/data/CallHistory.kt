@@ -54,6 +54,8 @@ data class CallItem(
     val recordingSecs: Int? = null,
     /** The words of a voicemail (speech to text) when ready. Not kept on the phone with the saved list. */
     val voicemailTranscript: String? = null,
+    /** The line the call came in on (or went out from); null when the server did not say. Shown only with two or more lines. */
+    val line: LineInfo? = null,
 )
 
 data class CallPage(val calls: List<CallItem>, val nextCursor: String?)
@@ -165,6 +167,7 @@ object CallHistoryParser {
             seen = obj.get("seen")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true,
             recordingSecs = obj.get("recordingSecs")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt,
             voicemailTranscript = obj.text("voicemailTranscript"),
+            line = LinesParser.line(obj.get("line")),
         )
     }
 

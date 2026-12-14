@@ -27,7 +27,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.n8builds.commshub.R
+import dev.n8builds.commshub.data.LineInfo
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
+import dev.n8builds.commshub.ui.dialer.LocalStartCallOnLine
 
 /** Corner radius of the list cards, shared by calls, voicemail and contacts so they read as one app. */
 val ListCardShape = RoundedCornerShape(20.dp)
@@ -141,14 +143,16 @@ private fun avatarColors(letter: String): Pair<Color, Color> {
  * run as for the keypad (emergency numbers, microphone, login).
  */
 @Composable
-fun CallIconButton(number: String?, label: String) {
+fun CallIconButton(number: String?, label: String, line: LineInfo? = null) {
     val startCall = LocalStartCall.current
+    val startCallOnLine = LocalStartCallOnLine.current
     if (number == null) {
         // Keeps the text column the same width on rows whose number was withheld.
         Box(modifier = Modifier.size(48.dp))
         return
     }
-    IconButton(onClick = { startCall(number) }, modifier = Modifier.size(48.dp)) {
+    // A call back goes out on the line the original call came in on; without a line it uses the "From" pick.
+    IconButton(onClick = { if (line != null) startCallOnLine(number, line.id) else startCall(number) }, modifier = Modifier.size(48.dp)) {
         Icon(
             Icons.Outlined.Call,
             contentDescription = stringResource(R.string.call_number_action, label),

@@ -15,6 +15,7 @@ import com.telnyx.webrtc.sdk.verto.receive.InviteResponse
 import com.telnyx.webrtc.sdk.verto.receive.LoginResponse
 import com.telnyx.webrtc.sdk.verto.receive.RingingResponse
 import dev.n8builds.commshub.connection.TokenRefresh
+import dev.n8builds.commshub.data.FromLine
 import dev.n8builds.commshub.hub.LoginResult
 import dev.n8builds.commshub.hub.LoginSource
 import kotlinx.coroutines.CoroutineScope
@@ -33,7 +34,7 @@ import java.util.UUID
 
 /** Something the Telnyx socket told the app about a call. */
 sealed interface SessionEvent {
-    data class Invite(val callId: UUID, val callerName: String?, val callerNumber: String?) : SessionEvent
+    data class Invite(val callId: UUID, val callerName: String?, val callerNumber: String?, val lineId: String? = null) : SessionEvent
     data class Bye(val callId: UUID, val sipCode: Int?) : SessionEvent
 
     /** The far end of an outgoing call is ringing (`telnyx_rtc.ringing`). */
@@ -162,14 +163,18 @@ class TelnyxSession(
      * Starts an outgoing call. Null when the server has no business number. The caller id sent here is
      * only a hint: the Worker dials the number from its own BUSINESS_NUMBER, and the Telnyx connection
      * overrides the caller id of every outbound call (worker/src/outbound.ts), so this phone cannot choose it.
+     *
+     * [lineId] names the business line to call from: it travels as the call's `X-Hub-Line` SIP header, which the
+     * Worker reads to pick the line and its caller id. Null sends no header (the Worker then uses the line last called).
      */
-    fun placeCall(destinationE164: String): UUID? {
+    fun placeCall(destinationE164: String, lineId: String? = null): UUID? {
         val number = callerId() ?: return null
         val call = client.newInvite(
             callerName = number,
             callerNumber = number,
             destinationNumber = destinationE164,
             clientState = "",
+            customHeaders = lineId?.let { mapOf(FromLine.HEADER to it) },
         )
         watch(call)
         return call.callId
@@ -267,6 +272,7 @@ class TelnyxSession(
                                 callId = invite.callId,
                                 callerName = invite.callerIdName.takeIf { it.isNotBlank() },
                                 callerNumber = invite.callerIdNumber.takeIf { it.isNotBlank() },
+                                lineId = InviteHeaders.lineId(invite.customHeaders.map { it.name to it.value }),
                             ),
                         )
                     }

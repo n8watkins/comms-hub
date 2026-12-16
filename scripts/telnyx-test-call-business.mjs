@@ -70,7 +70,7 @@ if (!dial.ok || !dial.data?.call_control_id) {
 }
 const id = dial.data.call_control_id;
 const speakPath = `/calls/${encodeURIComponent(id)}/actions/speak`;
-console.log(`Calling the business number now, for up to ${RING_SECS} seconds.`);
+console.log(`Calling ${targetLast4 ? `the line ending in ${targetLast4}` : "the business number"} now, for up to ${RING_SECS} seconds.`);
 
 // There is no webhook here, so "answered" is found by trying to speak: Telnyx refuses until the call is up.
 const started = Date.now();

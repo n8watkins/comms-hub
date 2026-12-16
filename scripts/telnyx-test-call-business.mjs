@@ -2,7 +2,8 @@
 // incoming path can be checked with one phone: the app rings first, then the cell, then the receptionist.
 // Whoever answers hears a short "test caller" line, twice, so a receptionist call has caller words in its
 // transcript (which is what makes the app's Messages entry and its notification appear). Then it hangs up.
-// Run with: pass-env run -- node scripts/telnyx-test-call-business.mjs
+// Run with: pass-env run -- node scripts/telnyx-test-call-business.mjs [last 4 digits of another line's number]
+// With the digits, it calls that line (from the business number) instead, to test a second line the same way.
 // Needs TELNYX_API_KEY and BUSINESS_NUMBER. Prints no number.
 // Costs a little: one outgoing and one incoming leg, each billed by the minute, for about a minute.
 // The Worker treats the incoming leg as a normal call. It ignores the outgoing leg placed here: it only
@@ -18,9 +19,11 @@ const CALLER_VOICE = { voice: "female", language: "en-US" };
 const SECOND_LINE_AFTER_SECS = 14;
 const STAY_SECS = 30;
 
-const { TELNYX_API_KEY: key, BUSINESS_NUMBER: to } = process.env;
-if (!key || !to) {
-  console.error("Run with: pass-env run -- node scripts/telnyx-test-call-business.mjs (needs TELNYX_API_KEY and BUSINESS_NUMBER)");
+const { TELNYX_API_KEY: key, BUSINESS_NUMBER: businessNumber } = process.env;
+// Optional: the last 4 digits of another line's number to call instead (e.g. the Tech for Pros line).
+const targetLast4 = process.argv[2];
+if (!key || !businessNumber || (targetLast4 !== undefined && !/^\d{4}$/.test(targetLast4))) {
+  console.error("Run with: pass-env run -- node scripts/telnyx-test-call-business.mjs [last 4 digits of the line to call] (needs TELNYX_API_KEY and BUSINESS_NUMBER)");
   process.exit(1);
 }
 
@@ -44,6 +47,15 @@ if (!app) {
 }
 
 const numbers = await call("GET", "/phone_numbers?page[size]=250");
+let to = businessNumber;
+if (targetLast4) {
+  const target = (numbers.data ?? []).find((n) => n.status === "active" && n.phone_number.endsWith(targetLast4));
+  if (!target) {
+    console.error(`No active number ending in ${targetLast4} on this account.`);
+    process.exit(1);
+  }
+  to = target.phone_number;
+}
 const others = (numbers.data ?? []).filter((n) => n.status === "active" && n.phone_number !== to);
 if (others.length === 0) {
   console.error("The account has no second active number to call from.");
@@ -58,7 +70,7 @@ if (!dial.ok || !dial.data?.call_control_id) {
 }
 const id = dial.data.call_control_id;
 const speakPath = `/calls/${encodeURIComponent(id)}/actions/speak`;
-console.log(`Calling the business number now, for up to ${RING_SECS} seconds.`);
+console.log(`Calling ${targetLast4 ? `the line ending in ${targetLast4}` : "the business number"} now, for up to ${RING_SECS} seconds.`);
 
 // There is no webhook here, so "answered" is found by trying to speak: Telnyx refuses until the call is up.
 const started = Date.now();

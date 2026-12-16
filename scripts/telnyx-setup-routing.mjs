@@ -17,7 +17,8 @@
 //      email and call page can say "Spoken in Spanish, translated".
 //   3. Creates or updates the insight group "N8 Builds Call Summaries" whose webhook is the Worker's /telnyx/insight,
 //      and puts the insight in it.
-//   4. Attaches the insight group to the assistant "N8 Builds Receptionist" (it must already exist).
+//   4. Attaches the insight group to every line's assistant: "N8 Builds Receptionist" (it must already exist) and
+//      "Tech for Pros Receptionist" (when it exists), so every line's calls get a summary.
 //   5. Points the number at the Call Control application (the Worker then decides: assistant or voicemail).
 //   6. Reads everything back and exits non-zero if anything is not as intended.
 // To undo step 5, run scripts/telnyx-setup-receptionist.mjs <last4>, which points the number straight at the assistant again.
@@ -28,6 +29,8 @@ const APP_NAME = "N8 Builds Calls";
 const INSIGHT_NAME = "N8 Builds Call Summary";
 const GROUP_NAME = "N8 Builds Call Summaries";
 const ASSISTANT_NAME = "N8 Builds Receptionist";
+// The other lines' assistants (scripts/telnyx-assistant-sync.mjs makes them); each gets the summaries too when it exists.
+const OTHER_ASSISTANT_NAMES = ["Tech for Pros Receptionist"];
 
 const key = process.env.TELNYX_API_KEY;
 const [rawBase, last4, rawFailover] = process.argv.slice(2);
@@ -247,15 +250,23 @@ if (!(groupNow.insights ?? []).some((i) => i.id === insightId)) {
   console.log("Insight added to the group.");
 }
 
-// 4. Attach the group to the assistant.
+// 4. Attach the group to every line's assistant.
 const assistants = asList(await call("GET", "/ai/assistants"));
 const assistant = assistants.find((a) => a.name === ASSISTANT_NAME);
 if (!assistant) {
   console.error(`No assistant named "${ASSISTANT_NAME}". Run scripts/telnyx-setup-receptionist.mjs --no-assign first.`);
   process.exit(1);
 }
-await call("POST", `/ai/assistants/${assistant.id}`, { insight_settings: { insight_group_id: groupId } });
-console.log(`Insight group attached to assistant ${assistant.id}.`);
+const lineAssistants = [assistant];
+for (const name of OTHER_ASSISTANT_NAMES) {
+  const other = assistants.find((a) => a.name === name);
+  if (other) lineAssistants.push(other);
+  else console.log(`No assistant named "${name}" yet: skipped.`);
+}
+for (const a of lineAssistants) {
+  await call("POST", `/ai/assistants/${a.id}`, { insight_settings: { insight_group_id: groupId } });
+  console.log(`Insight group attached to assistant ${a.name} (${a.id}).`);
+}
 
 // 5. Point the number at the Call Control application.
 const numbers = asList(await call("GET", "/phone_numbers?page[size]=50"));
@@ -289,17 +300,19 @@ check("Insight group webhook", groupAfter.webhook === insightUrl, groupAfter.web
 const inGroup = (groupAfter.insights ?? []).find((i) => i.id === insightId);
 check("Insight in group", Boolean(inGroup), inGroup?.name ?? "missing");
 
-const assistantAfter = await call("GET", `/ai/assistants/${assistant.id}`);
-check(
-  "Assistant insight group",
-  assistantAfter.insight_settings?.insight_group_id === groupId,
-  assistantAfter.insight_settings?.insight_group_id ?? "missing",
-);
-check(
-  "Assistant recording still on",
-  assistantAfter.telephony_settings?.recording_settings?.enabled === true,
-  JSON.stringify(assistantAfter.telephony_settings?.recording_settings),
-);
+for (const a of lineAssistants) {
+  const assistantAfter = await call("GET", `/ai/assistants/${a.id}`);
+  check(
+    `${a.name} insight group`,
+    assistantAfter.insight_settings?.insight_group_id === groupId,
+    assistantAfter.insight_settings?.insight_group_id ?? "missing",
+  );
+  check(
+    `${a.name} recording still on`,
+    assistantAfter.telephony_settings?.recording_settings?.enabled === true,
+    JSON.stringify(assistantAfter.telephony_settings?.recording_settings),
+  );
+}
 
 const numberAfter = await call("GET", `/phone_numbers/${number.id}`);
 check(

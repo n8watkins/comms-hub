@@ -44,7 +44,7 @@ export const CALLS = [
       ended_by: "message_taken",
     },
     transcript: [
-      ["assistant", "Hi, you've reached N8 Builds. This is Hazel, the assistant. Who's calling?", 2],
+      ["assistant", "Hi, you've reached Example Co. This is Hazel, the assistant. Who's calling?", 2],
       ["user", "Hi Hazel, this is Priya from Contoso Talent. I'm calling about a contract role.", 8],
       ["assistant", "Thanks, Priya. What's the role, and who is it with?", 14],
       ["user", "Senior full-stack engineer at Northwind Health. It's six months, contract to hire, hybrid two days a week in Irvine.", 22],
@@ -88,7 +88,7 @@ export const CALLS = [
       ended_by: "message_taken",
     },
     transcript: [
-      ["assistant", "Hi, you've reached N8 Builds. This is Hazel. Who's calling?", 2],
+      ["assistant", "Hi, you've reached Example Co. This is Hazel. Who's calling?", 2],
       ["user", "Maximiliana from Northwind Traders, about two platform roles.", 7],
     ],
   },
@@ -113,8 +113,8 @@ export const CALLS = [
       ended_by: "assistant_ended_early",
     },
     transcript: [
-      ["assistant", "Hi, you've reached N8 Builds. This is Hazel. Who's calling?", 1],
-      ["user", "Hey there, we're updating the business listing for N8 Builds, can you confirm the owner's email?", 6],
+      ["assistant", "Hi, you've reached Example Co. This is Hazel. Who's calling?", 1],
+      ["user", "Hey there, we're updating the business listing for Example Co, can you confirm the owner's email?", 6],
       ["assistant", "I can't share contact details. Who are you with?", 13],
       ["user", "It's just a quick verification, it only takes a second.", 18],
       ["assistant", "I'll pass on that you called. Goodbye.", 26],
@@ -158,7 +158,7 @@ export const CALLS = [
       ended_by: "message_taken",
     },
     transcript: [
-      ["assistant", "Hi, you've reached N8 Builds. This is Hazel. How can I help?", 2],
+      ["assistant", "Hi, you've reached Example Co. This is Hazel. How can I help?", 2],
       ["user", "Hi, I'm Marco with Fabrikam Dental. We need our website rebuilt, with online booking.", 7],
       ["assistant", "Happy to pass that on. Is there a date you're working toward?", 16],
       ["user", "We're opening a second office in February, so ideally before then.", 21],
@@ -198,7 +198,7 @@ export const CALLS = [
       ended_by: "message_taken",
     },
     transcript: [
-      ["assistant", "Hi, this is Hazel, the assistant at N8 Builds. Who's calling?", 1],
+      ["assistant", "Hi, this is Hazel, the assistant at Example Co. Who's calling?", 1],
       ["user", "Hey, it's Jordan, we met at the JS meetup last week. Wanted to grab coffee and talk Workers.", 6],
       ["assistant", "Nice to meet you, Jordan. When works for you?", 15],
       ["user", "Any evening next week.", 19],
@@ -225,7 +225,7 @@ export const CALLS = [
       ended_by: "message_taken",
     },
     transcript: [
-      ["assistant", "Hi, you've reached N8 Builds. This is Hazel.", 1],
+      ["assistant", "Hi, you've reached Example Co. This is Hazel.", 1],
       ["user", "This is the county records office. A business filing needs a signature urgently. Please call 951-555-0103.", 6],
       ["assistant", "Can you share a filing number so it can be looked up?", 18],
       ["user", "You'll get it when you call back.", 23],
@@ -251,7 +251,7 @@ export const CALLS = [
       ended_by: "caller_hung_up",
     },
     transcript: [
-      ["assistant", "Hi, this is Hazel, the assistant at N8 Builds.", 1],
+      ["assistant", "Hi, this is Hazel, the assistant at Example Co.", 1],
       ["user", "Oh, is this Luigi's? No? Sorry, wrong number.", 4],
     ],
   },
@@ -277,8 +277,8 @@ export const CALLS = [
       ended_by: "message_taken",
     },
     transcript: [
-      ["assistant", "Hi, you've reached N8 Builds. This is Hazel.", 1],
-      ["user", "Hi Hazel, Sam here. I maintain a library that overlaps with the N8 Builds webhook package.", 5],
+      ["assistant", "Hi, you've reached Example Co. This is Hazel.", 1],
+      ["user", "Hi Hazel, Sam here. I maintain a library that overlaps with the Example Co webhook package.", 5],
       ["assistant", "What would you like to do together?", 14],
       ["user", "Co-maintain it and split the release work. A half-hour call on a Friday would be great.", 18],
     ],
@@ -334,7 +334,7 @@ export const CALLS = [
       ended_by: "message_taken",
     },
     transcript: [
-      ["assistant", "Hi, you've reached N8 Builds. This is Hazel.", 1],
+      ["assistant", "Hi, you've reached Example Co. This is Hazel.", 1],
       ["user", "Hey, it's Alex from school. Just saying hi, no rush.", 5],
     ],
   },

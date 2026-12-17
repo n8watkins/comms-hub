@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { decodeState, VOICEMAIL_VOICE } from "../src/events";
 import {
-  CELL_PROMPT,
+  cellPrompt,
   decodeLegState,
   decodeWaitState,
   inQuietHours,
@@ -12,6 +12,9 @@ import {
   type RingConfig,
 } from "../src/ring";
 import { callEvent, FakeTelnyx, INITIATED, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type TestKeys } from "./helpers";
+
+/** The prompt for the owner name the test environment sets (OWNER_NAME in vitest.config.ts). */
+const CELL_PROMPT = cellPrompt("Alex Example");
 
 // Obviously fake values: a test-only SIP address and a 555 number.
 const APP_SIP_URI = "sip:gencredtestuser@sip.telnyx.com";
@@ -269,7 +272,9 @@ describe("the app does not answer, the cell does", () => {
       timeout_millis: 5000,
       command_id: "ring-gate-sess-1",
     });
-    expect(CELL_PROMPT).toBe("Call for Nathan Watkins. Press 1 to accept.");
+    expect(CELL_PROMPT).toBe("Call for Alex Example. Press 1 to accept.");
+    expect(cellPrompt("  ")).toBe("Incoming call. Press 1 to accept.");
+    expect(cellPrompt(undefined)).toBe("Incoming call. Press 1 to accept.");
     // Nothing is bridged before the 1.
     expect(telnyx.commands.some((c) => c.action === "bridge")).toBe(false);
 

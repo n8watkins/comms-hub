@@ -97,7 +97,7 @@ describe("voicemail transcript in the email", () => {
     expect(mail.text).not.toContain("Read transcript:");
     expect(mail.text).toMatch(/Listen: https:\/\/hub\.example\.test\/calls\/sess-v\/1\/x#recording/);
     expect(mail.text).toContain('What they said:\n"Hi, it\'s Alex <b>about</b> the role.');
-    expect(mail.html).toMatch(/<div style="display:none[^>]*>n8builds\.dev\. Voicemail: daily spending limit reached\. 30 s message\. &quot;Hi, it/);
+    expect(mail.html).toMatch(/<div style="display:none[^>]*>My line\. Voicemail: daily spending limit reached\. 30 s message\. &quot;Hi, it/);
     // What they said comes before the next step and its actions.
     expect(mail.html.indexOf(">What they said<")).toBeLessThan(mail.html.indexOf(">Next step<"));
   });
@@ -173,7 +173,7 @@ describe("voicemail email", () => {
     expect(mail.html.indexOf(">Block</a>")).toBeGreaterThan(mail.html.indexOf(">Next step<"));
     expect(mail.html).toContain("Listen to the&nbsp;message.");
     expect(mail.html).toContain("Voicemail: flagged as likely&nbsp;spam");
-    expect(mail.html).toContain('src="https://hub.example.test/brand/n8-tile-72.png"');
+    expect(mail.html).toContain('src="https://hub.example.test/brand/comms-tile-72.png"');
     // The caller ID name is the heading; the number once, labeled, with the carrier's verdict that
     // call.initiated carried (shaken_stir_attestation "A").
     expect(mail.text).toContain("Alex Example\nCallback: (555) 555-0100 (Number verified by carrier)\n");

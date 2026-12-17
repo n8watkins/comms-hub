@@ -128,8 +128,8 @@ export function readMeetingRules(env: RulesEnv): MeetingRules {
 
 export interface ContactSettings {
   labelPersonal: string;
-  labelN8Builds: string;
-  labelTechForPros: string;
+  /** The Google label of contacts saved from the default line; empty means the line's own name. */
+  labelDefault: string;
   /** The cache is refreshed when it is older than this. */
   staleMs: number;
   /** The cron job refreshes the cache when it is older than this. */
@@ -139,12 +139,11 @@ export interface ContactSettings {
 }
 
 export function readContactSettings(
-  env: Partial<Pick<Env, "LABEL_PERSONAL" | "LABEL_N8BUILDS" | "LABEL_TECHFORPROS" | "CONTACTS_STALE_HOURS" | "CONTACTS_REFRESH_HOURS" | "CONTACTS_LOOKUP_BUDGET_MS">>,
+  env: Partial<Pick<Env, "LABEL_PERSONAL" | "LABEL_DEFAULT_LINE" | "CONTACTS_STALE_HOURS" | "CONTACTS_REFRESH_HOURS" | "CONTACTS_LOOKUP_BUDGET_MS">>,
 ): ContactSettings {
   return {
     labelPersonal: env.LABEL_PERSONAL?.trim() || "Personal",
-    labelN8Builds: env.LABEL_N8BUILDS?.trim() || "N8 Builds",
-    labelTechForPros: env.LABEL_TECHFORPROS?.trim() || "TechForPros",
+    labelDefault: env.LABEL_DEFAULT_LINE?.trim() || "",
     staleMs: int(env.CONTACTS_STALE_HOURS, 24, 1, 24 * 30) * 3_600_000,
     refreshMs: int(env.CONTACTS_REFRESH_HOURS, 6, 1, 24 * 30) * 3_600_000,
     lookupBudgetMs: int(env.CONTACTS_LOOKUP_BUDGET_MS, 800, 100, 5000),

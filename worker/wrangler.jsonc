@@ -133,10 +133,10 @@
     // Voice of "Press 1 to accept". Empty means the receptionist's voice.
     "RING_PROMPT_VOICE": "",
     // Google Contacts: the labels that mean something. Personal contacts are treated simply by the assistant.
-    // "N8 Builds" is also the label "Save contact" puts on new contacts. TechForPros is a business label.
+    // LABEL_DEFAULT_LINE is the label "Save contact" puts on contacts saved from the default line (empty: the
+    // line's own name). Another line sets its label with `node scripts/line-set.mjs <line> --contact-label <label>`.
     "LABEL_PERSONAL": "Personal",
-    "LABEL_N8BUILDS": "N8 Builds",
-    "LABEL_TECHFORPROS": "TechForPros",
+    "LABEL_DEFAULT_LINE": "",
     // The cache is refreshed by the cron job when it is older than CONTACTS_REFRESH_HOURS. A call only
     // asks Google when the cache is older than CONTACTS_STALE_HOURS, and then waits at most the budget.
     "CONTACTS_REFRESH_HOURS": "6",
@@ -145,6 +145,9 @@
     // Meeting rules for find_times. Clock times are 24 hour, days are 1 (Monday) to 7 (Sunday).
     // Your first name, for the emails and the meeting holds. Empty reads "the owner". Set it in wrangler.local.jsonc.
     "OWNER_FIRST_NAME": "",
+    // Your name as callers know it: "You've reached <name>" before the voicemail tone, "Call for <name>" on the cell.
+    // Empty leaves it out. Set it in wrangler.local.jsonc.
+    "OWNER_NAME": "",
     "MEETING_TIME_ZONE": "America/Los_Angeles",
     "CALL_WINDOW_START": "08:00",
     "CALL_WINDOW_END": "12:00",

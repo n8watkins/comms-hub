@@ -27,7 +27,7 @@ export function useLines(): Lines {
   };
 }
 
-/** How a line is named to a screen reader and in a tooltip: "techforpros.com, ending 0188". */
+/** How a line is named to a screen reader and in a tooltip: "Second line, ending 0188". */
 export function lineWords(line: Pick<ApiLine, "name" | "numberLast4">): string {
   return line.numberLast4 ? `${line.name}, ending ${line.numberLast4}` : line.name;
 }

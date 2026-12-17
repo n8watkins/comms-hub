@@ -13,7 +13,9 @@ const WANTED_SCOPES = [
   "https://www.googleapis.com/auth/calendar.freebusy",
   "https://www.googleapis.com/auth/calendar.events.owned",
 ];
-const WANTED_LABELS = ["Personal", "N8 Builds", "TechForPros"];
+// The labels the Worker puts on contacts: Personal, the default line's (LABEL_DEFAULT_LINE) and any other line's
+// `contact_label`. Name the extra ones in EXTRA_CONTACT_LABELS, comma-separated.
+const WANTED_LABELS = ["Personal", ...(process.env.EXTRA_CONTACT_LABELS ?? "").split(",").map((l) => l.trim()).filter(Boolean)];
 
 let failed = false;
 const report = (label, ok, detail = "") => {

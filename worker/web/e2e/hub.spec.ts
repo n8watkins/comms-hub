@@ -88,36 +88,36 @@ test("marks each call with its line, shows one line, and has each line's setting
   await page.goto("/");
   const lines = page.getByRole("navigation", { name: "Show calls on" });
   await expect(lines).toBeVisible();
-  await expect(page.getByRole("link", { name: /, on techforpros\.com, / })).toHaveCount(2);
-  await expect(page.getByRole("link", { name: /^Priya Sample, Hazel answered, on n8builds\.dev, / })).toBeVisible();
+  await expect(page.getByRole("link", { name: /, on Second line, / })).toHaveCount(2);
+  await expect(page.getByRole("link", { name: /^Priya Sample, Hazel answered, on My line, / })).toBeVisible();
   // The default line's icon is the tile the Worker serves.
   const icon = page.locator(".call-row .line-icon").first();
-  await expect(icon).toHaveAttribute("src", /\/brand\/n8-tile-24\.png$/);
+  await expect(icon).toHaveAttribute("src", /\/brand\/comms-tile-24\.png$/);
   expect(await icon.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-  const tfpIcon = page.locator('.call-row .line-icon[src$="/brand/tfp-tile-24.png"]').first();
-  await expect(tfpIcon).toBeVisible();
-  expect(await tfpIcon.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const secondIcon = page.locator('.call-row .line-icon[src$="/brand/comms-tile-24.png"]').first();
+  await expect(secondIcon).toBeVisible();
+  expect(await secondIcon.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
 
-  await lines.getByRole("link", { name: /techforpros\.com/ }).click();
-  await expect(page).toHaveURL(/\?line=techforpros$/);
+  await lines.getByRole("link", { name: /Second line/ }).click();
+  await expect(page).toHaveURL(/\?line=second$/);
   await expect(page.locator(".call-row")).toHaveCount(2);
-  await expect(page.getByRole("link", { name: /, on n8builds\.dev, / })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /, on My line, / })).toHaveCount(0);
 
   await page.goto("/call/demo-0006-client");
-  await expect(page.locator(".line-note").filter({ visible: true })).toContainText("techforpros.com, ending 0198");
+  await expect(page.locator(".line-note").filter({ visible: true })).toContainText("Second line, ending 0198");
 
   await page.goto("/settings/lines");
   const section = page.getByRole("region", { name: "Phone lines" });
   await expect(section.getByRole("group", { name: "Hazel takes" })).toHaveCount(2);
-  const tfp = section.getByRole("group", { name: "Hazel takes" }).nth(1);
-  await tfp.getByRole("button", { name: "Every call" }).click();
-  await expect(tfp.getByRole("button", { name: "Every call" })).toHaveAttribute("aria-pressed", "true");
-  const saved = (await (await page.request.get("/api/lines/techforpros/settings")).json()) as { ringing: { takeAll: boolean | null } };
+  const second = section.getByRole("group", { name: "Hazel takes" }).nth(1);
+  await second.getByRole("button", { name: "Every call" }).click();
+  await expect(second.getByRole("button", { name: "Every call" })).toHaveAttribute("aria-pressed", "true");
+  const saved = (await (await page.request.get("/api/lines/second/settings")).json()) as { ringing: { takeAll: boolean | null } };
   expect(saved.ringing.takeAll).toBe(true);
-  await tfp.getByRole("button", { name: "Same as all" }).click();
-  await expect(tfp.getByRole("button", { name: "Same as all" })).toHaveAttribute("aria-pressed", "true");
+  await second.getByRole("button", { name: "Same as all" }).click();
+  await expect(second.getByRole("button", { name: "Same as all" })).toHaveAttribute("aria-pressed", "true");
   // The three options stay on one row.
-  const tops = await tfp.getByRole("button").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  const tops = await second.getByRole("button").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);
 });
 

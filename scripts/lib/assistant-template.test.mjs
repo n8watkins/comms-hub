@@ -15,9 +15,9 @@ const ENV = {
 };
 const FILES = [
   "receptionist.json",
-  "receptionist-techforpros.json",
   "receptionist-instructions.md",
-  "receptionist-instructions-techforpros.md",
+  "examples/receptionist.json",
+  "examples/receptionist-instructions.md",
 ];
 const read = (name) => readFileSync(fileURLToPath(new URL(`../../assistant/${name}`, import.meta.url)), "utf8");
 
@@ -52,8 +52,8 @@ for (const name of FILES) {
     if (name.endsWith(".json")) assert.doesNotThrow(() => JSON.parse(text));
   });
 
-  test(`assistant/${name} holds no one's name or address`, () => {
+  test(`assistant/${name} holds no workers.dev address`, () => {
     const raw = read(name);
-    assert.doesNotMatch(raw, /Nathan|Watkins|n8builds\.workers\.dev|n8watkins/);
+    assert.doesNotMatch(raw, /\.workers\.dev/);
   });
 }

@@ -36,6 +36,9 @@ import dev.n8builds.commshub.system.Requirement
 import dev.n8builds.commshub.system.RequirementState
 import dev.n8builds.commshub.ui.call.CallActivity
 import dev.n8builds.commshub.data.FromLine
+import dev.n8builds.commshub.data.LineFilter
+import dev.n8builds.commshub.ui.components.LineSwitcher
+import dev.n8builds.commshub.ui.components.LineSwitcherMode
 import dev.n8builds.commshub.ui.components.LocalLines
 import dev.n8builds.commshub.ui.dialer.LocalStartCall
 import dev.n8builds.commshub.ui.dialer.LocalStartCallOnLine
@@ -181,6 +184,11 @@ class MainActivity : ComponentActivity() {
         val startCall: (String) -> Unit = remember(startCallOnLine) { { number -> startCallOnLine(number, null) } }
         val lines by graph.lineDirectory.lines.collectAsStateWithLifecycle()
         val pickedLine by graph.lineDirectory.picked.collectAsStateWithLifecycle()
+        val filteredLine by graph.lineDirectory.filter.collectAsStateWithLifecycle()
+        // The keypad's "From" line, and the line Calls and Messages are narrowed to (null: all lines); both are remembered
+        // across restarts, and a remembered line that is gone falls back to the default line and to All.
+        val fromLine = remember(lines, pickedLine) { FromLine.selected(lines, pickedLine) }
+        val lineFilter = remember(lines, filteredLine) { LineFilter.effective(lines, filteredLine) }
 
         LaunchedEffect(handedNumber) {
             handedNumber?.let {
@@ -263,6 +271,23 @@ class MainActivity : ComponentActivity() {
                         snackbarHostState = snackbar,
                         badges = badges,
                         texting = features.texting,
+                        topBarActions = {
+                            when (tab) {
+                                MainTab.KEYPAD -> LineSwitcher(
+                                    lines = lines,
+                                    selectedId = fromLine?.id,
+                                    mode = LineSwitcherMode.FROM,
+                                    onSelect = { id -> if (id != null) graph.lineDirectory.pick(id) },
+                                )
+                                MainTab.CALLS, MainTab.MESSAGES -> LineSwitcher(
+                                    lines = lines,
+                                    selectedId = lineFilter,
+                                    mode = LineSwitcherMode.FILTER,
+                                    onSelect = graph.lineDirectory::setFilter,
+                                )
+                                MainTab.MEETINGS -> Unit
+                            }
+                        },
                     )
                     when (tab) {
                         MainTab.CALLS -> {
@@ -292,6 +317,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 // "Call back" calls the number at once, from the business number.
                                 onCallBack = startCall,
+                                lineFilter = lineFilter,
                             )
                         }
                         MainTab.MESSAGES -> MessagesRoute(
@@ -301,6 +327,7 @@ class MainActivity : ComponentActivity() {
                             listState = messagesListState,
                             onCallBack = startCall,
                             conversations = conversationsLoader.takeIf { features.texting },
+                            lineFilter = lineFilter,
                         )
                         MainTab.MEETINGS -> MeetingsRoute(graph = graph, chrome = chrome, loader = meetingsLoader, listState = meetingsListState, onCallBack = startCall)
                         MainTab.KEYPAD -> {
@@ -312,8 +339,6 @@ class MainActivity : ComponentActivity() {
                                 onDialedChange = { dialed = it },
                                 onCall = { startCall(dialed) },
                                 lines = lines,
-                                fromLine = remember(lines, pickedLine) { FromLine.selected(lines, pickedLine) },
-                                onPickLine = graph.lineDirectory::pick,
                                 suggestions = remember(recent, dialed) { KeypadSuggestions.from(recent, dialed) },
                             )
                         }

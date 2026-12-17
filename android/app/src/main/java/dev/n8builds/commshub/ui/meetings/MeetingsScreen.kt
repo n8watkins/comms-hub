@@ -57,7 +57,7 @@ import dev.n8builds.commshub.ui.components.AvatarIcon
 import dev.n8builds.commshub.ui.components.AvatarLetter
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
-import dev.n8builds.commshub.ui.components.LineBadge
+import dev.n8builds.commshub.ui.components.LineMark
 import dev.n8builds.commshub.ui.components.shownLineDescription
 import dev.n8builds.commshub.ui.components.SectionHeading
 import dev.n8builds.commshub.ui.history.ListLoad
@@ -344,15 +344,19 @@ private fun MeetingCard(
             modifier = Modifier.clearAndSetSemantics { contentDescription = description },
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                title,
-                fontSize = 20.sp,
-                lineHeight = 26.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    title,
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                LineMark(meeting.line)
+            }
             if (whenLine.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(
@@ -391,7 +395,6 @@ private fun MeetingCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            LineBadge(meeting.line, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

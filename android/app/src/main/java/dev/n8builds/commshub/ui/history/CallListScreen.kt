@@ -57,7 +57,7 @@ import dev.n8builds.commshub.ui.components.AvatarIcon
 import dev.n8builds.commshub.ui.components.AvatarLetter
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
-import dev.n8builds.commshub.ui.components.LineBadge
+import dev.n8builds.commshub.ui.components.LineMark
 import dev.n8builds.commshub.ui.components.shownLineDescription
 import dev.n8builds.commshub.ui.components.SectionHeading
 import dev.n8builds.commshub.ui.shell.TabChrome
@@ -317,6 +317,8 @@ private fun CallCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                // The line the call came in on (or went out from), as its tile right after the name; only with two or more lines.
+                LineMark(call.line)
                 if (unseen) {
                     Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                 }
@@ -343,8 +345,6 @@ private fun CallCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -
                     )
                 }
             }
-            // The line the call came in on (or went out from): shown only while the account has two or more lines.
-            LineBadge(call.line, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

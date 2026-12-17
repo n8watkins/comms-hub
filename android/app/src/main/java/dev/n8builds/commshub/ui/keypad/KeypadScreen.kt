@@ -16,12 +16,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.filled.Call
@@ -45,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.LineInfo
@@ -56,7 +55,8 @@ import dev.n8builds.commshub.ui.theme.LocalCallColors
 /**
  * The Keypad tab: the number being typed in large type, a keypad of pill keys with the letters under
  * the digits, and a green Call button. The number is formatted as it is typed and shrinks only when
- * it gets long. "From your business number" stays under it.
+ * it gets long. With two or more lines the line it will go out from is the top bar's line control; with one line
+ * "From your business number" stays under the number.
  */
 @Composable
 fun KeypadScreen(
@@ -67,12 +67,13 @@ fun KeypadScreen(
     onCall: () -> Unit,
     /** Up to three people from the recent calls, above the number; tapping one fills the dial pad. */
     suggestions: List<KeypadSuggestion> = emptyList(),
-    /** The account's business lines. With two or more, a "From" picker sits under the number; with fewer, nothing shows. */
+    /**
+     * The account's business lines. With two or more, the top bar's line control (in [chrome]) says which number the
+     * call goes out from; with fewer, the number area names the business number instead.
+     */
     lines: List<LineInfo> = emptyList(),
-    fromLine: LineInfo? = null,
-    onPickLine: (String) -> Unit = {},
 ) {
-    val showPicker = LineVisibility.hasChoice(lines)
+    val lineControlShown = LineVisibility.hasChoice(lines)
     Scaffold(
         topBar = chrome.topBar,
         bottomBar = chrome.bottomBar,
@@ -86,59 +87,48 @@ fun KeypadScreen(
             modifier = Modifier.fillMaxSize().padding(padding).padding(top = 8.dp),
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val keyHeight = keyHeightFor(maxHeight)
-                // Spare height on a tall phone goes to the number area, so the keys keep pill proportions.
+                // Everything that is not a key has a known height; the keys take what is left (down to 44 dp), and the
+                // number area takes any spare on a tall phone. Nothing scrolls: the sheet is sized to the screen.
                 val suggestionsHeight = if (suggestions.isEmpty()) 0.dp else SUGGESTIONS_HEIGHT
-                val pickerHeight = if (showPicker) PICKER_HEIGHT else 0.dp
-                val spare = (maxHeight - FIXED_HEIGHT - suggestionsHeight - pickerHeight - keyHeight * 4).coerceAtLeast(0.dp)
+                val keyHeight = ((maxHeight - FIXED_HEIGHT - suggestionsHeight - NUMBER_AREA_MIN) / 4).coerceIn(44.dp, 76.dp)
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     if (suggestions.isNotEmpty()) {
                         SuggestionRow(suggestions, onPick = { onDialedChange(it.number) })
                     }
                     NumberDisplay(
                         dialed = dialed,
-                        // With a picker, its selected line says which number the call goes out from.
                         callerIdNumber = callerIdNumber,
-                        showFromBusiness = !showPicker,
-                        minHeight = NUMBER_AREA_HEIGHT + spare,
+                        showFromBusiness = !lineControlShown,
+                        maxFontSize = 48.sp,
+                        modifier = Modifier.weight(1f),
                         onBackspace = { onDialedChange(dialed.dropLast(1)) },
                         onClear = { onDialedChange("") },
                     )
-                    if (showPicker) {
-                        FromLinePicker(lines, fromLine, onPickLine, modifier = Modifier.widthIn(max = 420.dp))
-                    }
-                    Spacer(Modifier.height(8.dp))
                     PillKeypad(
                         keyHeight = keyHeight,
                         onKey = { key -> if (dialed.length < MAX_DIAL_LENGTH) onDialedChange(dialed + key) },
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(8.dp))
                     CallButton(enabled = dialed.isNotEmpty(), onClick = onCall)
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
             }
         }
     }
 }
 
-/** Keys shrink to fit short screens (never below a comfortable 52 dp) and stop growing at 72 dp. */
-private fun keyHeightFor(available: Dp): Dp = ((available - FIXED_HEIGHT) / 4).coerceIn(52.dp, 72.dp)
-
 /** The suggestion chips: 48 dp tall, with 8 dp under them. */
-private val SUGGESTIONS_HEIGHT = 56.dp
+private val SUGGESTIONS_HEIGHT = 48.dp + 6.dp
 
 /** Up to three people from the recent calls as pills above the number; a tap puts the number on the dial pad. */
 @Composable
 private fun SuggestionRow(suggestions: List<KeypadSuggestion>, onPick: (KeypadSuggestion) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         suggestions.forEach { person ->
@@ -148,7 +138,7 @@ private fun SuggestionRow(suggestions: List<KeypadSuggestion>, onPick: (KeypadSu
                 onClick = { onPick(person) },
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = description },
+                modifier = Modifier.weight(1f).heightIn(min = 44.dp).semantics { contentDescription = description },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -156,7 +146,7 @@ private fun SuggestionRow(suggestions: List<KeypadSuggestion>, onPick: (KeypadSu
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(
-                        modifier = Modifier.size(32.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                        modifier = Modifier.size(28.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(letter, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -174,15 +164,12 @@ private fun SuggestionRow(suggestions: List<KeypadSuggestion>, onPick: (KeypadSu
     }
 }
 
-private val NUMBER_AREA_HEIGHT = 112.dp
-private val CALL_HEIGHT = 60.dp
+private val NUMBER_AREA_MIN = 72.dp
+private val CALL_HEIGHT = 56.dp
 private val KEY_GAP = 8.dp
 
-/** The "From" picker: its label, one row of choices and the gap under it. */
-private val PICKER_HEIGHT = 20.dp + 52.dp + 6.dp
-
 /** Everything on the sheet that is not a key: padding, the number area, the gaps, the Call button. */
-private val FIXED_HEIGHT = 12.dp + NUMBER_AREA_HEIGHT + 8.dp + KEY_GAP * 3 + 16.dp + CALL_HEIGHT + 16.dp
+private val FIXED_HEIGHT = 8.dp + KEY_GAP * 3 + 8.dp + CALL_HEIGHT + 12.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -190,17 +177,18 @@ private fun NumberDisplay(
     dialed: String,
     callerIdNumber: String?,
     showFromBusiness: Boolean,
-    minHeight: Dp,
+    maxFontSize: TextUnit,
+    modifier: Modifier,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+        modifier = modifier.fillMaxWidth().heightIn(min = NUMBER_AREA_MIN),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Spacer(Modifier.size(48.dp))
@@ -227,7 +215,7 @@ private fun NumberDisplay(
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.StartEllipsis,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = 48.sp, stepSize = 2.sp),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = maxFontSize, stepSize = 2.sp),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -323,12 +311,15 @@ private fun PillKeypad(keyHeight: Dp, onKey: (Char) -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             // Every key keeps the letters line, so the digits sit at the same height (1, * and # included).
-                            Text(
-                                text = key.letters.ifEmpty { " " },
-                                style = MaterialTheme.typography.labelMedium,
-                                letterSpacing = 1.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            // On a very short phone the keys are too low for it, so the letters are left off.
+                            if (keyHeight >= LETTERS_MIN_KEY_HEIGHT) {
+                                Text(
+                                    text = key.letters.ifEmpty { " " },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    letterSpacing = 1.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -359,5 +350,7 @@ private fun CallButton(enabled: Boolean, onClick: () -> Unit) {
         }
     }
 }
+
+private val LETTERS_MIN_KEY_HEIGHT = 56.dp
 
 private const val MAX_DIAL_LENGTH = 20

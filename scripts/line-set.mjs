@@ -6,31 +6,31 @@
 //   node scripts/line-set.mjs --list                                         lists the lines (what is set, not values)
 //
 // Options (each value may be env:NAME to read it from an environment variable, for values kept in pass):
-//   --create --name <name>     add the line when it does not exist yet (techforpros gets its icon; any other new
-//                              line has none and shows its name on the teal chip)
-//   --name <name>              the name shown beside the icon ("techforpros.com")
+//   --create --name <name>     add the line when it does not exist yet (it has no icon unless --icon is given
+//                              and shows its name on the teal chip)
+//   --name <name>              the name shown beside the icon ("Second line")
 //   --number <+1...>           the line's own number, E.164; calls to it are this line's
 //   --assistant-id <id>        the line's Telnyx AI assistant (scripts/telnyx-assistant-sync.mjs prints it)
 //   --calendar-id <id>         where this line's holds and meetings are written (all lines' calendars count as busy)
 //   --summary-email <address>  where this line's call emails go; it must be a verified Email Routing destination
 //   --contact-label <label>    the Google contact label of contacts saved from this line's calls
-//   --icon <n8|tfp|none>       the icon set the Worker serves for the line, or none (the name is shown)
+//   --icon <default|none>      the icon set the Worker serves for the line, or none (the name is shown)
 //   --clear <field>            set a field back to unset: number, assistant-id, calendar-id, summary-email, contact-label
 //   --backfill                 also move past calls to or from --number onto this line (and their meetings)
 //   --local                    run on the local development database instead of the live one
 //
 // Example (the order the owner runs them in worker/README.md, "Lines"):
-//   pass-env run -- node scripts/line-set.mjs techforpros --create --name techforpros.com --number env:TFP_NUMBER --dry-run
+//   pass-env run -- node scripts/line-set.mjs second --create --name "Second line" --number env:SECOND_NUMBER --dry-run
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { configArgs } from "./lib/wrangler-config.mjs";
 
 const DATABASE = "comms-hub-calls";
 const workerDir = fileURLToPath(new URL("../worker/", import.meta.url));
 const NEW_LINE_CHIP = { bg: "#0b5e5a", fg: "#ffffff" };
-// The icon sets the Worker serves (worker/src/lines.ts ICON_SETS), and the one a known line gets on --create.
-const ICON_SETS = new Set(["n8", "tfp"]);
-const DEFAULT_ICON_FOR = { n8builds: "n8", techforpros: "tfp" };
+// The icon sets the Worker serves (worker/src/lines.ts ICON_SETS). A line made with --create has none unless --icon is given.
+const ICON_SETS = new Set(["default"]);
 
 const FIELDS = {
   number: "number",
@@ -42,7 +42,7 @@ const FIELDS = {
 
 function fail(message) {
   console.error(message);
-  console.error("Usage: pass-env run -- node scripts/line-set.mjs <line> [--create] [--name ..] [--number ..] [--assistant-id ..] [--calendar-id ..] [--summary-email ..] [--contact-label ..] [--icon n8|tfp|none] [--clear <field>] [--backfill] [--local] [--dry-run]");
+  console.error("Usage: pass-env run -- node scripts/line-set.mjs <line> [--create] [--name ..] [--number ..] [--assistant-id ..] [--calendar-id ..] [--summary-email ..] [--contact-label ..] [--icon default|none] [--clear <field>] [--backfill] [--local] [--dry-run]");
   process.exit(1);
 }
 
@@ -78,7 +78,7 @@ const dryRun = opts["dry-run"] === true;
 const where = opts.local ? "--local" : "--remote";
 
 function wrangler(args) {
-  return execFileSync("npx", ["wrangler", ...args], { cwd: workerDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 16 * 1024 * 1024 });
+  return execFileSync("npx", ["wrangler", ...configArgs(workerDir), ...args], { cwd: workerDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 16 * 1024 * 1024 });
 }
 
 if (opts.list) {
@@ -96,7 +96,7 @@ if (opts.list) {
   process.exit(0);
 }
 
-if (!lineId || !/^[a-z0-9-]{1,32}$/.test(lineId)) fail("Give the line id first: lowercase letters, digits and -, like techforpros.");
+if (!lineId || !/^[a-z0-9-]{1,32}$/.test(lineId)) fail("Give the line id first: lowercase letters, digits and -, like second.");
 
 /** A value from the command line, or from the environment for env:NAME. `shown` is what the dry run prints. */
 function readValue(option) {
@@ -154,7 +154,7 @@ const lit = (v) => ({ sql: sqlString(v.value), shown: v.shown ?? sqlString(v.val
 if (opts.create) {
   const name = lit(values.name);
   const head = "INSERT INTO lines (id, name, is_default, position, icon, chip_bg, chip_fg, created_at, updated_at) VALUES (";
-  const newIcon = Object.prototype.hasOwnProperty.call(DEFAULT_ICON_FOR, lineId) ? sqlString(DEFAULT_ICON_FOR[lineId]) : "NULL";
+  const newIcon = "NULL";
   const tail = `, 0, (SELECT COALESCE(MAX(position), 0) + 1 FROM lines), ${newIcon}, ${sqlString(NEW_LINE_CHIP.bg)}, ${sqlString(NEW_LINE_CHIP.fg)}, ${sqlString(now)}, ${sqlString(now)}) ON CONFLICT (id) DO NOTHING;`;
   statements.push({ sql: `${head}${sqlString(lineId)}, ${name.sql}${tail}`, shown: `${head}${sqlString(lineId)}, ${name.shown}${tail}` });
 }

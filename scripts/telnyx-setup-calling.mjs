@@ -7,12 +7,12 @@
 // Needs TELNYX_API_KEY. Safe to run again: everything is found by name and updated, never duplicated.
 //
 // What it does, in order:
-//   1. Creates or updates the outbound voice profile "N8 Builds Outbound" (US only, a daily spending cap).
+//   1. Creates or updates the outbound voice profile "<prefix> Outbound" (US only, a daily spending cap).
 //      Telnyx needs one for every outbound leg the Worker dials, to the app as well as to the cell.
-//   2. Attaches it to the Call Control application "N8 Builds Calls" (which must exist: telnyx-setup-routing.mjs).
-//   3. Creates or updates the credential SIP connection "N8 Builds App" for the phone app, with the same
+//   2. Attaches it to the Call Control application "<prefix> Calls" (which must exist: telnyx-setup-routing.mjs).
+//   3. Creates or updates the credential SIP connection "<prefix> App" for the phone app, with the same
 //      outbound profile, and SIP URI calls allowed only from this account's own connections.
-//   4. Creates the telephony credential "N8 Builds Phone App" on that connection if there is none, and prints
+//   4. Creates the telephony credential "<prefix> Phone App" on that connection if there is none, and prints
 //      its SIP username and the matching APP_SIP_URI. The password is never printed (see "password" below).
 //   5. With --android-push-credential <id>: checks that push credential exists and attaches it to the connection.
 //   6. Reads everything back and exits non-zero if anything is not as intended.
@@ -24,12 +24,14 @@
 // (see the README for the rates).
 
 import { randomBytes } from "node:crypto";
+import { resourcePrefix } from "./lib/assistant-template.mjs";
 
 const BASE = "https://api.telnyx.com/v2";
-const APP_NAME = "N8 Builds Calls";
-const PROFILE_NAME = "N8 Builds Outbound";
-const CONNECTION_NAME = "N8 Builds App";
-const CREDENTIAL_NAME = "N8 Builds Phone App";
+const PREFIX = resourcePrefix(process.env);
+const APP_NAME = `${PREFIX} Calls`;
+const PROFILE_NAME = `${PREFIX} Outbound`;
+const CONNECTION_NAME = `${PREFIX} App`;
+const CREDENTIAL_NAME = `${PREFIX} Phone App`;
 const CREDENTIAL_TAG = "comms-hub-app";
 // A cap on outbound spending per day, in USD, enforced by Telnyx (a few dollars covers many forwarded calls).
 const DAILY_SPEND_LIMIT = "5.00";

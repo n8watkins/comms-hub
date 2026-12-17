@@ -10,7 +10,10 @@
 // acts on incoming calls and on legs that carry its own client_state.
 
 const BASE = "https://api.telnyx.com/v2";
-const APP_NAME = "N8 Builds Calls";
+import { resourcePrefix } from "./lib/assistant-template.mjs";
+
+const PREFIX = resourcePrefix(process.env);
+const APP_NAME = `${PREFIX} Calls`;
 // Long enough for the app step, the cell step and the receptionist picking up.
 const RING_SECS = 75;
 const WORDS = "Hi, this is a test caller. I need help building a booking website for my small business. Please have him call me back when he can. Thank you.";
@@ -20,7 +23,7 @@ const SECOND_LINE_AFTER_SECS = 14;
 const STAY_SECS = 30;
 
 const { TELNYX_API_KEY: key, BUSINESS_NUMBER: businessNumber } = process.env;
-// Optional: the last 4 digits of another line's number to call instead (e.g. the Tech for Pros line).
+// Optional: the last 4 digits of another line's number to call instead (for example a second business line).
 const targetLast4 = process.argv[2];
 if (!key || !businessNumber || (targetLast4 !== undefined && !/^\d{4}$/.test(targetLast4))) {
   console.error("Run with: pass-env run -- node scripts/telnyx-test-call-business.mjs [last 4 digits of the line to call] (needs TELNYX_API_KEY and BUSINESS_NUMBER)");

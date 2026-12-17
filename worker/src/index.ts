@@ -207,6 +207,7 @@ async function handleEventsRoute(env: Env, deps: Deps, raw: string, origin: stri
         origin,
         linkSecret: env.LINK_SECRET,
         assistantName: env.ASSISTANT_NAME,
+        ownerName: env.OWNER_NAME,
         hubUrl: env.HUB_URL,
         callEmails: readCallEmails(env.CALL_EMAILS),
         ring: readRingConfig(env, log),
@@ -331,6 +332,7 @@ export function createWorker(deps: Deps): {
           client: deps.makeClient(env),
           linkSecret: env.LINK_SECRET,
           assistantName: env.ASSISTANT_NAME,
+        ownerName: env.OWNER_NAME,
           hubUrl: env.HUB_URL,
           centsPerMinute: readLimitConfig(env).centsPerMinute,
           background: (work: Promise<unknown>) => {

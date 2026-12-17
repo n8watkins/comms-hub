@@ -1,17 +1,16 @@
-// The owner's mark, "n8builds.dev" with its monogram. Two files, because the light-background monogram
-// has a navy 8 that would vanish on a dark page: the theme picks one (see .brand in app.css). Both are
-// 96 px, 64-color PNGs made from the originals (about 1.7 kB each).
+// The app's mark: the Comms Hub tile (a rounded teal square with a white ring and dot) and its name. The tile
+// carries its own background, so one drawing reads on a light and on a dark page.
 
-import darkIcon from "../assets/n8builds-dark-96.png";
-import lightIcon from "../assets/n8builds-light-96.png";
-
-export const BRAND_NAME = "n8builds.dev";
+export const BRAND_NAME = "Comms Hub";
 
 export function BrandIcon({ size = 20 }: { size?: number }) {
   return (
     <span className="brand-icon" style={{ width: size, height: size }} aria-hidden="true">
-      <img className="on-light" src={lightIcon} alt="" width={size} height={size} />
-      <img className="on-dark" src={darkIcon} alt="" width={size} height={size} />
+      <svg viewBox="0 0 64 64" width={size} height={size} focusable="false">
+        <rect width="64" height="64" rx="14" fill="#0b5e5a" />
+        <circle cx="32" cy="32" r="16" fill="none" stroke="#fff" strokeWidth="6" />
+        <circle cx="32" cy="32" r="5.4" fill="#fff" />
+      </svg>
     </span>
   );
 }

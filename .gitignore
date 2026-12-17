@@ -1,0 +1,35 @@
+# Everything specific to one person stays out of the repository.
+
+# Real settings and secrets. `.env.example` is the committed list of names.
+.env
+.env.*
+!.env.example
+!.env.pass
+.dev.vars
+
+# Your own Cloudflare ids and addresses (copy wrangler.jsonc to wrangler.local.jsonc and edit it).
+wrangler.local.jsonc
+
+# Your own receptionist text (a copy of assistant/examples/ with your business facts).
+assistant/local/
+**/wrangler.local.jsonc
+
+# Wrangler's local state (a copy of the database, logs).
+.wrangler/
+
+node_modules/
+
+# The real Firebase config identifies a Firebase project, and signing keys sign the app.
+google-services.json
+*.jks
+*.keystore
+local.properties
+
+# Call recordings, voicemail audio and database dumps are personal data.
+*.mp3
+*.wav
+*.m4a
+*.sqlite
+*.sqlite3
+*.db
+backups/

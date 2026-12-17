@@ -28,7 +28,7 @@ export class FakeGoogle {
   refreshFails: number | null = null;
   groups = [
     { resourceName: "contactGroups/personal", name: "Personal", groupType: "USER_CONTACT_GROUP" },
-    { resourceName: "contactGroups/n8", name: "N8 Builds", groupType: "USER_CONTACT_GROUP" },
+    { resourceName: "contactGroups/main", name: "My line", groupType: "USER_CONTACT_GROUP" },
     { resourceName: "contactGroups/myContacts", name: "myContacts", groupType: "SYSTEM_CONTACT_GROUP" },
   ];
   people: FakePerson[] = [];

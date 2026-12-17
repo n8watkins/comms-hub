@@ -74,7 +74,7 @@
             android:name=".ui.call.CallActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="dev.n8builds.commshub.call"
+            android:taskAffinity="app.commshub.call"
             android:excludeFromRecents="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true" />

@@ -1,37 +1,52 @@
-// Creates or updates one line's AI receptionist (Hazel) on Telnyx from its two files in assistant/, and reads it
+// Creates or updates an AI receptionist (Hazel) on Telnyx from the two files in an assistant folder, and reads it
 // back to check that Telnyx stored what was asked. It never points a number at the assistant: a line's calls reach
 // its assistant through the Worker (lines.assistant_id, set with scripts/line-set.mjs).
 //
-//   node scripts/telnyx-assistant-sync.mjs <line> --dry-run       prints what would be sent; no key, no network
-//   pass-env run -- node scripts/telnyx-assistant-sync.mjs <line>  creates or updates it on Telnyx
+//   node --env-file=.env scripts/telnyx-assistant-sync.mjs [--dir <folder>] --dry-run   prints what would be sent; no key, no network
+//   node --env-file=.env scripts/telnyx-assistant-sync.mjs [--dir <folder>]             creates or updates it on Telnyx
 //
-// <line> is a line id: n8builds (assistant/receptionist.json + receptionist-instructions.md) or techforpros
-// (assistant/receptionist-techforpros.json + receptionist-instructions-techforpros.md). Safe to run again: an
-// assistant with the same name is updated, never duplicated. The id it prints is what line-set.mjs stores:
-//   pass-env run -- node scripts/line-set.mjs <line> --assistant-id <id>
-// Creating the Tech for Pros assistant waits for the owner's word (worker/README.md, "Lines").
+// <folder> holds receptionist.json and receptionist-instructions.md. The default is assistant/ (the receptionist for
+// a person); assistant/examples/ is an example for a business. Keep your own versions in assistant/local/, which is
+// gitignored, and pass --dir assistant/local. Safe to run again: an assistant with the same name is updated, never
+// duplicated. The id it prints is what line-set.mjs stores:
+//   node scripts/line-set.mjs <line> --assistant-id <id>
 
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-
-const FILES = {
-  n8builds: { settings: "receptionist.json", instructions: "receptionist-instructions.md" },
-  techforpros: { settings: "receptionist-techforpros.json", instructions: "receptionist-instructions-techforpros.md" },
-};
+import { resolve } from "node:path";
+import { fillTemplate, missingMessage } from "./lib/assistant-template.mjs";
 
 const BASE = "https://api.telnyx.com/v2";
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
-const lineId = args.find((a) => !a.startsWith("--"));
-const files = lineId ? FILES[lineId] : undefined;
-if (!files) {
-  console.error(`Usage: node scripts/telnyx-assistant-sync.mjs <${Object.keys(FILES).join("|")}> [--dry-run]`);
+const dirFlag = args.indexOf("--dir");
+const dirArg = dirFlag >= 0 ? args[dirFlag + 1] : undefined;
+if (dirFlag >= 0 && !dirArg) {
+  console.error("Usage: node --env-file=.env scripts/telnyx-assistant-sync.mjs [--dir <folder>] [--dry-run]");
   process.exit(1);
 }
+const folder = dirArg ? resolve(dirArg) : fileURLToPath(new URL("../assistant/", import.meta.url));
+const lineId = "<line>";
 
-const root = new URL("../assistant/", import.meta.url);
-const settings = JSON.parse(await readFile(fileURLToPath(new URL(files.settings, root)), "utf8"));
-const instructions = (await readFile(fileURLToPath(new URL(files.instructions, root)), "utf8")).trim();
+// The files hold <<PLACEHOLDERS>> for everything specific to one person (name, Worker address, public contact);
+// they are filled from the environment here (see .env.example), never written into the repository.
+async function load(name) {
+  try {
+    return await readFile(resolve(folder, name), "utf8");
+  } catch {
+    console.error(`Could not read ${resolve(folder, name)}.`);
+    process.exit(1);
+  }
+}
+const settingsText = fillTemplate(await load("receptionist.json"), process.env);
+const instructionsText = fillTemplate(await load("receptionist-instructions.md"), process.env);
+const missing = [...new Set([...settingsText.missing, ...instructionsText.missing])];
+if (missing.length > 0) {
+  console.error(missingMessage(missing));
+  process.exit(1);
+}
+const settings = JSON.parse(settingsText.text);
+const instructions = instructionsText.text.trim();
 const definition = { ...settings, instructions };
 
 // The checks that need no network: the tools and variables point at this Worker, and the name is set.
@@ -49,13 +64,13 @@ if (problems.length > 0) {
 }
 
 if (dryRun) {
-  console.log(`Dry run for line ${lineId}: nothing is sent.`);
+  console.log(`Dry run for ${folder}: nothing is sent.`);
   console.log(`  name: ${definition.name}`);
   console.log(`  model: ${definition.model}`);
   console.log(`  voice: ${definition.voice_settings?.voice}`);
   console.log(`  greeting: ${definition.greeting}`);
   console.log(`  tools: ${(definition.tools ?? []).map((t) => t.webhook?.name ?? t.type).join(", ")}`);
-  console.log(`  instructions: ${instructions.length} characters from assistant/${files.instructions}`);
+  console.log(`  instructions: ${instructions.length} characters from ${resolve(folder, "receptionist-instructions.md")}`);
   console.log("  Telnyx: GET /ai/assistants, then POST /ai/assistants (create) or POST /ai/assistants/<id> (update) with these settings.");
   process.exit(0);
 }
@@ -123,4 +138,4 @@ if (mismatches.length > 0) {
   console.error(`Telnyx did not store: ${mismatches.join(", ")}`);
   process.exit(1);
 }
-console.log(`Next: pass-env run -- node scripts/line-set.mjs ${lineId} --assistant-id ${assistant.id} --dry-run`);
+console.log(`Next: node scripts/line-set.mjs ${lineId} --assistant-id ${assistant.id} --dry-run`);

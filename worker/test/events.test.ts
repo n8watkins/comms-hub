@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { decodeState, VOICEMAIL_GREETING, VOICEMAIL_VOICE } from "../src/events";
+import { decodeState, voicemailGreeting, VOICEMAIL_VOICE } from "../src/events";
 import { callEvent, FakeTelnyx, INITIATED, makeEnv, makeKeys, makeWorker, resetDb, signedRequest, type TestKeys } from "./helpers";
 
 let keys: TestKeys;
@@ -114,7 +114,9 @@ describe("flagged call", () => {
 
     await send(callEvent("call.answered", { client_state: stateOf("answer") }));
     const speak = telnyx.last("speak");
-    expect(VOICEMAIL_GREETING).toBe("You've reached Nathan Watkins. Please leave a message after the tone.");
+    const VOICEMAIL_GREETING = voicemailGreeting("Alex Example");
+    expect(VOICEMAIL_GREETING).toBe("You've reached Alex Example. Please leave a message after the tone.");
+    expect(voicemailGreeting(undefined)).toBe("Please leave a message after the tone.");
     expect(speak?.body).toMatchObject({ payload: VOICEMAIL_GREETING, payload_type: "text", voice: VOICEMAIL_VOICE });
     expect(speak?.body.command_id).toBe("speak-sess-1");
 
@@ -167,7 +169,7 @@ describe("assistant failures fall back to voicemail", () => {
   it("speaks the greeting when the assistant conversation fails to start", async () => {
     await send(callEvent("call.initiated", INITIATED));
     await send(callEvent("call.conversation.start_failed", { reason: "service_error", client_state: stateOf("answer") }));
-    expect(telnyx.last("speak")?.body.payload).toBe(VOICEMAIL_GREETING);
+    expect(telnyx.last("speak")?.body.payload).toBe(voicemailGreeting("Alex Example"));
     expect(await row()).toMatchObject({ route: "voicemail", fallback_reason: "assistant_start_failed:service_error" });
     // The rest of the voicemail chain continues from the new state.
     await send(callEvent("call.speak.ended", { status: "completed", client_state: stateOf("speak") }));

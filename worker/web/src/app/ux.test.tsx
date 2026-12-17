@@ -48,7 +48,7 @@ describe("Settings", () => {
     renderApp();
     expect(await screen.findByText(/Hazel costs about \$0\.057 a minute/)).toBeInTheDocument();
     expect(screen.queryByText(/cents/)).not.toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Line" })).getByText("n8builds.dev")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Line" })).getByText("Comms Hub")).toBeInTheDocument();
   });
 });
 

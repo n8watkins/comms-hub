@@ -269,7 +269,7 @@ describe("the daily list", () => {
     expect(t).not.toMatch(/\d+ cents/);
 
     const h = mail.html;
-    expect(h).toContain("n8builds.dev");
+    expect(h).toContain("My line");
     expect(h).toContain("4 calls");
     expect(h).toContain("Sales pitch");
     expect(h).toContain("Spoken in Spanish, translated");

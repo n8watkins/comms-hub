@@ -61,8 +61,11 @@ import { transcribeVoicemail, type SpeechToText } from "./transcribe";
 import { MIN_VOICEMAIL_SECONDS, emailVoicemail } from "./voicemail";
 import type { CallEmails } from "./digest";
 
-export const VOICEMAIL_GREETING =
-  "You've reached Nathan Watkins. Please leave a message after the tone.";
+/** What the caller hears before the tone; OWNER_NAME (the name callers know the owner by) is optional. */
+export function voicemailGreeting(ownerName: string | undefined): string {
+  const name = (ownerName ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  return name ? `You've reached ${name}. Please leave a message after the tone.` : "Please leave a message after the tone.";
+}
 // The same voice the assistant uses (assistant/receptionist.json), so the line sounds like one system.
 export const VOICEMAIL_VOICE = "Telnyx.Ultra.a7a59115-2425-4192-844c-1e98ec7d6877";
 export const VOICEMAIL_MAX_SECONDS = 120;
@@ -127,6 +130,8 @@ export interface EventDeps {
   linkSecret: string;
   /** The ASSISTANT_NAME var as set (may be missing or empty). */
   assistantName?: string;
+  /** The OWNER_NAME var as set: the name in the voicemail greeting (may be missing or empty). */
+  ownerName?: string;
   /** The HUB_URL var as set, for "Open in call history" in the voicemail email. */
   hubUrl?: string;
   /** CALL_EMAILS: in "daily", a voicemail waits for the daily list instead of its own email. Default "each". */
@@ -192,7 +197,7 @@ async function speakGreeting(deps: EventDeps, callControlId: string, sessionId: 
     callControlId,
     "speak",
     {
-      payload: VOICEMAIL_GREETING,
+      payload: voicemailGreeting(deps.ownerName),
       payload_type: "text",
       voice: VOICEMAIL_VOICE,
       client_state: encodeState({ c: callControlId, s: "greeting" }),

@@ -62,7 +62,7 @@ describe("POST /api/contacts", () => {
     expect(google.createdContacts).toHaveLength(0);
   });
 
-  it("creates the contact in Google, with the N8 Builds label, and caches it at once", async () => {
+  it("creates the contact in Google, with the My line label, and caches it at once", async () => {
     const res = await post({ name: "Alex Example", number: "+15555550123", company: "Example Co" });
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ contact: { name: "Alex Example", organization: "Example Co", personal: false }, created: true });
@@ -71,7 +71,7 @@ describe("POST /api/contacts", () => {
       names: [{ givenName: "Alex", familyName: "Example" }],
       phoneNumbers: [{ value: "+15555550123" }],
       organizations: [{ name: "Example Co" }],
-      memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/n8" } }],
+      memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/main" } }],
     });
     expect(await cached("+15555550123")).toEqual({ display_name: "Alex Example", organization: "Example Co" });
     // The list the app reads shows the new contact.

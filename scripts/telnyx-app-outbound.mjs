@@ -1,6 +1,6 @@
 // Shows, and on request sets, what Telnyx needs so outgoing calls from the phone app (and the Hub's keypad)
 // go through the call Worker (worker/README.md, "Outgoing calls"). Only two things are touched:
-//   - the credential connection "N8 Builds App": park the calls its users place, send their events to the
+//   - the credential connection "<prefix> App": park the calls its users place, send their events to the
 //     Worker's /telnyx/outbound, and show the business number as caller id on every outbound call;
 //   - that connection's outbound voice profile: US and Canada only, and a ceiling on the per-minute rate,
 //     so premium destinations are refused by Telnyx too.
@@ -14,11 +14,14 @@
 //
 // Order matters: deploy the Worker with /telnyx/outbound first. Once parking is on, an outgoing call waits
 // for the Worker; without it, every outgoing call from the app fails (incoming calls are not affected).
-// To undo, set call_parking_enabled back to false in the portal (SIP Connections, "N8 Builds App", Outbound,
+// To undo, set call_parking_enabled back to false in the portal (SIP Connections, "<prefix> App", Outbound,
 // "Park outbound calls").
 
 const BASE = "https://api.telnyx.com/v2";
-const CONNECTION_NAME = "N8 Builds App";
+import { resourcePrefix } from "./lib/assistant-template.mjs";
+
+const PREFIX = resourcePrefix(process.env);
+const CONNECTION_NAME = `${PREFIX} App`;
 const EVENTS_PATH = "/telnyx/outbound";
 const DESTINATIONS = ["US", "CA"];
 // USD per minute. US and Canadian numbers cost about a cent; premium and Caribbean numbers cost far more.

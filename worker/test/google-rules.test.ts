@@ -56,7 +56,8 @@ describe("contact rows", () => {
 
   it("reads label names and all numbers from plain vars", () => {
     expect(readContactSettings({ LABEL_PERSONAL: "Family" }).labelPersonal).toBe("Family");
-    expect(readContactSettings({}).labelN8Builds).toBe("N8 Builds");
+    expect(readContactSettings({}).labelDefault).toBe("");
+    expect(readContactSettings({ LABEL_DEFAULT_LINE: " Clients " }).labelDefault).toBe("Clients");
     expect(readMeetingRules({ CALL_WINDOW_START: "09:00", MEETING_DAYS: "mon,wed", MEETING_BUFFER_MINUTES: "0" })).toMatchObject({ callStart: 540, days: [1, 3], bufferMinutes: 0 });
   });
 });

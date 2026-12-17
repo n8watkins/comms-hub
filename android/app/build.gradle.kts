@@ -5,7 +5,20 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val appId = "dev.n8builds.commshub"
+/** The code's package (the namespace of `R` and `BuildConfig`). It never changes. */
+val codePackage = "app.commshub"
+
+/** A build setting: a Gradle property (for example in `~/.gradle/gradle.properties`) or an environment variable. */
+fun setting(property: String, env: String): String =
+    providers.gradleProperty(property).orElse(providers.environmentVariable(env)).getOrElse("").trim()
+
+/**
+ * The application id the phone knows the app by. By default it is the code's package. A deployment that already
+ * has the app installed under another id keeps it with `commsHub.applicationId` / `COMMS_HUB_APPLICATION_ID`,
+ * so an update installs over the old app. The id must also be the package name of the Android app in
+ * `google-services.json`.
+ */
+val appId = setting("commsHub.applicationId", "COMMS_HUB_APPLICATION_ID").ifEmpty { codePackage }
 
 /**
  * Firebase configuration.
@@ -79,9 +92,6 @@ if (!pushConfigured) {
  *
  * Without them the build still compiles and runs, and the sign-in screen says what is missing.
  */
-fun setting(property: String, env: String): String =
-    providers.gradleProperty(property).orElse(providers.environmentVariable(env)).getOrElse("").trim()
-
 val hubUrl = setting("commsHub.hubUrl", "COMMS_HUB_URL")
 val googleServerClientId = setting("commsHub.googleServerClientId", "COMMS_HUB_GOOGLE_SERVER_CLIENT_ID")
 if (hubUrl.isNotEmpty() && !hubUrl.startsWith("https://")) {
@@ -97,7 +107,7 @@ if (hubUrl.isEmpty() || googleServerClientId.isEmpty()) {
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
-    namespace = appId
+    namespace = codePackage
     compileSdk {
         version = release(37)
     }

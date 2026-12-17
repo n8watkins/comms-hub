@@ -1,7 +1,7 @@
 {
-  "name": "N8 Builds Receptionist",
+  "name": "<<RESOURCE_PREFIX>> Receptionist",
   "model": "zai-org/GLM-5.3-Flash",
-  "greeting": "Hi, you've reached Nathan Watkins. I'm Hazel, his AI assistant, on a recorded line. How can I help?",
+  "greeting": "Hi, you've reached <<OWNER_NAME>>. I'm Hazel, his AI assistant, on a recorded line. How can I help?",
   "enabled_features": [
     "telephony"
   ],
@@ -39,8 +39,8 @@
       "timeout_ms": 8000,
       "webhook": {
         "name": "find_times",
-        "description": "Look up open times on Nathan's calendar. Use only when the caller asks to arrange a call or a meeting. Returns up to three times to read out. At most two lookups per call.",
-        "url": "https://comms-hub-calls.n8builds.workers.dev/telnyx/tools/find-times",
+        "description": "Look up open times on <<OWNER_FIRST_NAME>>'s calendar. Use only when the caller asks to arrange a call or a meeting. Returns up to three times to read out. At most two lookups per call.",
+        "url": "<<WORKER_URL>>/telnyx/tools/find-times",
         "method": "POST",
         "body_parameters": {
           "type": "object",
@@ -72,8 +72,8 @@
       "timeout_ms": 10000,
       "webhook": {
         "name": "hold_time",
-        "description": "Pencil in one of the times find_times returned, after the caller chose it. This is a hold for Nathan to confirm, not a booking. One hold per call. Never use it for an interview.",
-        "url": "https://comms-hub-calls.n8builds.workers.dev/telnyx/tools/hold-time",
+        "description": "Pencil in one of the times find_times returned, after the caller chose it. This is a hold for <<OWNER_FIRST_NAME>> to confirm, not a booking. One hold per call. Never use it for an interview.",
+        "url": "<<WORKER_URL>>/telnyx/tools/hold-time",
         "method": "POST",
         "body_parameters": {
           "type": "object",
@@ -115,7 +115,7 @@
       }
     }
   ],
-  "dynamic_variables_webhook_url": "https://comms-hub-calls.n8builds.workers.dev/telnyx/variables",
+  "dynamic_variables_webhook_url": "<<WORKER_URL>>/telnyx/variables",
   "dynamic_variables_webhook_timeout_ms": 2500,
   "dynamic_variables": {
     "caller_known": "false",

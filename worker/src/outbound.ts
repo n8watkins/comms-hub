@@ -1,6 +1,6 @@
 // Outgoing calls from the owner's phone app (and the Hub's keypad): the Worker is in the path of every one.
 //
-// The credential connection "N8 Builds App" parks every call its SIP users place ("Park Outbound Calls",
+// The credential connection "<prefix> App" parks every call its SIP users place ("Park Outbound Calls",
 // `outbound.call_parking_enabled`) and sends its events to /telnyx/outbound. Nothing reaches the phone
 // network until this Worker says so, which is how Telnyx's own "outbound dialer" guide joins a WebRTC client
 // to a backend (developers.telnyx.com/docs/voice/webrtc/use-cases/outbound-dialer):
@@ -382,7 +382,7 @@ async function onAppInitiated(deps: OutboundDeps, event: CallEvent): Promise<voi
 
 // -- Which line a call goes out from ------------------------------------------------------------------
 
-/** The SIP header the app sets on its INVITE to choose the line: a line id ("techforpros") or a line's number. */
+/** The SIP header the app sets on its INVITE to choose the line: a line id ("second") or a line's number. */
 export const OUTBOUND_LINE_HEADER = "X-Hub-Line";
 
 /** The value of X-Hub-Line among the call's custom headers (Telnyx sends them as [{name, value}]), or null. */

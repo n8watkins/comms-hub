@@ -287,7 +287,7 @@ describe("find_times", () => {
     const { body, text } = await tool("find-times", { kind: "call" });
     expect(body.status).toBe("ok");
     expect((body.slots as Array<{ spoken: string }>).map((s) => s.spoken)).toEqual(["Tuesday at 10:00 AM", "Wednesday at 8:00 AM", "Thursday at 8:00 AM"]);
-    expect(body.say).toBe("Nathan has these times open: Tuesday at 10:00 AM, Wednesday at 8:00 AM, or Thursday at 8:00 AM. Would any of those work?");
+    expect(body.say).toBe("Alex has these times open: Tuesday at 10:00 AM, Wednesday at 8:00 AM, or Thursday at 8:00 AM. Would any of those work?");
     expect(Object.keys(body).sort()).toEqual(["kind", "say", "slots", "status"]);
     expect(text).not.toMatch(/summary|title|HOLD|attendee|busy|booked|taken/i);
   });
@@ -332,7 +332,7 @@ describe("find_times", () => {
     const requests = google.requests.length;
     const third = await offer("call", "2026-12-10");
     expect(third.status).toBe(200);
-    expect(third.body).toEqual({ status: "limit", say: "I can't look up more times on this call, but I'll pass your preference to Nathan." });
+    expect(third.body).toEqual({ status: "limit", say: "I can't look up more times on this call, but I'll pass your preference to Alex." });
     expect(google.requests).toHaveLength(requests);
     // Another call has its own two.
     await liveCall(CALLER, { id: "two" });
@@ -371,7 +371,7 @@ describe("hold_time", () => {
     expect(body).toEqual({
       status: "held",
       when: "Tuesday at 9:00 AM",
-      say: "I've penciled in Tuesday at 9:00 AM. Nathan will confirm, and you'll get a calendar invitation by email.",
+      say: "I've penciled in Tuesday at 9:00 AM. Alex will confirm, and you'll get a calendar invitation by email.",
     });
     const event = [...google.events.values()][0]!;
     expect(event.body).toMatchObject({ status: "tentative", transparency: "opaque", summary: "HOLD: Sam Example (call)" });
@@ -440,7 +440,7 @@ describe("hold_time", () => {
     expect(results.filter((r) => r.body.status === "held")).toHaveLength(1);
     const limited = results.find((r) => r.body.status === "limit")!;
     expect(limited.status).toBe(200);
-    expect(limited.body.say).toBe("I can't hold another time on this call, but I'll pass your preference to Nathan.");
+    expect(limited.body.say).toBe("I can't hold another time on this call, but I'll pass your preference to Alex.");
     expect(google.events.size).toBe(1);
     expect(await bookingCount()).toBe(1);
   });
@@ -461,7 +461,7 @@ describe("hold_time", () => {
     await offer("call");
     const res = await tool("hold-time", { kind: "call", start: slot(9), ...spelled });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: "limit", say: "I can't hold a time right now, but I'll pass your request to Nathan, and he will get back to you." });
+    expect(res.body).toEqual({ status: "limit", say: "I can't hold a time right now, but I'll pass your request to Alex, and he will get back to you." });
     expect(google.events.size).toBe(0);
     expect(await bookingCount()).toBe(2);
     // The refused try did not use up the call's hold, and another number is not affected.
@@ -807,7 +807,7 @@ describe("summary email additions", () => {
     expect(mail.text).not.toContain("/confirm/");
   });
 
-  it("offers Save contact for a new caller, and saves with the N8 Builds label only after the POST", async () => {
+  it("offers Save contact for a new caller, and saves with the My line label only after the POST", async () => {
     const mail = await insight({ caller_name: "Robin New", organization: "New Co", gist: "Wants help.", email_given: "robin@example.test" }, "+15555550177");
     const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
     expect(url).toBeDefined();
@@ -825,7 +825,7 @@ describe("summary email additions", () => {
       phoneNumbers: [{ value: "+15555550177" }],
       emailAddresses: [{ value: "robin@example.test" }],
       organizations: [{ name: "New Co" }],
-      memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/n8" } }],
+      memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/main" } }],
     });
     expect(await (await postPage(new URL(url!))).text()).toContain("Already saved");
     expect(google.createdContacts).toHaveLength(1);
@@ -850,7 +850,7 @@ describe("summary email additions", () => {
       ["Phone", "(555) 555-0177"],
       ["Callback", "(555) 555-0188"],
       ["Email", "robin@example.test"],
-      ["Label", "N8 Builds"],
+      ["Label", "My line"],
     ]) {
       // The icons are left out here; the next test checks them.
       // An email may break only at the @ (<wbr>).
@@ -872,7 +872,7 @@ describe("summary email additions", () => {
     const page = await (await getPage(new URL(url!))).text();
     // Each field with its muted icon where one reads at a glance; "Label" has none and is indented.
     expect(page).toContain(
-      `<dt>${svgIcon("contact", 16, "dico")}Name</dt><dd>Pat Only</dd><dt>${svgIcon("phone", 16, "dico")}Phone</dt><dd>(555) 555-0166</dd><dt class="noi">Label</dt><dd>N8 Builds</dd>`,
+      `<dt>${svgIcon("contact", 16, "dico")}Name</dt><dd>Pat Only</dd><dt>${svgIcon("phone", 16, "dico")}Phone</dt><dd>(555) 555-0166</dd><dt class="noi">Label</dt><dd>My line</dd>`,
     );
     await postPage(new URL(url!));
     expect(google.createdContacts[0]).not.toHaveProperty("organizations");

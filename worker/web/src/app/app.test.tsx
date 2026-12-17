@@ -54,7 +54,7 @@ describe("the Hub", () => {
     expect(within(detail).getByText("$85 to $95 an hour")).toBeInTheDocument();
     // The whole conversation, from the greeting to the goodbye, with the caller by first name.
     expect(within(detail).getAllByText(/Hi Hazel, this is Priya Sample/).length).toBe(1);
-    expect(within(detail).getByText(/Thanks, Priya\. I'll make sure Nathan gets your message\. Goodbye\./)).toBeInTheDocument();
+    expect(within(detail).getByText(/Thanks, Priya\. I'll make sure Alex gets your message\. Goodbye\./)).toBeInTheDocument();
     expect(detail.querySelectorAll(".transcript .bubble").length).toBeGreaterThanOrEqual(25);
     expect(within(detail).getAllByText("Priya", { exact: false, selector: ".meta" }).length).toBeGreaterThan(0);
     expect(within(detail).getByLabelText("How the call went")).toHaveTextContent(/Rang.*Hazel/);

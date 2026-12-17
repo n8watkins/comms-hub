@@ -30,7 +30,11 @@ import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 export type RingMode = "off" | "app" | "app_then_cell" | "cell";
 
 /** What the owner hears on his cell before the call is put through. */
-export const CELL_PROMPT = "Call for Nathan Watkins. Press 1 to accept.";
+/** What the owner hears on the cell before the call is put through; OWNER_NAME is optional. */
+export function cellPrompt(ownerName: string | undefined): string {
+  const name = (ownerName ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  return name ? `Call for ${name}. Press 1 to accept.` : "Incoming call. Press 1 to accept.";
+}
 export const DEFAULT_RING_APP_SECS = 15;
 export const DEFAULT_RING_CELL_SECS = 20;
 /** Bounds for each ring time. Telnyx accepts 5 to 600 seconds; the upper bound keeps the caller's wait short. */
@@ -55,11 +59,13 @@ export interface RingConfig {
   /** `caller`: show the caller's number on the cell. `line`: show the professional number. */
   cellCallerId: "caller" | "line";
   promptVoice: string;
+  /** OWNER_NAME: the name spoken on the cell before the call is put through (may be empty). */
+  ownerName: string;
 }
 
 /** The plain vars and the two optional secrets (declared in optional-secrets.d.ts, so they may be absent). */
 export type RingEnv = Partial<
-  Pick<Env, "RING_MODE" | "RING_APP_SECS" | "RING_CELL_SECS" | "QUIET_START" | "QUIET_END" | "DND" | "CELL_CALLER_ID" | "RING_PROMPT_VOICE" | "APP_SIP_URI" | "OWNER_CELL">
+  Pick<Env, "RING_MODE" | "RING_APP_SECS" | "RING_CELL_SECS" | "QUIET_START" | "QUIET_END" | "DND" | "CELL_CALLER_ID" | "RING_PROMPT_VOICE" | "APP_SIP_URI" | "OWNER_CELL" | "OWNER_NAME">
 >;
 
 type Log = (event: string, data?: Record<string, unknown>) => void;
@@ -108,6 +114,7 @@ export function readRingConfig(env: RingEnv, log: Log): RingConfig {
     dnd: (env.DND ?? "").trim().toLowerCase() === "on",
     cellCallerId: rawCallerId === "line" ? "line" : "caller",
     promptVoice: (env.RING_PROMPT_VOICE ?? "").trim(),
+    ownerName: (env.OWNER_NAME ?? "").trim(),
   };
 }
 
@@ -476,7 +483,7 @@ async function onLegAnswered(deps: RingDeps, legControlId: string, state: LegSta
       legControlId,
       "gather_using_speak",
       {
-        payload: CELL_PROMPT,
+        payload: cellPrompt(deps.config.ownerName),
         payload_type: "text",
         voice: deps.config.promptVoice || deps.defaultVoice,
         minimum_digits: 1,

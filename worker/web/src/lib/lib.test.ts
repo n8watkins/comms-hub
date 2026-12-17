@@ -119,18 +119,18 @@ describe("router", () => {
     expect(p("/settings/google").view).toEqual({ name: "settings", section: "google" });
     expect(p("/settings/nope").view).toEqual({ name: "notFound" });
     expect(p("/settings/lines").view).toEqual({ name: "settings", section: "lines" });
-    expect(p("/", "line=techforpros").view).toEqual({ name: "calls", filter: "all", line: "techforpros" });
-    expect(p("/", "filter=missed&line=techforpros").view).toEqual({ name: "calls", filter: "missed", line: "techforpros" });
+    expect(p("/", "line=second").view).toEqual({ name: "calls", filter: "all", line: "second" });
+    expect(p("/", "filter=missed&line=second").view).toEqual({ name: "calls", filter: "missed", line: "second" });
     expect(p("/", "line=Not%20A%20Line").view).toEqual({ name: "calls", filter: "all" });
   });
 
   it("reads and writes a line in the preview's hash names", () => {
-    expect(parseHashName("#calls-line-techforpros")).toEqual({ name: "calls", filter: "all", line: "techforpros" });
-    expect(parseHashName("#calls-missed-line-techforpros")).toEqual({ name: "calls", filter: "missed", line: "techforpros" });
+    expect(parseHashName("#calls-line-second")).toEqual({ name: "calls", filter: "all", line: "second" });
+    expect(parseHashName("#calls-missed-line-second")).toEqual({ name: "calls", filter: "missed", line: "second" });
     expect(parseHashName("#calls-missed")).toEqual({ name: "calls", filter: "missed" });
-    expect(parseHashName("#calls-bogus-line-techforpros")).toEqual({ name: "notFound" });
-    expect(hashNameFor({ name: "calls", filter: "missed", line: "techforpros" })).toBe("#calls-missed-line-techforpros");
-    expect(hashNameFor({ name: "calls", filter: "all", line: "techforpros" })).toBe("#calls-line-techforpros");
+    expect(parseHashName("#calls-bogus-line-second")).toEqual({ name: "notFound" });
+    expect(hashNameFor({ name: "calls", filter: "missed", line: "second" })).toBe("#calls-missed-line-second");
+    expect(hashNameFor({ name: "calls", filter: "all", line: "second" })).toBe("#calls-line-second");
     expect(hashNameFor({ name: "calls", filter: "all" })).toBe("#calls");
   });
 
@@ -142,7 +142,7 @@ describe("router", () => {
   it("writes URLs that read back the same", () => {
     for (const view of [
       { name: "calls", filter: "missed" },
-      { name: "calls", filter: "flagged", line: "techforpros" },
+      { name: "calls", filter: "flagged", line: "second" },
       { name: "call", id: "abc" },
       { name: "blocked", list: "blocked" },
       { name: "blocked", list: "voicemail" },

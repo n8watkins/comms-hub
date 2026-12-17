@@ -172,13 +172,30 @@ jobs:
       # Variant-agnostic tasks, so the same command works with or without product flavors.
       - run: ./gradlew --no-daemon test lint assembleDebug
 
+  # Runs on every pull request: nothing that belongs to one person (a real Cloudflare id or address, a real
+  # phone number or email, a home-folder path, a file that must stay local) may be committed, and the scripts
+  # that fill the receptionist's files from settings must keep working.
+  hygiene:
+    name: Open-source hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: node scripts/check-open-source-safe.mjs
+      - run: node --test scripts/lib/assistant-template.test.mjs
+
   # The single check to require in branch protection. It always runs, and it fails when a
   # job failed or was cancelled, while a job skipped because its area did not change counts
   # as fine. A required check that is itself skipped would stay pending forever.
   gate:
     name: CI gate
     if: always()
-    needs: [changes, worker, hub-web, failover, hub, android]
+    needs: [changes, worker, hub-web, failover, hub, android, hygiene]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

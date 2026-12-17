@@ -76,7 +76,7 @@ export async function handleGoogleRoute(
     if (action === "confirm" || action === "decline") return await handleBookingLink(request, bookingDeps(env, google, log), action, id);
     const labels = readContactSettings(env);
     const labelFor = labelResolver(await loadLines(env.DB, log), labels);
-    return await handleContactLink(request, { db: env.DB, google, labelName: labels.labelN8Builds, labelFor, log }, action, id);
+    return await handleContactLink(request, { db: env.DB, google, labelName: labels.labelDefault || "Comms Hub", labelFor, log }, action, id);
   } catch (error) {
     log("google_link_error", { action, message: String(error) });
     return simplePage(500, "Something went wrong", "Nothing was confirmed. Try the link again in a minute.");

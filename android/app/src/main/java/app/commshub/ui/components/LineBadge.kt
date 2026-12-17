@@ -3,6 +3,7 @@ package app.commshub.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,21 +48,51 @@ fun lineDescription(line: LineInfo): String = line.numberLast4
 fun shownLineDescription(line: LineInfo?): String? =
     line?.takeIf { LineVisibility.show(it, LocalLines.current) }?.let { lineDescription(it) }
 
-/** The line's tile, drawn at [size]. A line without a tile of its own draws nothing: its name is shown instead. */
+/**
+ * The line's tile, drawn at [size]: its icon, or for a line without one the first letter of its name on a plain tile.
+ * The top-bar control (28 dp) and the cards (24 dp) draw the same tile, only the size differs.
+ */
 @Composable
 fun LineTile(line: LineInfo, modifier: Modifier = Modifier, size: Dp = 20.dp) {
-    val icon = line.icon ?: return
-    Image(
-        painter = painterResource(lineIconRes(icon)),
-        contentDescription = null,
-        modifier = modifier.size(size).clip(RoundedCornerShape(size / 5)),
-    )
+    val shape = RoundedCornerShape(size / 5)
+    val icon = line.icon
+    if (icon != null) {
+        Image(
+            painter = painterResource(lineIconRes(icon)),
+            contentDescription = null,
+            modifier = modifier.size(size).clip(shape),
+        )
+    } else {
+        Box(
+            modifier = modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = line.name.trim().firstOrNull()?.uppercaseChar()?.toString().orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
 }
 
 /**
- * A line's small icon with the last four digits of its number, for a call, a message or a meeting. Draws nothing
- * unless the app knows of two or more lines and the item has one ([LineVisibility.show]). A line with no tile shows
- * its name in a quiet chip instead.
+ * The line's tile alone, 24 dp, for the end of the name row on a card (calls, messages, meetings). Draws nothing unless
+ * the app knows of two or more lines and the item has one ([LineVisibility.show]). The card's spoken text names the line.
+ */
+@Composable
+fun LineMark(line: LineInfo?, modifier: Modifier = Modifier) {
+    if (line == null || !LineVisibility.show(line, LocalLines.current)) return
+    LineTile(line, modifier = modifier, size = CARD_TILE_SIZE)
+}
+
+/** The line tile's size on a card; the top-bar control draws the same tile at [TOP_BAR_TILE_SIZE]. */
+val CARD_TILE_SIZE = 24.dp
+
+/**
+ * The full label of a line: its tile, name and the last four digits of its number. The call detail screen has the
+ * room for it; lists use [LineMark] instead. Draws nothing unless the app knows of two or more lines and the item has
+ * one ([LineVisibility.show]).
  */
 @Composable
 fun LineBadge(line: LineInfo?, modifier: Modifier = Modifier) {
@@ -69,28 +100,15 @@ fun LineBadge(line: LineInfo?, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (line.icon != null) {
-            LineTile(line)
-            Text(
-                text = line.numberLast4 ?: line.name,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        } else {
-            Text(
-                text = listOfNotNull(line.name, line.numberLast4).joinToString(" "),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                    .padding(horizontal = 6.dp, vertical = 1.dp),
-            )
-        }
+        LineTile(line, size = CARD_TILE_SIZE)
+        Text(
+            text = listOfNotNull(line.name, line.numberLast4).joinToString(" "),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

@@ -13,7 +13,6 @@ import app.commshub.call.CallSession
 import app.commshub.data.AudioStatus
 import app.commshub.data.CallItem
 import app.commshub.data.CallKind
-import app.commshub.data.FromLine
 import app.commshub.data.LineIconSet
 import app.commshub.data.LineInfo
 import app.commshub.ui.call.CallScreen
@@ -22,7 +21,6 @@ import app.commshub.ui.dialer.LocalStartCall
 import app.commshub.ui.history.CallListScreen
 import app.commshub.ui.history.CallListState
 import app.commshub.ui.history.ListLoad
-import app.commshub.ui.keypad.KeypadScreen
 import app.commshub.ui.shell.MainTab
 import app.commshub.ui.shell.TabChrome
 import app.commshub.ui.theme.CommsHubTheme
@@ -37,7 +35,8 @@ import java.time.temporal.ChronoUnit
 
 /**
  * The business lines on screen, with obviously fake data: the call list with both lines, the ring screen for each
- * line, the dial pad's "From" picker, and the same list and dial pad with one line (nothing line-related is drawn).
+ * line, and the same list with one line (nothing line-related is drawn). The dial pad's line control and the filter are
+ * in [LineSwitcherScreenshotTest].
  * PNGs land under `app/build/screenshots`; nothing is compared.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -130,26 +129,4 @@ class LinesScreenshotTest {
     @Test fun ringOnSecondLight() = shot("lines-ring-second-light", dark = false) { Ring(ringing("second")) }
 
     @Test fun ringWithOneLineShowsNoLine() = shot("lines-ring-one-line", lines = listOf(main)) { Ring(ringing("main")) }
-
-    @Composable
-    private fun Keypad(lines: List<LineInfo>, picked: String? = null) {
-        KeypadScreen(
-            chrome = chrome(MainTab.KEYPAD),
-            callerIdNumber = "+15555550100",
-            dialed = "5555550123",
-            onDialedChange = {},
-            onCall = {},
-            lines = lines,
-            fromLine = FromLine.selected(lines, picked),
-            onPickLine = {},
-        )
-    }
-
-    @Test fun fromPickerDefault() = shot("lines-from-picker-default") { Keypad(both) }
-
-    @Test fun fromPickerOtherLine() = shot("lines-from-picker-second") { Keypad(both, picked = "second") }
-
-    @Test fun fromPickerLight() = shot("lines-from-picker-light", dark = false) { Keypad(both, picked = "second") }
-
-    @Test fun keypadWithOneLineHasNoPicker() = shot("lines-keypad-one-line", lines = listOf(main)) { Keypad(listOf(main)) }
 }

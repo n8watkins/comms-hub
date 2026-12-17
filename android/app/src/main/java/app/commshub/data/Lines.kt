@@ -156,3 +156,21 @@ class HttpRingingApi(baseUrl: String, isOnline: () -> Boolean) : RingingApi {
 
     private class Optional(val value: String?)
 }
+
+/**
+ * Narrowing a list to one line (the filter button on Calls and Messages). Client-side, on each item's own `line`:
+ * the server sends no other way to ask. Pure, so it is unit tested.
+ */
+object LineFilter {
+    /**
+     * The line id the filter really applies: [picked] while it is still one of the account's lines and the account has
+     * two or more, else null, which is "All lines". A remembered line that has gone therefore shows everything again.
+     */
+    fun effective(known: List<LineInfo>, picked: String?): String? =
+        picked?.takeIf { id -> LineVisibility.hasChoice(known) && known.any { it.id == id } }
+
+    /** True when an item on [line] belongs in the list narrowed to [effectiveId] (null shows everything). */
+    fun matches(line: LineInfo?, effectiveId: String?): Boolean = effectiveId == null || line?.id == effectiveId
+
+    fun matches(item: CallItem, effectiveId: String?): Boolean = matches(item.line, effectiveId)
+}

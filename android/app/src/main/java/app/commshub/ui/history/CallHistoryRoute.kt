@@ -27,6 +27,7 @@ import app.commshub.R
 import app.commshub.BuildConfig
 import app.commshub.data.AudioStatus
 import app.commshub.data.CallAudio
+import app.commshub.data.LineFilter
 import app.commshub.hub.HubError
 import app.commshub.ui.block.BlockButton
 import app.commshub.ui.block.BlockController
@@ -59,6 +60,8 @@ fun CallHistoryRoute(
     listState: LazyListState,
     header: @Composable () -> Unit,
     onCallBack: ((String) -> Unit)?,
+    /** The line id the list is narrowed to, or null for all lines (the top bar's filter). */
+    lineFilter: String? = null,
 ) {
     var filter by rememberSaveable { mutableStateOf(CallFilter.ALL) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -86,7 +89,8 @@ fun CallHistoryRoute(
                 ContactSearchEntry(onClick = { showContacts = true })
                 CallFilterChips(filter = filter, onChange = { filter = it })
             },
-            show = filter::matches,
+            show = { filter.matches(it) && LineFilter.matches(it, lineFilter) },
+            filteredEmpty = if (lineFilter != null) R.string.filter_empty_line_calls else R.string.filter_empty_missed,
             onRefresh = loader::refresh,
             onLoadMore = loader::loadMore,
             onOpen = { openId = it.id },

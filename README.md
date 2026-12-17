@@ -5,13 +5,11 @@ A dedicated Telnyx number takes calls.
 A Cloudflare Worker screens each one, then sends it to an AI receptionist, to voicemail, or rejects it.
 Every call is stored in a database the owner controls, and a summary email arrives within seconds of hanging up.
 It is open source, and meant to be run by anyone on their own Telnyx account: see "Run it on your own Telnyx account" below.
-It was built for N8 Builds first, then a second business line (TechForPros), with personal communication kept separate.
-Those names appear in some wording and defaults as examples, and are all yours to change.
+It handles a business line, or several, with personal communication kept separate.
+The examples in this repository (a plumbing company, "Riverbend Plumbing") are made up.
 
 The repository holds no one's phone numbers, addresses, ids or keys.
 Everything specific to one person comes from your own configuration: a gitignored `wrangler.local.jsonc`, a gitignored `.env`, and secrets on the Worker.
-
-Maintainer contact: contact@n8builds.dev
 
 ## What works today
 
@@ -58,7 +56,7 @@ Texting is built and switched off (`TEXTING` is `off`); leave it off unless you 
 ### 1. Get the code and make your own configuration
 
 ```sh
-git clone https://github.com/n8watkins/comms-hub.git
+git clone <the address of this repository or your fork> comms-hub
 cd comms-hub
 cp .env.example .env                                  # your settings and secrets, gitignored
 cp worker/wrangler.jsonc worker/wrangler.local.jsonc  # your ids and addresses, gitignored
@@ -110,8 +108,8 @@ Leave `ASSISTANT_ID` empty for now.
 ### 4. Create the receptionist and deploy
 
 ```sh
-node --env-file=.env scripts/telnyx-assistant-sync.mjs n8builds --dry-run   # prints what would be sent, sends nothing
-node --env-file=.env scripts/telnyx-assistant-sync.mjs n8builds             # creates the assistant on Telnyx and prints its id
+node --env-file=.env scripts/telnyx-assistant-sync.mjs --dry-run   # prints what would be sent, sends nothing
+node --env-file=.env scripts/telnyx-assistant-sync.mjs             # creates the assistant on Telnyx and prints its id
 ```
 
 Put the printed id in `.env` as `ASSISTANT_ID`, then:
@@ -125,7 +123,8 @@ node --env-file=.env scripts/telnyx-setup-routing.mjs https://comms-hub-calls.<y
 
 The deploy script prints only the names of the secrets it sends, never the values, and the values pass through memory rather than a file.
 The routing script reads everything back and exits with an error unless every line says `OK`.
-It also names a few Telnyx resources "N8 Builds ..."; those names are only labels in your Telnyx portal, and the scripts find them again by name, so leave them as they are.
+It also creates a few Telnyx resources named "Comms Hub Calls", "Comms Hub Receptionist" and so on.
+Set `RESOURCE_PREFIX` in `.env` to use another prefix, before the first run, and keep it the same afterward: the scripts find the resources again by name.
 
 ### 5. Check it
 
@@ -133,14 +132,15 @@ It also names a few Telnyx resources "N8 Builds ..."; those names are only label
 - The same request to `/health/deep` with `Authorization: Bearer <your HEALTH_TOKEN>` answers `{"ok":true,...}`.
 - Call your number.
   The receptionist answers, takes a message, and a summary email arrives within seconds of hanging up.
-- To name the line in your own words and give it your number, run `node --env-file=.env scripts/line-set.mjs n8builds --name "Your Business" --number <your number in E.164> --dry-run`, then again without `--dry-run`.
+- To name the line in your own words and give it your number, first run `node scripts/line-set.mjs --list` to see the default line's id (the database starts with one default line).
+  Then run `node --env-file=.env scripts/line-set.mjs <that id> --name "Your Business" --number <your number in E.164> --dry-run`, and again without `--dry-run`.
 
 ### What stays yours
 
-- The Hub web app shows the maintainer's mark and name ("n8builds.dev") in its header and emails by default.
-  Rename the line with `line-set.mjs` as above; replacing the mark itself means editing `worker/web/src/ui/Brand.tsx` and the icon files.
-- The second business line (`techforpros`, with `assistant/receptionist-instructions-techforpros.md`) is an example of a second line, with the maintainer's business facts.
-  Ignore it, or copy it as a pattern for your own (see "Lines" in `worker/README.md`).
+- The Hub web app and the emails show the name "Comms Hub" and a generic tile.
+  Your line's own name comes from `line-set.mjs` as above; replacing the mark itself means editing `worker/web/src/ui/Brand.tsx` and the icon set in `worker/src/lines.ts`.
+- `assistant/examples/` is an example receptionist for a business, with made-up facts.
+  Copy it to `assistant/local/` (gitignored), edit it, and sync it with `--dir assistant/local`; or use it as a pattern for a second line (see "Lines" in `worker/README.md`).
 - Secrets belong on the Worker and in your environment, never in a file you commit.
   `.env`, `wrangler.local.jsonc`, `google-services.json`, signing keys, recordings and database dumps are gitignored.
 
@@ -229,10 +229,10 @@ flowchart TD
 | Identity | Scope | Line |
 |---|---|---|
 | Personal | Friends, family, private relationships | Existing personal line, outside this repo |
-| N8 Builds | Public professional identity, networking, recruiters, developers | Dedicated Telnyx number |
-| TechForPros | Clients, leads, vendors, partners | Dedicated Telnyx number, a second line in the same app |
+| Business line | Public professional identity, clients, leads, recruiters | Dedicated Telnyx number |
+| Second business line (optional) | A separate business or role | Dedicated Telnyx number, a second line in the same app |
 
-N8 Builds and TechForPros are two lines of one account: one app, one Worker, one call history, each call marked with its line's icon.
+Two business lines are two lines of one account: one app, one Worker, one call history, each call marked with its line's icon.
 Each line has its own receptionist, ring hours, meeting settings, booking calendar, summary address and outgoing caller id; the block list, spending limit, contacts and devices are shared.
 See "Lines" in `worker/README.md`.
 
@@ -259,7 +259,7 @@ Check the Telnyx portal for real spending.
 3. Ring the app first, with the owner's cell as the backup before the AI.
 4. Contacts lookup, so the receptionist and the call page know who is calling.
 5. Calendar booking of Google Meet appointments, with rules enforced in the backend.
-6. A second number, for TechForPros.
+6. A second number, for a second business line.
 7. A listening comparison of voice models, to decide whether the receptionist should move to a raw voice model behind the same handoff point.
 
 ## Deliberately not being built
@@ -298,7 +298,7 @@ Check the Telnyx portal for real spending.
 - [ ] Block list, spending limit and failover verified with real calls after deploy.
 - [ ] Voicemail and summary emails, and the call page, verified with real calls after deploy.
 - [ ] Incoming calls ring the phone app while locked, after long inactivity and across Wi-Fi and cellular changes.
-- [ ] Caller ID shows N8 Builds, never a personal number.
+- [ ] Caller ID shows your business name, never a personal number.
 - [ ] Missed, declined, busy and after-hours calls reach the right fallback.
 - [ ] The receptionist can book an authorized Google Meet appointment.
 - [ ] Recording and transcription honor the consent policy.

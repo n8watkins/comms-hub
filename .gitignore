@@ -9,6 +9,9 @@
 
 # Your own Cloudflare ids and addresses (copy wrangler.jsonc to wrangler.local.jsonc and edit it).
 wrangler.local.jsonc
+
+# Your own receptionist text (a copy of assistant/examples/ with your business facts).
+assistant/local/
 **/wrangler.local.jsonc
 
 # Wrangler's local state (a copy of the database, logs).

@@ -1,6 +1,7 @@
 // Fails when the repository holds something that belongs to one person: a real Cloudflare id or address, a
-// phone number outside the reserved test ranges, an email address that is not an example, a home-folder path, or a
-// file that must stay local (settings, keys, recordings).
+// phone number outside the reserved test ranges, an email address that is not an example, a home-folder path, a
+// file that must stay local (settings, keys, recordings), or the name of a brand or person the project is not
+// about (it is just "Comms Hub": brand names, owner names and business facts come from configuration).
 //
 //   node scripts/check-open-source-safe.mjs
 //
@@ -55,11 +56,30 @@ const SKIP = [/package-lock\.json$/, /\.(png|webp|jpg|jpeg|gif|ico|woff2?|ttf|ja
 // Numbers that are documented as fictional: the 555-01xx block, and the examples the phone libraries use.
 const FAKE_E164_PREFIXES = ["+12129760", "+1234567", "+33123", "+442071", "+442079", "+447700900", "+49151", "+49301", "+1900", "+1800", "+1888"];
 const EMAIL_DOMAIN_OK = /(^|\.)(example\.(com|org|net|test|dev)|example|test|invalid|localhost|sip\.telnyx\.com|team\.cloudflareaccess\.com|users\.noreply\.github\.com)$/i;
-// Addresses that are the maintainer's own public ones, kept on purpose.
-const PUBLIC_EMAILS = new Set(["contact@n8builds.dev"]);
+
+// Names that must not appear anywhere in the repository (case-insensitive), with the three places that may.
+const BRAND = [
+  [/n8\s*builds/i, "a brand name"],
+  [/tech\s*for\s*pros/i, "a brand name"],
+  [/\bn8watkins\b/i, "a personal handle"],
+  [/\bnathan\b/i, "a personal name"],
+  [/\bwatkins\b/i, "a personal name"],
+];
+const BRAND_ALLOWED = new Set([
+  "LICENSE", // the copyright holder, as MIT asks
+  "worker/migrations/0024_lines.sql", // applied on the first deployment, so it cannot change: it seeds the first default line
+  "worker/test/migrations.test.ts", // checks that seed
+]);
+
+for (const file of tracked) {
+  if (!BRAND_ALLOWED.has(file)) {
+    for (const [re, what] of BRAND) if (re.test(file)) problem(file, 0, `${what} in the file name`);
+  }
+}
 
 for (const file of tracked) {
   if (SKIP.some((re) => re.test(file))) continue;
+  const brandAllowed = BRAND_ALLOWED.has(file);
   let text;
   try {
     text = readFileSync(`${root}${file}`, "utf8");
@@ -70,6 +90,12 @@ for (const file of tracked) {
   const lines = text.split("\n");
   lines.forEach((line, index) => {
     const at = index + 1;
+    if (!brandAllowed) {
+      for (const [re, what] of BRAND) {
+        const m = re.exec(line);
+        if (m) problem(file, at, `${what} (${m[0]}); the project is brand-agnostic, so this belongs in your own configuration`);
+      }
+    }
     for (const m of line.matchAll(/\b[a-z0-9-]+\.([a-z0-9-]+)\.workers\.dev\b/gi)) {
       if (!/^(your-subdomain|example|subdomain)$/i.test(m[1])) problem(file, at, `a real workers.dev address (${m[0].replace(/^[^.]+\./, "*.")})`);
     }
@@ -79,7 +105,6 @@ for (const file of tracked) {
       problem(file, at, `a phone number that is not in a reserved test range (${m[0].slice(0, 5)}...${m[0].slice(-2)})`);
     }
     for (const m of line.matchAll(/[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g)) {
-      if (PUBLIC_EMAILS.has(m[0].toLowerCase())) continue;
       if (EMAIL_DOMAIN_OK.test(m[1])) continue;
       problem(file, at, `an email address on a real domain (@${m[1]})`);
     }
@@ -92,4 +117,4 @@ if (problems.length > 0) {
   for (const p of problems) console.error(`  ${p}`);
   process.exit(1);
 }
-console.log(`Checked ${tracked.length} tracked files: no personal ids, addresses, numbers or paths found.`);
+console.log(`Checked ${tracked.length} tracked files: no personal ids, addresses, numbers, paths or brand names found.`);

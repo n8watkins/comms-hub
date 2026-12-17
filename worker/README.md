@@ -82,7 +82,7 @@ The link is signed over `lists`, `owner` and the expiry, so no other signature i
 Caller ID can be faked, so the carrier's STIR/SHAKEN verdict is the owner's only outside signal that a number is real.
 Telnyx's Call Control webhook schema documents two fields on `call.initiated`: `shaken_stir_attestation` ("SHAKEN/STIR attestation level", for example `A`) and `shaken_stir_validated` ("Whether attestation was successfully validated or not").
 Telnyx sends them only when the Call Control application has inbound `shaken_stir_enabled` ("When enabled Telnyx will include Shaken/Stir data in the Webhook for new inbound calls", default `false`).
-`scripts/telnyx-setup-routing.mjs` turns it on for "N8 Builds Calls" (`inbound.shaken_stir_enabled: true`, sending the other inbound settings back unchanged) and reads it back.
+`scripts/telnyx-setup-routing.mjs` turns it on for "<prefix> Calls" (`inbound.shaken_stir_enabled: true`, sending the other inbound settings back unchanged) and reads it back.
 
 The Worker stores the first values it sees in `calls.caller_attestation` (`A`, `B` or `C`, upper-cased; anything else is dropped) and `caller_attestation_validated` (1, 0 or empty), on every route including blocked calls.
 Emails, the call page and the plain text show it beside the number the call came from, in plain words:
@@ -268,7 +268,7 @@ It is switched off by default (`RING_MODE` `off`), and then every call goes to t
    The caller's own number stays the caller id, and the ring screen shows the caller's name when one is known (see "The caller's name on the app" below).
    When the app answers, the Worker bridges the app's leg to the caller.
 4. Cell step: the Worker dials `OWNER_CELL` for `RING_CELL_SECS` seconds.
-   When the cell answers, it hears "Call for Nathan Watkins. Press 1 to accept." (`gather_using_speak`, one digit, a five second wait, played at most twice).
+   When the cell answers, it hears "Call for <OWNER_NAME>. Press 1 to accept." ("Incoming call. Press 1 to accept." when `OWNER_NAME` is empty) (`gather_using_speak`, one digit, a five second wait, played at most twice).
    Only a 1 bridges the call.
    Any other key, no key, or a voicemail greeting (which cannot press 1) hangs the cell leg up.
 5. When nobody accepts, the caller is answered with the assistant attached, exactly as without this feature, including the voicemail fallback.
@@ -396,11 +396,11 @@ The outbound voice profile has a Telnyx-enforced daily spending cap of 5 USD (se
 
 `scripts/telnyx-setup-calling.mjs` (run once, after reading it, in the deploy order below) is idempotent and reads everything back; every line must say `OK`.
 
-1. An outbound voice profile, "N8 Builds Outbound": US only, enabled, with the daily spending cap.
-2. That profile attached to the Call Control application "N8 Builds Calls".
-3. A credential SIP connection for the app, "N8 Builds App", with the same profile and `sip_uri_calling_preference` `internal`.
+1. An outbound voice profile, "<prefix> Outbound": US only, enabled, with the daily spending cap.
+2. That profile attached to the Call Control application "<prefix> Calls".
+3. A credential SIP connection for the app, "<prefix> App", with the same profile and `sip_uri_calling_preference` `internal`.
    Its own user name and password are required by the API but unused; the script makes random ones and never prints them.
-4. A telephony credential, "N8 Builds Phone App", on that connection.
+4. A telephony credential, "<prefix> Phone App", on that connection.
    The script prints its SIP username and the matching `APP_SIP_URI`, never its password.
    `pass-env run -- node scripts/telnyx-setup-calling.mjs password | pass-env set comms-hub/APP_SIP_PASSWORD` stores the password for the phone app without showing it.
 5. With `--android-push-credential <id>`: the Android push credential attached to the connection.
@@ -412,7 +412,7 @@ Every such call goes through this Worker, which decides whether it may be placed
 
 ### What happens on a call
 
-1. The app places the call to the credential connection "N8 Builds App".
+1. The app places the call to the credential connection "<prefix> App".
    With `call_parking_enabled` on, Telnyx does not route it: it parks it and sends `call.initiated` (direction `outgoing`, state `parked`) to the connection's webhook, `/telnyx/outbound`.
    Telnyx's outbound-dialer guide describes this flow: a parked app call, a Dial to the phone network from the backend, then a bridge on answer.
 2. The Worker checks the number (`classifyDestination`, below) and stores the call (`direction` `outgoing`, `from` the business number, `to` the number in E.164).
@@ -472,7 +472,7 @@ Canada is not on those pages; check the Telnyx portal's rate sheet before relyin
 1. Deploy the Worker with `/telnyx/outbound` first.
    Once parking is on, an outgoing call waits for the Worker, so turning it on before the deploy makes every outgoing call from the app fail (incoming calls are not affected).
 2. `pass-env run -- node scripts/telnyx-app-outbound.mjs` and read the "To change" line.
-3. `pass-env run -- node scripts/telnyx-app-outbound.mjs apply https://<the Worker's workers.dev address>` sets, on "N8 Builds App": `call_parking_enabled` on, `ani_override` the business number with type `always`, `webhook_event_url` `<worker>/telnyx/outbound` with API version 2; and on "N8 Builds Outbound": destinations US and CA, `max_destination_rate` 0.05 USD.
+3. `pass-env run -- node scripts/telnyx-app-outbound.mjs apply https://<the Worker's workers.dev address>` sets, on "<prefix> App": `call_parking_enabled` on, `ani_override` the business number with type `always`, `webhook_event_url` `<worker>/telnyx/outbound` with API version 2; and on "<prefix> Outbound": destinations US and CA, `max_destination_rate` 0.05 USD.
    It reads everything back and fails if any other outbound setting of the connection moved.
 4. To undo, turn "Park outbound calls" off in the portal; the app then places calls directly through the connection again, still with the business number as caller id, but without the Worker's checks or history.
 
@@ -544,7 +544,7 @@ Caller ID can be faked and an AI can be talked around, so the limits live in the
 - `find_times`: at most `FIND_TIMES_MAX_PER_CALL` lookups per call, only up to `MEETING_HORIZON_DAYS` ahead, never more than three slots, and nothing about why a time is missing.
 - `hold_time`: only a time that `find_times` returned in the same call and for the same kind, at most `HOLD_MAX_PER_CALL` per call, `HOLD_MAX_PER_NUMBER` pending per caller number and `HOLD_MAX_PENDING` pending in total.
   The two pending limits are checked inside the one SQL statement that inserts the booking, so two calls at the same moment cannot both slip under them.
-- A limit is answered with words ("I can't hold another time on this call, but I'll pass your preference to Nathan.") and HTTP 200, not an error.
+- A limit is answered with words ("I can't hold another time on this call, but I'll pass your preference to <OWNER_FIRST_NAME>.") and HTTP 200, not an error.
 - The guest's email: a known contact's is the one on file, read on the Worker and never returned or spoken.
   A caller with none on file spells one out; it is stored, and Google sends nothing to it until the owner confirms.
 - Interviews are never held.
@@ -572,7 +572,7 @@ They are step 11 of the deploy order below.
 11. Open that link on your phone, sign in with your Google account and allow everything.
     The page that follows shows the refresh token once, with a Copy button.
 12. On the computer run `pass-env set comms-hub/GOOGLE_REFRESH_TOKEN` and paste it, uncomment its line in `../.env.pass`, then `cd worker && pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN`.
-13. In Google Contacts make the three labels if they do not exist: Personal, N8 Builds, TechForPros (the names are the `LABEL_` vars).
+13. In Google Contacts make the three labels if they do not exist: Personal, plus one per line you want contacts labeled (see `LABEL_DEFAULT_LINE` and a line's `contact_label`).
 
 ### Which calendars the receptionist uses
 
@@ -617,7 +617,7 @@ To grant it, the owner does these steps; the Worker never changes its own scopes
 
 ### What the assistant is configured with
 
-`scripts/telnyx-setup-receptionist.mjs` applies all of this to the assistant "N8 Builds Receptionist" from `assistant/receptionist.json` and `assistant/receptionist-instructions.md`, and reads it back (every line must say `OK`).
+`scripts/telnyx-setup-receptionist.mjs` applies all of this to the assistant "<prefix> Receptionist" from `assistant/receptionist.json` and `assistant/receptionist-instructions.md`, and reads it back (every line must say `OK`).
 Run it only on purpose: it changes the live assistant.
 
 - `dynamic_variables_webhook_url`: this Worker's `/telnyx/variables`, with `dynamic_variables_webhook_timeout_ms` set to 2500.
@@ -649,7 +649,7 @@ Money is always dollars and cents ("$0.17", never "17 cents"), in the emails, th
 Emails are table-based HTML with inline styles (`src/emailkit.ts`) and a plain-text alternative, at most 560 px wide, checked at 390 and 320 px.
 Top to bottom:
 
-1. Brand row: the line's icon and its name as an address ("n8builds.dev"), and the local time.
+1. Brand row: the line's icon and its name, and the local time.
 2. "Flagged", when there are flags: a block of its own with the heading first and the flags as pills under it, most serious first (filled for block and care flags, outlined for notes).
    It is red when a flag is block-worthy, violet for crisis and official calls, amber for notes only.
 3. What happened ("Message taken", "Hazel ended the call early", "Caller hung up", "Hit the time limit", "Ended after silence", "No one spoke", "Voicemail: on your voicemail list", "Voicemail: daily spending limit reached", "You answered on your cell", ...), with the length, the estimated cost and how long the owner's phones rang.
@@ -783,22 +783,20 @@ The code is `src/weekly.ts`; the email kit, the call links and the claim are the
 
 The icons are small PNGs served by this Worker under `/brand/` (public, cached for a year); Gmail fetches them through its image proxy.
 
-- The brand in emails is the square tile (navy tile, white n, blue 8), `n8-tile-72.png` drawn at 24 px.
+- The brand in emails is a square tile: the generic Comms Hub tile (a rounded teal square with a white ring and dot), `comms-tile-72.png` drawn at 24 px.
   Gmail's dark mode recolors an email's light backgrounds to dark but never touches images, and it does not reliably honor `prefers-color-scheme`, so one image has to read on white and on Gmail's dark gray.
-  The tile carries its own dark background, so it does; the transparent cyan and navy mark would lose its navy 8 on dark.
-- The pages show the same tile, in light and dark (`n8-tile-*`, 24, 48 and 72 px), so the brand looks the same in an email and on the page it opens; the tile's own navy and its blue edge read on the white card and on the dark one.
-  The transparent mark (`n8-mark-*`) is still served for anything that wants the bare mark on a light background.
-- Tech for Pros' line shows its app icon as a tile (`tfp-tile-*`, 24, 48 and 72 px) in the emails and on the pages: a blue rounded tile of its own, so it reads on white and on Gmail's dark surfaces alike.
+  The tile carries its own background, so it does.
+- The pages show the same tile, in light and dark (`comms-tile-*`, 24, 48 and 72 px), so the brand looks the same in an email and on the page it opens.
+- To brand a line with your own mark, add an entry to `ICON_SETS` and its PNG files (24, 48 and 72 px, base64) to `ICONS` in `src/lines.ts`, then `node scripts/line-set.mjs <line> --icon <set>`.
 - The line icons are drawn once, as SVG, in `src/icons.ts`. The pages show them inline in the text color; the emails show PNG renderings of the same drawings (`src/iconfiles.ts`, `icon-<name>-<color>.png`), because Gmail strips SVG and has no web fonts.
   - Action icons, 18 px drawn (54 px files): Listen (a play symbol), Read transcript (a page), Block (a ring with a slash, red #d23f31), Send to voicemail (the voicemail reels), Unblock (an undo arrow: a check would read as "confirm"), Let Hazel answer (a speech bubble), Call back (a handset), Save contact (a person with a plus, on the email link and the page's button), Add this email (an envelope). Blue #2f7ae5 on outlined buttons and links, white on filled ones.
   - Field icons, 16 px drawn (48 px files), in one muted gray #7d8798: Called from and Phone (a handset), Callback (a handset with an outgoing arrow), Email (an envelope), Company and Hiring company (a building), Role and Job title (a briefcase), Where (a map pin), Good times (a clock), Pay (a dollar sign), the contact match and Name (a person), and the title of a voicemail's "What they said" (a page, as on Read transcript).
   - The carrier's verdict, in the same gray: a shield with a check only for "Number verified by carrier", a plain shield for "Partly verified", and a shield with a slash for "Not verified" and "No verification sent".
   - The handset follows Feather Icons' "phone" (MIT) and the undo arrow Lucide's "undo-2" (ISC); the rest are drawn here. "Type" and "Wants" have none, because any picture there would be a guess; in a table where other labels have icons they are indented so the words line up.
   - The colors are fixed in the files and chosen to keep at least 3:1 on white and on Gmail's dark surfaces, since Gmail's dark mode never recolors images.
-- `n8builds-20.png` and `n8builds-40.png` are the chip icon of the emails sent before this design, kept so those still show it.
 
 With images off, the brand's name and the button labels still say everything.
-A second line (TechForPros) is an entry in `LINES` plus its number in `LINE_BY_NUMBER` in `src/lines.ts`.
+A second line is a row in the `lines` table (see "Lines" below).
 
 ### The call page
 
@@ -1236,7 +1234,7 @@ The app's sign-in adds `native_only`, `rate_limited`, `sign_in_not_configured`, 
 | `GET /api/search?q=&limit=&cursor=` | `{results: [{id, who, when, kind, matched, snippet: {text, start, end}}], nextCursor}`: one search across the calls, newest first, 20 per page by default (1 to 50). `q` is 2 to 100 characters (400 `query_too_short`, `query_too_long` or `bad_query` otherwise), `cursor` is the one `/api/calls` uses. It looks in the contact's name and organization, the name the caller gave, the caller id name, the caller's number (typed in any format, from 3 digits, for a query made only of digits and `+ - ( ) .`), the receptionist's summary (gist, wants, role, next step), the conversation lines (caller and receptionist) and the voicemail's words once they are ready. `matched` is where the first match was, in this order: `name`, `number`, `summary`, `conversation`, `voicemail`. `kind` is `receptionist`, `voicemail`, `answered`, `missed`, `outgoing` or `blocked`. While `TEXTING` is on, texts are searched too: a text hit has `kind` and `matched` both `text`, `id` the text's id and `number` the conversation's number, merged with the calls under the same cursor. `snippet.start` and `snippet.end` are character offsets into `snippet.text` (end exclusive); the text is plain, never HTML. `%` and `_` are plain text. Matching is `LIKE`, so it ignores case for A to Z only. No email address is sent: no email column is read, and an address in a conversation shows as `[email hidden]`. Read-only. |
 | `GET /api/contacts?q=&limit=` | `{contacts: [{id, name, organization, personal, numbers}], total}`: the owner's Google contacts from `contacts_cache`, one entry per person with all their numbers (E.164), sorted by name. `q` matches the name, organization or number (wildcards are plain text); `limit` is 1 to 1000 (default 500), and `total` counts all matches. `id` is the Google resource name without `people/`. The email address is never sent. Read-only; used by the Android app. |
 | `GET /api/contacts/<id>` | `{contact: {id, name, organization, personal, numbers, blockedNumbers, recentCalls: [{id, startedAt, kind, durationSecs}]}}`: `blockedNumbers` are the contact's numbers on the block list now, `recentCalls` the latest 10 calls from any of the numbers. 404 for an unknown id. |
-| `POST /api/contacts` | Body `{name, number, company?}`: saves a new contact to Google Contacts (label from `LABEL_N8BUILDS`) and puts it in `contacts_cache` at once, so the next call list shows the name. The name is required (up to 100 characters, no links), the number must be E.164 exactly (`+15555550100`), the company is optional (up to 100). Answers 201 `{contact: {name, organization, personal}, created: true}`, or 200 with `created: false` and the existing contact when the number already belongs to one (nothing is sent to Google). 400 `bad_name`, `bad_number`, `bad_company` or `bad_body`; 503 `google_not_connected`; 403 `needs_contacts_write` when Google refuses because the stored token has no contacts write permission (nothing is saved); 502 `google_refused` for any other Google refusal. Used by the Android app, "Save as contact". |
+| `POST /api/contacts` | Body `{name, number, company?}`: saves a new contact to Google Contacts (label from the line, see "Lines") and puts it in `contacts_cache` at once, so the next call list shows the name. The name is required (up to 100 characters, no links), the number must be E.164 exactly (`+15555550100`), the company is optional (up to 100). Answers 201 `{contact: {name, organization, personal}, created: true}`, or 200 with `created: false` and the existing contact when the number already belongs to one (nothing is sent to Google). 400 `bad_name`, `bad_number`, `bad_company` or `bad_body`; 503 `google_not_connected`; 403 `needs_contacts_write` when Google refuses because the stored token has no contacts write permission (nothing is saved); 502 `google_refused` for any other Google refusal. Used by the Android app, "Save as contact". |
 | `GET /api/status` | `{status: LineStatus}`. Read-only. `status.dataControls: true` tells the apps the retention, storage and person-delete routes exist. |
 | `GET /api/settings/ringing`, `PUT /api/settings/ringing` | The owner's ringing hours (see "Ringing hours set from the app"). |
 | `GET /api/settings/retention`, `PUT /api/settings/retention` | How long recordings and transcripts are kept: `{retention: {recordings, transcripts, chosen, recommended}}`; the PUT takes `{recordings, transcripts}` (each `30d`, `90d`, `6m`, `1y`, `2y` or `forever`). See "Retention and storage". |
@@ -1336,7 +1334,7 @@ Telnyx documents the endpoint as `POST /v2/telephony_credentials/{id}/token` wit
 The app renews the token 30 minutes before it expires, and when the SDK warns `TOKEN_EXPIRING_SOON` (34001).
 Telnyx's page describes `client.updateToken(newToken)`, but version 2.28.2 does not ship it, so the app reconnects with a fresh token while no call is in progress, and uses `updateToken` only if a later version has it.
 
-Which credential: the telephony credential that the human-first routing lane creates ("N8 Builds Phone App", on the credential connection "N8 Builds App", see `scripts/telnyx-setup-calling.mjs` on `feat/ring-human-first`).
+Which credential: the telephony credential that the human-first routing lane creates ("<prefix> Phone App", on the credential connection "<prefix> App", see `scripts/telnyx-setup-calling.mjs` on `feat/ring-human-first`).
 Its id is the secret `WEBRTC_CREDENTIAL_ID`:
 
 ```sh
@@ -1452,7 +1450,7 @@ The free allowance is shared with the recordings bucket (call audio, kept 90 day
 
 ## Lines
 
-The account can answer more than one business number: today n8builds.dev (the default line) and Tech for Pros, on the same Telnyx account, the same Worker and the same app.
+The account can answer more than one business number: for example a main line (the default line) and a second business, on the same Telnyx account, the same Worker and the same app.
 Each line has its own icon, its own receptionist and settings of its own; everything else is shared.
 The code is `src/lines.ts` (the model and the icons), `src/linesettings.ts` (per-line settings over the shared ones) and `src/api/lines.ts` (the API).
 
@@ -1460,7 +1458,7 @@ The code is `src/lines.ts` (the model and the icons), `src/linesettings.ts` (per
 
 Migration `0024_lines.sql` adds the `lines` table, one row per number, and `line_settings`, one row per line that has settings of its own.
 It also adds `line_id` to `calls`, `bookings` and `contact_suggestions`, and fills it for every row already stored: a call by its number (the number called, or the number called from for an outgoing call), else the default line.
-It creates only the default line, `n8builds`, with no number, so with one line every call, email and API answer is what it was before.
+It creates only the default line (with the id and name of the first deployment, and no number; run `node scripts/line-set.mjs --list` to see it and rename it with `--name`; the id is only a key, nothing reads it), so with one line every call, email and API answer is what it was before.
 A `line_id` that is null (a row written before the column was filled) reads as the default line everywhere.
 `account_id` is reserved for an account that owns lines later; nothing reads it yet.
 
@@ -1477,7 +1475,7 @@ A `line_id` that is null (a row written before the column was filled) reads as t
 A call to a number no line has is the default line's.
 A line other than the default without an assistant takes a message (`no_assistant_configured`), never another line's receptionist.
 Free and busy times are read from the shared busy calendars plus every line's booking calendar, so a meeting on one line blocks that time on the other.
-A contact saved from a call gets `lines.contact_label`, else `LABEL_N8BUILDS` on the default line and `LABEL_TECHFORPROS` on `techforpros`, else the line's name; Google creates the label if it is missing.
+A contact saved from a call gets `lines.contact_label`, else the `LABEL_DEFAULT_LINE` var on the default line, else the line's name; Google creates the label if it is missing.
 
 ### Settings per line
 
@@ -1493,7 +1491,7 @@ The daily list and the weekly summary are one email each: with calls on one line
 ### Owner API
 
 Every call, meeting, search hit and person-history item carries `line: {id, name, numberLast4, icon}`.
-`icon` is `{x1, x2, x3}`, the tile's URLs on this Worker at 24, 48 and 72 px (`/brand/n8-tile-*.png` for N8 Builds, `/brand/tfp-tile-*.png` for Tech for Pros), or null for a line without an icon: show `name` then, in the line's chip colors from `GET /api/lines`.
+`icon` is `{x1, x2, x3}`, the tile's URLs on this Worker at 24, 48 and 72 px (`/brand/comms-tile-*.png`), or null for a line without an icon: show `name` then, in the line's chip colors from `GET /api/lines`.
 Only the last four digits of a number are ever sent.
 
 ```json
@@ -1501,7 +1499,7 @@ Only the last four digits of a number are ever sent.
   "id": "v3:session-0001",
   "from": "+15555550101",
   "kind": "assistant",
-  "line": { "id": "techforpros", "name": "techforpros.com", "numberLast4": "0188", "icon": null }
+  "line": { "id": "second", "name": "Second line", "numberLast4": "0188", "icon": null }
 }
 ```
 
@@ -1543,12 +1541,12 @@ Nothing here runs on its own; every step changes the live account and waits for 
 1. Apply migration 0024 on its own, the same way as 0022 and 0023: `migrations apply` would also apply 0021, which must stay unapplied.
    `npx wrangler d1 execute comms-hub-calls --remote --file migrations/0024_lines.sql`, then record it so a later `migrations apply` skips it: `npx wrangler d1 execute comms-hub-calls --remote --command "INSERT INTO d1_migrations (name) VALUES ('0024_lines.sql')"`.
    Then deploy the Worker; with one line it behaves as before.
-2. Create the line's receptionist: `pass-env run -- node scripts/telnyx-assistant-sync.mjs techforpros` (try `--dry-run` first; it changes no number).
+2. Create the line's receptionist: `pass-env run -- node scripts/telnyx-assistant-sync.mjs --dir assistant/local` (a copy of `assistant/examples/` with your own facts; try `--dry-run` first; it changes no number).
 3. Add the line with its number and that assistant id, and move its past calls onto it:
-   `pass-env run -- node scripts/line-set.mjs techforpros --create --name techforpros.com --number env:<NAME> --assistant-id <id> --backfill --dry-run`, then again without `--dry-run`.
+   `pass-env run -- node scripts/line-set.mjs second --create --name "Second line" --number env:<NAME> --assistant-id <id> --backfill --dry-run`, then again without `--dry-run`.
    `env:<NAME>` reads a value from the environment, so a real number never appears on the command line or in the repository.
 4. Optionally set `--calendar-id` (where its holds go), `--summary-email` (a verified Email Routing destination) and `--contact-label`.
-5. Point the number's Telnyx connection at this Worker's Call Control app (the same one as the default line's number), and add any other Tech for Pros calendar to `GOOGLE_BUSY_CALENDAR_IDS` (a line's booking calendar already counts as busy).
+5. Point the number's Telnyx connection at this Worker's Call Control app (the same one as the default line's number), and add any other calendar of that business to `GOOGLE_BUSY_CALENDAR_IDS` (a line's booking calendar already counts as busy).
 
 `node scripts/line-set.mjs --list` shows each line and what is set on it, never the values.
 
@@ -1637,7 +1635,7 @@ Apply them in order with `npx wrangler d1 migrations apply comms-hub-calls --rem
 | `0020_booking_calendar.sql` | Adds `bookings.calendar_id` (the calendar the booking's event is on; null for bookings made before, which the Worker treats as `primary`). |
 | `0022_assistant_started.sql` | Adds `calls.assistant_started_at` (when the Worker gave the call to the assistant, see "Spending limit") and an index on it. Apply it before deploying the code that uses it: without the column every claim fails, so every caller gets voicemail (`limit_unavailable`) and `/health/deep` reports `migrations` false. |
 | `0023_retention.sql` | Adds `retention_settings` (empty until the owner chooses, which reads as Keep forever), `call_recordings.removed_at` and `removed_after`, `calls.transcript_removed_at` and `transcript_removed_after`, `recording_deletes` (Telnyx deletes still to retry), `retention_days` (the cleanup's daily report) and `storage_alerts` (when the database-size email last went out). It needs nothing from 0021. Apply it before deploying the Worker that carries it: the call list reads its columns and `/health/deep` checks it. |
-| `0024_lines.sql` | Adds `lines` (one row per business number; only the default line `n8builds` is created, with no number) and `line_settings`, and `line_id` on `calls`, `bookings` and `contact_suggestions`, filled for every row already stored (see "Lines"). It needs nothing from 0021 and applies on a database with 0020, 0022 and 0023 only. Apply it before deploying the Worker that carries it: new calls, holds and suggestions are written with `line_id`, and `/health/deep` checks it. |
+| `0024_lines.sql` | Adds `lines` (one row per business number; only the default line is created, with no number) and `line_settings`, and `line_id` on `calls`, `bookings` and `contact_suggestions`, filled for every row already stored (see "Lines"). It needs nothing from 0021 and applies on a database with 0020, 0022 and 0023 only. Apply it before deploying the Worker that carries it: new calls, holds and suggestions are written with `line_id`, and `/health/deep` checks it. |
 
 `test/migrations.test.ts` applies them one by one on an empty database and on one that already holds rows, and proves that every row and column survives both rebuilds of `calls`.
 The code that is live now keeps working against the new schema, so the migrations can be applied before the new code is deployed.
@@ -1667,9 +1665,10 @@ A missing or unusable value falls back to its default and is logged.
 | `TEXT_HOURLY_PER_NUMBER_CAP` | `10` | Outgoing texts to one number in any hour (1 to 1000). |
 | `CELL_CALLER_ID` | `caller` | `caller` shows the caller's number on the cell, `line` the professional number. |
 | `RING_PROMPT_VOICE` | empty | The prompt's voice; empty means the receptionist's voice. |
-| `LABEL_PERSONAL`, `LABEL_N8BUILDS`, `LABEL_TECHFORPROS` | `Personal`, `N8 Builds`, `TechForPros` | Google contact labels. Personal contacts are `is_personal`; Save contact uses the N8 Builds label. |
+| `LABEL_PERSONAL`, `LABEL_DEFAULT_LINE` | `Personal`, empty | Google contact labels. Personal contacts are `is_personal`; Save contact on the default line uses `LABEL_DEFAULT_LINE` (empty: the line's name). Another line's label is its `contact_label`. |
 | `CONTACTS_REFRESH_HOURS`, `CONTACTS_STALE_HOURS`, `CONTACTS_LOOKUP_BUDGET_MS` | `6`, `24`, `800` | Cache refresh by cron, the age after which a call asks Google, and how long a call waits for it. |
-| `OWNER_FIRST_NAME` | `Nathan` | Used in the words the assistant says. |
+| `OWNER_FIRST_NAME` | empty ("the owner") | Used in the words the assistant says. |
+| `OWNER_NAME` | empty | Your name as callers know it: "You've reached <name>" before the voicemail tone and "Call for <name>" on the cell. Empty leaves it out. |
 | `MEETING_TIME_ZONE` | `America/Los_Angeles` | |
 | `CALL_WINDOW_START`, `CALL_WINDOW_END` | `08:00`, `12:00` | When calls are offered. |
 | `IN_PERSON_WINDOW_START`, `IN_PERSON_WINDOW_END` | `17:00`, `20:00` | When meetings in person are offered. |
@@ -1697,7 +1696,7 @@ Worker secrets, never committed; names only in `../.env.pass`, values in pass.
 | --- | --- | --- |
 | `TELNYX_API_KEY` | yes | Telnyx API key, for Call Control commands and recording lookups. |
 | `TELNYX_PUBLIC_KEY` | yes | The account's webhook public key from Mission Control (base64, 32 bytes). |
-| `ASSISTANT_ID` | yes | The id of the assistant "N8 Builds Receptionist". |
+| `ASSISTANT_ID` | yes | The id of the assistant "<prefix> Receptionist" (the prefix is `RESOURCE_PREFIX`, default "Comms Hub"). |
 | `EMAIL_TO` | yes | Where the owner's emails go. |
 | `EMAIL_FROM` | yes | The sender address, on a domain onboarded to Cloudflare Email Sending. |
 | `LINK_SECRET` | yes | Signs every owner link. Create with `pass-env generate comms-hub/LINK_SECRET`. Changing it makes older links stop working. |
@@ -1711,7 +1710,7 @@ Worker secrets, never committed; names only in `../.env.pass`, values in pass.
 | `OWNER_EMAIL` | no | The one address that may use the Hub. Never in the repository. |
 | `WEBRTC_CREDENTIAL_ID` | no | The telephony credential the browser and the Android app call with. Without it, calling shows "not set up yet". |
 | `GOOGLE_SERVER_CLIENT_ID` | no | The Google OAuth client of type "Web application" made for the Android app's sign-in; its id is the `aud` of the app's Google ID tokens. Not the client Access uses, and not `GOOGLE_CLIENT_ID` (contacts and calendar). |
-| `GOOGLE_ANDROID_CLIENT_ID` | no | The Google OAuth client of type "Android" for package `dev.n8builds.commshub` and the signing certificate; its id is the token's `azp`. |
+| `GOOGLE_ANDROID_CLIENT_ID` | no | The Google OAuth client of type "Android" for the app's application id (`app.commshub` unless you set another) and the signing certificate; its id is the token's `azp`. |
 | `BUSINESS_NUMBER` | no | The professional number in E.164 (`+1...`), shown on the app's outgoing calls. Never in the repository. |
 | `FCM_SERVICE_ACCOUNT` | no | The Firebase service account key (the whole JSON file, on one line) that may send FCM messages for the app's Firebase project. Without it, no phone notifications are sent and `/health/deep` shows `push_config: false`. See "Phone notifications". |
 | `TELNYX_MESSAGING_PROFILE_ID` | no | The Telnyx messaging profile texts are sent with (`scripts/telnyx-setup-texting.mjs profile-id` pipes it into pass). Without it, or without `BUSINESS_NUMBER`, `POST /api/texts` answers 503 `texting_not_set_up`. See "Texting (built, switched off)". |
@@ -1835,7 +1834,7 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
 ### Emails, call page and recordings
 
 - Summary: call, talk to Hazel as a recruiter would (name, company, role, pay, a callback number), and hang up.
-  The email must open with the n8builds.dev icon and name, the outcome, length and cost in dollars, then the contact details once, the gist, the next step with Block and Send to voicemail, the facts given and what is missing, with a subject of about 70 characters at most.
+  The email must open with the line's icon and name, the outcome, length and cost in dollars, then the contact details once, the gist, the next step with Block and Send to voicemail, the facts given and what is missing, with a subject of about 70 characters at most.
   Check it in Gmail on the phone in light and in dark mode: the icon must read on both.
   Call and say nothing: the email must say "No one spoke".
 - Flags: call as a salesperson pitching a service: the subject must have the block prefix, the "Flagged" pills must show, and Block must be the red button inside Next step.
@@ -1891,7 +1890,7 @@ Watch `npx wrangler tail` during the tests, and check the call row each time wit
 5. The summary email has the Proposed time panel with Confirm as its only filled button.
    Open Confirm on the phone, press the button: the event becomes confirmed with the guest invited and a Meet link, and the page shows a green "Confirmed".
    Repeat with Decline: the hold disappears.
-6. Call from a new number and give a name: the summary email has the quiet "Save contact (N8 Builds)" link; saving it creates the contact with the label, and the next call greets the caller by name.
+6. Call from a new number and give a name: the summary email has the quiet "Save contact (<label>)" link; saving it creates the contact with the label, and the next call greets the caller by name.
 7. Leave a hold alone for `HOLD_EXPIRY_HOURS` (or set it to 1 for the test): the hold is deleted and one "Hold expired" email arrives with Call back.
 8. Say "interview" on a call: no time is offered, and the summary email has an "Interview request" panel.
 9. Ask for times three times (the third is refused in words), and ask for a second hold on the same call (refused).

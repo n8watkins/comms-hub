@@ -235,10 +235,10 @@ Sources:
 - [Notification permission, Exemptions](https://developer.android.com/develop/ui/views/notifications/notification-permission): a self-managed calling app needs no `POST_NOTIFICATIONS` for `CallStyle` notifications.
 
 Checking it on an emulator without the live server: debug builds have `DebugIncomingCallReceiver` (`app/src/debug`), which rings a made-up call as if its invite had come over the socket.
-`adb shell am broadcast -n dev.n8builds.commshub/.call.DebugIncomingCallReceiver --es name Caller --es number +15555550123`
+`adb shell am broadcast -n app.commshub/.call.DebugIncomingCallReceiver --es name Caller --es number +15555550123`
 Only adb can send it (it is guarded by `android.permission.DUMP`); Decline ends the made-up call, and Answer cannot connect because no Telnyx call exists.
 `--es action answer` instead answers the ringing made-up call as if Telnyx had connected it (Telecom shows it active, no audio flows), to try the in-call keys.
-For a locked phone or another app in front, set a PIN (`adb shell locksettings set-pin 1234`) and allow the app to start its call service from the background as a call push does (`adb shell cmd deviceidle tempwhitelist -d 120000 dev.n8builds.commshub`) before sending it.
+For a locked phone or another app in front, set a PIN (`adb shell locksettings set-pin 1234`) and allow the app to start its call service from the background as a call push does (`adb shell cmd deviceidle tempwhitelist -d 120000 app.commshub`) before sending it.
 Then `adb shell input keyevent KEYCODE_VOLUME_DOWN` or `KEYCODE_POWER`, and `adb shell dumpsys audio | grep RINGTONE` shows whether the ringtone still plays (`state:started`) and `adb shell dumpsys telecom | grep state=` that the call still rings.
 "Test ring" follows the same table when it starts ringing, but leaving its call screen does not bring a banner back.
 
@@ -318,7 +318,7 @@ The app has two flavors (see "In-app updates"):
   This is the one to build for the phone.
 - `store`: for Google Play later, without the updater and without the install permission.
 
-Both have the same application id (`dev.n8builds.commshub`) and are signed with the same debug key, so a `direct` build installs over the debug build made before the flavors existed.
+Both have the same application id (`app.commshub` unless `commsHub.applicationId` is set) and are signed with the same debug key, so a `direct` build installs over the debug build made before the flavors existed.
 
 From this folder:
 
@@ -355,7 +355,7 @@ This repository is public, so the real file is never committed: `app/google-serv
   That build compiles, passes the tests and runs, but Telnyx cannot wake the phone: calls ring only while the app is open, and the Settings screen says so.
 
 The build reads the file in `app/build.gradle.kts` and turns the five values Firebase needs into string resources, which is what the google-services Gradle plugin would generate.
-The build fails with a clear message if the real file has no Android app with the package name `dev.n8builds.commshub`.
+The build fails with a clear message if the real file has no Android app with the package name of the application id (`app.commshub` unless `commsHub.applicationId` is set).
 The one file at `app/google-services.json` serves both flavors: they share the package name, so no per-flavor copy is needed.
 
 ## Server and Google sign-in
@@ -368,8 +368,9 @@ Set them as Gradle properties, for example in `~/.gradle/gradle.properties` on t
 | --- | --- | --- |
 | `commsHub.hubUrl` | `COMMS_HUB_URL` | The Worker's `https://` address that is not behind Cloudflare Access (its workers.dev address). |
 | `commsHub.googleServerClientId` | `COMMS_HUB_GOOGLE_SERVER_CLIENT_ID` | The "Web application" OAuth client id, the same value the Worker has as `GOOGLE_SERVER_CLIENT_ID`. |
+| `commsHub.applicationId` (optional) | `COMMS_HUB_APPLICATION_ID` | The application id the phone knows the app by. The default is `app.commshub`. Set it to keep the id of an app that is already installed, so an update installs over it. It must be the package name of the Android app in `google-services.json`. The code's package stays `app.commshub` either way. |
 
-Without them the build compiles and runs, and the sign-in screen says "Sign-in is not set up yet".
+Without the first two the build compiles and runs, and the sign-in screen says "Sign-in is not set up yet".
 
 How signing in works:
 
@@ -390,7 +391,7 @@ How signing in works:
 8. If the owner removes the phone in the Hub (Settings, Devices), the app's next request gets 401, and the app signs out and says "Signed out from the Hub".
 
 The sign-in screen's states (ready, signing in, cancelled, not the allowed account, no network, server unreachable, no Google account, too many tries, not set up, signed out from the Hub) can all be seen without an account in debug builds:
-`adb shell am start -n dev.n8builds.commshub/.ui.signin.SignInPreviewActivity --es state not_allowed` (states: `working`, `cancelled`, `revoked`, `not_allowed`, `offline`, `unreachable`, `no_account`, `rate_limited`, `not_set_up`, `other`).
+`adb shell am start -n app.commshub/.ui.signin.SignInPreviewActivity --es state not_allowed` (states: `working`, `cancelled`, `revoked`, `not_allowed`, `offline`, `unreachable`, `no_account`, `rate_limited`, `not_set_up`, `other`).
 That screen exists only in debug builds (`app/src/debug`), and only adb can open it (see the next section).
 
 ## Which parts other apps can reach
@@ -411,7 +412,7 @@ Two library parts stay open to every app and do nothing with what they are sent:
 
 ## How the app is put together
 
-One Gradle module, `app`, package `dev.n8builds.commshub`:
+One Gradle module, `app`, package `app.commshub`:
 
 | Package | What it holds |
 | --- | --- |
@@ -601,7 +602,7 @@ The only running costs are the ones the professional number already has at Telny
    2. It prints one line that starts with `SHA1:`.
       Copy everything after `SHA1:`; it looks like twenty pairs of letters and digits with colons between them.
    3. Back in Google Cloud, "Clients", "Create client", set "Application type" to **Android**, name it "Comms Hub Android".
-   4. Package name: `dev.n8builds.commshub`.
+   4. Package name: `app.commshub`.
       SHA-1 certificate fingerprint: paste what you copied.
       Tap "Create".
    5. Copy the **Client ID** it shows; this is the **Android client id**.
@@ -614,7 +615,7 @@ The only running costs are the ones the professional number already has at Telny
    2. Tap "Create a project" (or "Add project"), pick the "Comms Hub" project from step 1 if it offers existing projects, or name a new one "Comms Hub".
       Turn Google Analytics off, then "Create project".
    3. On the project's home page tap the Android icon ("Add app").
-      Android package name: `dev.n8builds.commshub`.
+      Android package name: `app.commshub`.
       App nickname: "Comms Hub".
       Leave the SHA-1 empty (push does not need it) and tap "Register app".
    4. Tap "Download google-services.json".
@@ -769,7 +770,7 @@ Run each with the Worker change from "Then: make the Worker ring the app first" 
 - [ ] Update: start a download, then take a call: the download stops, the card says to finish the call, and Try again after the call resumes.
 - [ ] Update: tap Cancel on Android's install screen: the card offers Install again.
 - [ ] Update: leave the app closed with the background connection on for a day after publishing: one quiet "Comms Hub X is ready" notification, no sound, and never a second one for the same version.
-- [ ] Update: after an update, `adb shell run-as dev.n8builds.commshub ls files/updates` is empty.
+- [ ] Update: after an update, `adb shell run-as app.commshub ls files/updates` is empty.
 - [ ] Notifications (after worker/README.md, "Switching it on"): open the app once, then `/health/deep` shows `push_config` true and the phone's row has a push id.
 - [ ] Call the business number, let the receptionist answer, say a sentence and hang up: within a minute a "Message from …" notification with the summary line, on the Messages channel; the Messages badge goes up by one.
 - [ ] Tap it: the message opens; the notification is gone and the badge goes down.

@@ -19,6 +19,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { configArgs } from "./lib/wrangler-config.mjs";
 import { assertNewer, buildKey, cleanNotes, insertStatement, parseBadging, planRetention } from "./lib/app-build.mjs";
 
 const BUCKET = "comms-hub-app-builds";
@@ -67,7 +68,7 @@ function sha256Of(path) {
 }
 
 function wrangler(args) {
-  return execFileSync("npx", ["wrangler", ...args], { cwd: workerDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 });
+  return execFileSync("npx", ["wrangler", ...configArgs(workerDir), ...args], { cwd: workerDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 });
 }
 
 /** Version codes already published, from the live database, newest first. */

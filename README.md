@@ -4,10 +4,14 @@ Comms Hub is a small, low-cost phone system for a professional identity that doe
 A dedicated Telnyx number takes calls.
 A Cloudflare Worker screens each one, then sends it to an AI receptionist, to voicemail, or rejects it.
 Every call is stored in a database the owner controls, and a summary email arrives within seconds of hanging up.
-N8 Builds comes first.
-The same patterns are meant to be reused for TechForPros later, and personal communication stays separate.
+It is open source, and meant to be run by anyone on their own Telnyx account: see "Run it on your own Telnyx account" below.
+It was built for N8 Builds first, then a second business line (TechForPros), with personal communication kept separate.
+Those names appear in some wording and defaults as examples, and are all yours to change.
 
-Contact: contact@n8builds.dev
+The repository holds no one's phone numbers, addresses, ids or keys.
+Everything specific to one person comes from your own configuration: a gitignored `wrangler.local.jsonc`, a gitignored `.env`, and secrets on the Worker.
+
+Maintainer contact: contact@n8builds.dev
 
 ## What works today
 
@@ -35,6 +39,117 @@ In review (open pull requests, not on `main` yet):
 Not everything on `main` is deployed.
 This README describes what exists in the repository, not what runs in production.
 The deploy steps are in `worker/README.md` and `failover/README.md`.
+
+## Run it on your own Telnyx account
+
+This gets you a number that is answered by an AI receptionist, with voicemail as the fallback and a summary email after each call.
+The phone app, the Hub web app, Google contacts and calendar, ringing your own phone first, and texting are optional extras with their own sections in `worker/README.md` and `android/README.md`.
+Texting is built and switched off (`TEXTING` is `off`); leave it off unless you follow its section, because carriers require registration before a business may text.
+
+### What you need
+
+- A Telnyx account with a balance, one phone number on it, an API key and the account's public key (both in the Telnyx portal).
+- A Cloudflare account that can use Workers, D1, R2 and KV, with a sending domain onboarded to Cloudflare Email Sending for the call emails.
+- Node 24 and `git`.
+- About a dollar a month for the number, and about 5 cents a minute while the receptionist is on a call.
+  The Worker's spending limits (`DAILY_LIMIT_CENTS`, `MONTHLY_LIMIT_CENTS`) send calls to voicemail past a limit.
+  Check the Telnyx portal for real prices.
+
+### 1. Get the code and make your own configuration
+
+```sh
+git clone https://github.com/n8watkins/comms-hub.git
+cd comms-hub
+cp .env.example .env                                  # your settings and secrets, gitignored
+cp worker/wrangler.jsonc worker/wrangler.local.jsonc  # your ids and addresses, gitignored
+cp failover/wrangler.jsonc failover/wrangler.local.jsonc
+(cd worker && npm ci && npx wrangler login)
+(cd failover && npm ci)
+```
+
+The committed `wrangler.jsonc` files are templates with placeholder ids.
+Scripts and `scripts/worker-deploy-with-secrets.mjs` use `wrangler.local.jsonc` whenever it exists, and refuse to deploy a template.
+Any `wrangler` command you run yourself in `worker/` or `failover/` takes `-c wrangler.local.jsonc`.
+
+The docs in this repository show commands as `pass-env run -- <command>`, the maintainer's tool for putting secrets from a password store into a command.
+Use `node --env-file=.env <command>` instead; every script reads plain environment variables, listed in `.env.example`.
+
+### 2. Create the Cloudflare resources
+
+From `worker/` (if wrangler offers to add a binding to a config file, decline: your ids go in `wrangler.local.jsonc` by hand):
+
+```sh
+npx wrangler d1 create comms-hub-calls            # put the printed id in wrangler.local.jsonc, "database_id"
+npx wrangler r2 bucket create comms-hub-recordings
+npx wrangler r2 bucket create comms-hub-app-builds
+npx wrangler r2 bucket create comms-hub-db-backups
+npx wrangler d1 migrations apply comms-hub-calls --remote -c wrangler.local.jsonc
+```
+
+Then, from `failover/`, `npx wrangler kv namespace create comms-hub-failover-state`, and put its id in `failover/wrangler.local.jsonc` under `kv_namespaces`.
+
+In `worker/wrangler.local.jsonc`, set these plain values:
+
+- `WORKER_URL` to `https://comms-hub-calls.<your-subdomain>.workers.dev`, where the subdomain is your account's `workers.dev` subdomain (`npx wrangler whoami`, or the Cloudflare dashboard).
+- `OWNER_FIRST_NAME` to your first name.
+- Anything else you want different from the template (`RING_MODE`, `CALL_EMAILS`, the spending limits, quiet hours); each is explained in `worker/README.md`, "Configuration".
+
+In `failover/wrangler.local.jsonc`, set `MAIN_URL` to the same address.
+
+### 3. Fill in `.env`
+
+Set the plain settings in `.env`, which the receptionist's files are filled from:
+
+- `WORKER_URL`, the same address as above.
+- `OWNER_NAME`, `OWNER_FIRST_NAME`, `OWNER_DESCRIPTION`, `PUBLIC_CONTACT_EMAIL` and `PUBLIC_FACTS`.
+  `assistant/receptionist-instructions.md` and `assistant/receptionist.json` are a starting point written for one person (they say "he" and "his"), so read them and edit the wording to suit you.
+
+And the secrets: `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, `EMAIL_TO`, `EMAIL_FROM`, and two long random strings you make yourself for `LINK_SECRET` and `HEALTH_TOKEN` (for example `openssl rand -hex 32`).
+Leave `ASSISTANT_ID` empty for now.
+
+### 4. Create the receptionist and deploy
+
+```sh
+node --env-file=.env scripts/telnyx-assistant-sync.mjs n8builds --dry-run   # prints what would be sent, sends nothing
+node --env-file=.env scripts/telnyx-assistant-sync.mjs n8builds             # creates the assistant on Telnyx and prints its id
+```
+
+Put the printed id in `.env` as `ASSISTANT_ID`, then:
+
+```sh
+node --env-file=.env scripts/worker-deploy-with-secrets.mjs           # deploys the call Worker and sends its secrets
+node --env-file=.env scripts/telnyx-setup-routing.mjs https://comms-hub-calls.<your-subdomain>.workers.dev <last 4 digits of your number>
+node --env-file=.env scripts/worker-deploy-with-secrets.mjs failover  # the safety-net Worker
+node --env-file=.env scripts/telnyx-setup-routing.mjs https://comms-hub-calls.<your-subdomain>.workers.dev <last 4 digits> https://comms-hub-failover.<your-subdomain>.workers.dev
+```
+
+The deploy script prints only the names of the secrets it sends, never the values, and the values pass through memory rather than a file.
+The routing script reads everything back and exits with an error unless every line says `OK`.
+It also names a few Telnyx resources "N8 Builds ..."; those names are only labels in your Telnyx portal, and the scripts find them again by name, so leave them as they are.
+
+### 5. Check it
+
+- `curl https://comms-hub-calls.<your-subdomain>.workers.dev/health` prints `ok`.
+- The same request to `/health/deep` with `Authorization: Bearer <your HEALTH_TOKEN>` answers `{"ok":true,...}`.
+- Call your number.
+  The receptionist answers, takes a message, and a summary email arrives within seconds of hanging up.
+- To name the line in your own words and give it your number, run `node --env-file=.env scripts/line-set.mjs n8builds --name "Your Business" --number <your number in E.164> --dry-run`, then again without `--dry-run`.
+
+### What stays yours
+
+- The Hub web app shows the maintainer's mark and name ("n8builds.dev") in its header and emails by default.
+  Rename the line with `line-set.mjs` as above; replacing the mark itself means editing `worker/web/src/ui/Brand.tsx` and the icon files.
+- The second business line (`techforpros`, with `assistant/receptionist-instructions-techforpros.md`) is an example of a second line, with the maintainer's business facts.
+  Ignore it, or copy it as a pattern for your own (see "Lines" in `worker/README.md`).
+- Secrets belong on the Worker and in your environment, never in a file you commit.
+  `.env`, `wrangler.local.jsonc`, `google-services.json`, signing keys, recordings and database dumps are gitignored.
+
+### Before you publish a fork
+
+Run `node scripts/check-open-source-safe.mjs`.
+It reads the files git tracks and fails if it finds a real `workers.dev` address, a phone number outside the reserved test ranges, an email address on a real domain, a home-folder path, or a file that must stay local.
+Also scan the history, which the check does not: `gitleaks detect --source . --log-opts="--all"`.
+CI runs the first check on every pull request.
 
 ## How a call flows
 

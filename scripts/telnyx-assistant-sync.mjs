@@ -13,6 +13,7 @@
 
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { fillTemplate, missingMessage } from "./lib/assistant-template.mjs";
 
 const FILES = {
   n8builds: { settings: "receptionist.json", instructions: "receptionist-instructions.md" },
@@ -30,8 +31,17 @@ if (!files) {
 }
 
 const root = new URL("../assistant/", import.meta.url);
-const settings = JSON.parse(await readFile(fileURLToPath(new URL(files.settings, root)), "utf8"));
-const instructions = (await readFile(fileURLToPath(new URL(files.instructions, root)), "utf8")).trim();
+// The files hold <<PLACEHOLDERS>> for everything specific to one person (name, Worker address, public contact);
+// they are filled from the environment here (see .env.example), never written into the repository.
+const settingsText = fillTemplate(await readFile(fileURLToPath(new URL(files.settings, root)), "utf8"), process.env);
+const instructionsText = fillTemplate(await readFile(fileURLToPath(new URL(files.instructions, root)), "utf8"), process.env);
+const missing = [...new Set([...settingsText.missing, ...instructionsText.missing])];
+if (missing.length > 0) {
+  console.error(missingMessage(missing));
+  process.exit(1);
+}
+const settings = JSON.parse(settingsText.text);
+const instructions = instructionsText.text.trim();
 const definition = { ...settings, instructions };
 
 // The checks that need no network: the tools and variables point at this Worker, and the name is set.

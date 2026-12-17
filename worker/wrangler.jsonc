@@ -1,4 +1,9 @@
 {
+  // THIS FILE IS THE TEMPLATE. It holds no one's real ids or addresses and is safe to commit as it is.
+  // Copy it to `wrangler.local.jsonc` (gitignored), fill in your own values there, and deploy with
+  // `scripts/worker-deploy-with-secrets.mjs`, which uses the local file when it exists. Every wrangler command
+  // that reads this configuration (dev, d1, r2) takes `-c wrangler.local.jsonc`. See the README, "Run it on your
+  // own Telnyx account". `scripts/check-open-source-safe.mjs` fails if a real id or address is committed here.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "comms-hub-calls",
   "main": "src/index.ts",
@@ -21,8 +26,8 @@
     {
       "binding": "DB",
       "database_name": "comms-hub-calls",
-      // Replace with the id printed by `wrangler d1 create comms-hub-calls` (see README).
-      "database_id": "b16f5807-26fd-4690-8d9b-faaf9129ef0b",
+      // Replace (in wrangler.local.jsonc) with the id printed by `wrangler d1 create comms-hub-calls`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ],
@@ -75,28 +80,25 @@
     // at its full 6 minutes, this bounds how far a burst of calls can run past the daily limit.
     // A whole number; `0` sends every call to voicemail.
     "MAX_OPEN_ASSISTANT_CALLS": "3",
-    // Human-first routing (see README, "Ringing the owner first"). `off` keeps today's behavior:
-    // every call goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first.
-    // Switched from `cell` to `app_then_cell` by the owner on 2026-12-12, once the app rang reliably,
-    // and to `app` on 2026-12-13: the cell step left its "press 1" prompt on the carrier's voicemail
-    // whenever the cell did not pick up.
-    "RING_MODE": "app",
+    // Human-first routing (see README, "Ringing the owner first"). `off` (the template's value): every call
+    // goes to the assistant. `app`, `app_then_cell` or `cell` ring the owner first; set one in your local file
+    // once the phone app is set up.
+    "RING_MODE": "off",
     // Voicemail transcripts with Workers AI (Whisper): `on` writes what the caller said under each
     // voicemail in the email and on the call page. It costs money once the daily free Workers AI
-    // allowance is used up (see README, "Voicemail transcripts"). Switched on by the owner on 2026-12-08.
-    "VOICEMAIL_TRANSCRIPTION": "on",
+    // allowance is used up (see README, "Voicemail transcripts").
+    "VOICEMAIL_TRANSCRIPTION": "off",
     // How the owner hears about calls (see README, "Daily list of calls"). `each`: one email per
-    // assistant call and per voicemail, as before. `daily`: one "Today's calls" email a day at DIGEST_TIME;
+    // assistant call and per voicemail. `daily`: one "Today's calls" email a day at DIGEST_TIME;
     // only flagged calls (block-worthy, crisis or official) still email at once. `both`: each email and
     // the daily list. Anything else is `each`.
-    // Switched from `each` to `daily` by the owner on 2026-12-13: the app's notifications carry each call now.
-    "CALL_EMAILS": "daily",
+    "CALL_EMAILS": "each",
     // When the daily list goes out, America/Los_Angeles, 24-hour HH:MM (`daily` and `both` only).
     "DIGEST_TIME": "18:00",
     // The weekly summary email, "This week's calls" (see README, "Weekly summary"): the seven days before
     // WEEKLY_SUMMARY_DAY (a weekday name, default monday), sent at DIGEST_TIME, whatever CALL_EMAILS is.
-    // `on` or `off` (the default when unset). Switched on as requested by the owner on 2026-12-13.
-    "WEEKLY_SUMMARY": "on",
+    // `on` or `off` (the default when unset).
+    "WEEKLY_SUMMARY": "off",
     "WEEKLY_SUMMARY_DAY": "monday",
     // Nightly database backup (see README, "Nightly database backup"). The dump is written on the first cron
     // run at or after BACKUP_TIME (America/Los_Angeles, 24-hour HH:MM), the newest BACKUP_KEEP_COPIES (1 to 90)
@@ -141,7 +143,8 @@
     "CONTACTS_STALE_HOURS": "24",
     "CONTACTS_LOOKUP_BUDGET_MS": "800",
     // Meeting rules for find_times. Clock times are 24 hour, days are 1 (Monday) to 7 (Sunday).
-    "OWNER_FIRST_NAME": "Nathan",
+    // Your first name, for the emails and the meeting holds. Empty reads "the owner". Set it in wrangler.local.jsonc.
+    "OWNER_FIRST_NAME": "",
     "MEETING_TIME_ZONE": "America/Los_Angeles",
     "CALL_WINDOW_START": "08:00",
     "CALL_WINDOW_END": "12:00",
@@ -166,11 +169,11 @@
     // The Hub web app's address (https://..., no trailing slash needed). When set, every email and the
     // call page link "Open in call history" to the call there; empty means the emails link the signed
     // call page instead.
-    "HUB_URL": "https://hub.n8builds.workers.dev",
+    "HUB_URL": "",
     // This Worker's own address (https://...). Only the cron job needs it, because it has no request to
     // learn it from: the "Hold expired" email then shows the brand icon and links the call page. Empty
     // means that email has a text-only brand and links the call only through HUB_URL.
-    "WORKER_URL": "https://comms-hub-calls.n8builds.workers.dev"
+    "WORKER_URL": ""
   },
   // Every 15 minutes, one run of every scheduled job (src/scheduled.ts): expire unanswered holds, and
   // refresh the contacts when they are older than CONTACTS_REFRESH_HOURS, and send the daily list of calls

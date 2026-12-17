@@ -4,6 +4,9 @@ A second, very small Cloudflare Worker (`comms-hub-failover`) that keeps the pho
 It has two jobs.
 It answers calls that Telnyx cannot deliver to the main Worker, and it checks the main Worker every five minutes and emails the owner when it breaks or recovers.
 
+`wrangler.jsonc` here is a template with placeholder ids; your own KV id and main Worker address go in `wrangler.local.jsonc` (gitignored).
+See the repository's README, "Run it on your own Telnyx account".
+
 It is deliberately minimal.
 It has no database and imports nothing from the main Worker.
 Only two small files are copied on purpose: `src/auth.ts` (the Telnyx signature check) and `src/telnyx.ts` (the Call Control command client).

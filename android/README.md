@@ -618,7 +618,7 @@ The only running costs are the ones the professional number already has at Telny
       App nickname: "Comms Hub".
       Leave the SHA-1 empty (push does not need it) and tap "Register app".
    4. Tap "Download google-services.json".
-      Move it to `android/app/google-services.json` on the PC (in WSL: `cp /mnt/c/Users/natha/Downloads/google-services.json ~/projects/apps/comms-hub/android/app/`).
+      Move it to `android/app/google-services.json` in your checkout of this repository (for example `cp ~/Downloads/google-services.json android/app/`).
       This file is gitignored and is never committed.
       Skip the remaining "Add Firebase SDK" screens and tap "Continue to console".
    5. For Telnyx to send pushes you also need a service-account key: tap the gear icon, "Project settings", "Service accounts", "Generate new private key", "Generate key".
@@ -639,7 +639,7 @@ The only running costs are the ones the professional number already has at Telny
 ### Where each value goes (steps 7 and 8)
 
 7. Store the three Worker values in `pass`, then give them to the Worker.
-   Run each of these in a WSL terminal in `~/projects/apps/comms-hub/worker`, once per line; each stores the value, and `pass-env set` asks you for the value without showing it:
+   Run each of these in a terminal in the `worker` folder of your checkout, once per line; each stores the value, and `pass-env set` asks you for the value without showing it:
 
    | Value | Where it comes from | Store it | Send it to the Worker |
    | --- | --- | --- | --- |
@@ -657,12 +657,12 @@ The only running costs are the ones the professional number already has at Telny
    ```
 
    These two are not secrets, but they are never committed because this repository is public.
-   Then build the app: in `~/projects/apps/comms-hub/android` run `./gradlew assembleDirectDebug` (set up the build tools first as described under "Build environment").
+   Then build the app: in the `android` folder of your checkout run `./gradlew assembleDirectDebug` (set up the build tools first as described under "Build environment").
    The app is `app/build/outputs/apk/direct/debug/app-direct-debug.apk`.
 
 ### Getting the app onto the phone (steps 9 to 11)
 
-9. Copy the app to a place the phone can reach: `cp ~/projects/apps/comms-hub/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk /mnt/c/Users/natha/Downloads/`, then upload it to Google Drive from Windows (drive.google.com, "New", "File upload").
+9. Copy the app to a place the phone can reach: copy `android/app/build/outputs/apk/direct/debug/app-direct-debug.apk` to a folder you can reach from another computer (on Windows with WSL, your Downloads folder under `/mnt/c/Users/<you>/`), then upload it to Google Drive (drive.google.com, "New", "File upload").
 10. On the phone open the Google Drive app, tap `app-direct-debug.apk`, and tap "Open" or "Download" and then open the downloaded file.
     Android asks to allow installing from this source: tap "Settings", switch on "Allow from this source", go back, and tap "Install".
     If "Play Protect" warns that the app is unknown, tap "More details" and "Install anyway"; it is your own build.
@@ -707,7 +707,7 @@ The PC runs WSL2 on Windows; `adb` from `$ANDROID_HOME/platform-tools` runs insi
 
 **Copy the APK:**
 
-1. Copy `app/build/outputs/apk/direct/debug/app-direct-debug.apk` to `/mnt/c/Users/natha/Downloads/`.
+1. Copy `app/build/outputs/apk/direct/debug/app-direct-debug.apk` to a folder you can reach from the phone's other devices (on Windows with WSL, your Downloads folder).
 2. Move it to the phone (Google Drive, Quick Share, or a USB cable).
 3. Open it on the phone and allow "Install unknown apps" for the app that opens it.
 

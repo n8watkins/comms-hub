@@ -24,6 +24,7 @@
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { configArgs } from "./lib/wrangler-config.mjs";
 
 const DATABASE = "comms-hub-calls";
 const workerDir = fileURLToPath(new URL("../worker/", import.meta.url));
@@ -78,7 +79,7 @@ const dryRun = opts["dry-run"] === true;
 const where = opts.local ? "--local" : "--remote";
 
 function wrangler(args) {
-  return execFileSync("npx", ["wrangler", ...args], { cwd: workerDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 16 * 1024 * 1024 });
+  return execFileSync("npx", ["wrangler", ...configArgs(workerDir), ...args], { cwd: workerDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 16 * 1024 * 1024 });
 }
 
 if (opts.list) {

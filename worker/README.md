@@ -4,6 +4,10 @@ A Cloudflare Worker that sits between Telnyx and the AI receptionist (Hazel).
 It decides what happens to every call on the professional number, rings the owner first when that is switched on, gives the assistant what it may know about the caller and the owner's calendar, and tells the owner afterwards by email and on a private call page.
 The safety-net Worker that answers when this one is down lives in `../failover` and has its own README.
 
+Your own ids and addresses go in `wrangler.local.jsonc` (a gitignored copy of `wrangler.jsonc`, which is only a template), and every `wrangler` command below that reads the configuration takes `-c wrangler.local.jsonc`.
+Commands written `pass-env run -- <command>` are the maintainer's way of putting secrets into the environment; `node --env-file=.env <command>` does the same from a file (`.env.example` lists the names).
+The first-time setup is in the repository's README, "Run it on your own Telnyx account".
+
 Nothing in this folder connects to Google, or rings the owner, until the owner switches it on.
 With the defaults (`RING_MODE` `off`, no Google secrets), every call behaves as it did before human-first routing and Google existed.
 
@@ -1087,7 +1091,7 @@ These cost money or change the live line, so the owner does each one.
    Assign the business number to the campaign (a sole proprietor campaign takes exactly one number).
    Sole proprietor campaigns are usually approved at once; check that the campaign is `ACTIVE`.
 2. Deploy this code first if it is not live yet (texting stays off), then run the setup script, read-only, and read what it reports: `pass-env run -- node scripts/telnyx-setup-texting.mjs`.
-3. Run it with `apply https://comms-hub-calls.n8builds.workers.dev`: it creates the profile "Comms Hub texting" (US and Canada, webhook `/telnyx/messaging`, API version 2, 2 USD a day) and attaches the business number.
+3. Run it with `apply https://comms-hub-calls.<your-subdomain>.workers.dev`: it creates the profile "Comms Hub texting" (US and Canada, webhook `/telnyx/messaging`, API version 2, 2 USD a day) and attaches the business number.
 4. Store the profile id: add `TELNYX_MESSAGING_PROFILE_ID=comms-hub/TELNYX_MESSAGING_PROFILE_ID` to `../.env.pass`, then `pass-env run -- node scripts/telnyx-setup-texting.mjs profile-id | pass-env set comms-hub/TELNYX_MESSAGING_PROFILE_ID`.
 5. Set `TEXTING` to `on` in `wrangler.jsonc` (and the caps, if 50 a day and 10 an hour per number do not suit), in a pull request.
 6. Apply migration 0021: `npx wrangler d1 migrations apply comms-hub-calls --remote`.
@@ -1770,9 +1774,9 @@ The Worker is already live with migrations 0001 and 0002; skip a step whose resu
 4. Create the recordings bucket and its 90-day rule:
    `npx wrangler r2 bucket create comms-hub-recordings`, then `npx wrangler r2 bucket lifecycle add comms-hub-recordings expire-recordings-90d recordings/ --expire-days 90`.
    Check with `npx wrangler r2 bucket lifecycle list comms-hub-recordings`.
-5. Create the failover Worker's KV namespace (skip if `../failover/wrangler.jsonc` already has a real id): `npx wrangler kv namespace create comms-hub-failover-state`.
-6. Fill the placeholders and commit them: the printed KV id into `kv_namespaces[0].id` in `../failover/wrangler.jsonc`, and this Worker's address into `vars.MAIN_URL` there.
-   `database_id` in `wrangler.jsonc` is already the live database.
+5. Create the failover Worker's KV namespace (skip if `../failover/wrangler.local.jsonc` already has a real id): `npx wrangler kv namespace create comms-hub-failover-state`.
+6. Fill the placeholders in your local copies (never commit them): the printed KV id into `kv_namespaces[0].id` in `../failover/wrangler.local.jsonc`, and this Worker's address into `vars.MAIN_URL` there.
+   `database_id` in `wrangler.local.jsonc` is the live database.
 7. Apply the migrations: `npx wrangler d1 migrations apply comms-hub-calls --remote` (every one not applied yet, up to 0011, in order).
    The running code keeps working against the new schema.
    Check with `npx wrangler d1 migrations list comms-hub-calls --remote`: nothing left to apply.

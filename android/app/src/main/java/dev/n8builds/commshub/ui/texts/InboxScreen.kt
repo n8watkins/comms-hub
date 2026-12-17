@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import dev.n8builds.commshub.R
 import dev.n8builds.commshub.data.CallItem
 import dev.n8builds.commshub.data.Conversation
+import dev.n8builds.commshub.data.LineFilter
 import dev.n8builds.commshub.data.TextDirection
 import dev.n8builds.commshub.phone.PhoneNumbers
 import dev.n8builds.commshub.ui.components.AvatarIcon
@@ -79,12 +80,51 @@ import java.util.Locale
  * as one list under day headings, newest first, with the chips All, Receptionist, Voicemail and Texts. A conversation
  * opens that person's history and texts; a message opens the call screen as before. Stateless, for the screenshot tests.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(
     messages: CallListState,
     conversations: ConversationsState,
     filter: MessageFilter,
+    onFilterChange: (MessageFilter) -> Unit,
+    listState: LazyListState,
+    chrome: TabChrome,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onOpenMessage: (CallItem) -> Unit,
+    onOpenPerson: ((String) -> Unit)?,
+    onSearch: (() -> Unit)?,
+    /** The line id the list is narrowed to, or null for all lines. A text conversation has no line, so none shows while a line is picked. */
+    lineFilter: String? = null,
+) {
+    val narrowedMessages = remember(messages, lineFilter) {
+        if (lineFilter == null) messages else messages.copy(items = messages.items.filter { LineFilter.matches(it, lineFilter) })
+    }
+    val narrowedConversations = remember(conversations, lineFilter) {
+        if (lineFilter == null) conversations else conversations.copy(items = emptyList(), nextCursor = null)
+    }
+    InboxContent(
+        messages = narrowedMessages,
+        conversations = narrowedConversations,
+        filter = filter,
+        lineFiltered = lineFilter != null,
+        onFilterChange = onFilterChange,
+        listState = listState,
+        chrome = chrome,
+        onRefresh = onRefresh,
+        onLoadMore = onLoadMore,
+        onOpenMessage = onOpenMessage,
+        onOpenPerson = onOpenPerson,
+        onSearch = onSearch,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InboxContent(
+    messages: CallListState,
+    conversations: ConversationsState,
+    filter: MessageFilter,
+    lineFiltered: Boolean,
     onFilterChange: (MessageFilter) -> Unit,
     listState: LazyListState,
     chrome: TabChrome,
@@ -168,7 +208,7 @@ fun InboxScreen(
                     rows.isEmpty() -> item(key = "empty") {
                         Text(
                             stringResource(
-                                when (filter) {
+                                if (lineFiltered) R.string.filter_empty_line_messages else when (filter) {
                                     MessageFilter.TEXTS -> R.string.texts_filter_empty
                                     MessageFilter.VOICEMAIL -> R.string.messages_filter_empty_voicemail
                                     MessageFilter.RECEPTIONIST -> R.string.messages_filter_empty_receptionist

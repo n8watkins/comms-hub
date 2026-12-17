@@ -79,8 +79,10 @@ class TabChrome(
             badges: UnreadCounts = UnreadCounts.NONE,
             /** Texting is on: the Messages badge counts unread texts too. */
             texting: Boolean = false,
+            /** The line control (the Keypad's "From" line, the Calls and Messages filter) for the top bar, before the gear. */
+            topBarActions: @Composable () -> Unit = {},
         ) = TabChrome(
-            topBar = { MainTopBar(setupItemsMissing, onOpenSetup, activeCall, onReturnToCall) },
+            topBar = { MainTopBar(setupItemsMissing, onOpenSetup, activeCall, onReturnToCall, topBarActions) },
             bottomBar = { MainNavigationBar(selected, onSelect, badges, texting) },
             snackbarHost = { SnackbarHost(snackbarHostState) },
         )
@@ -95,11 +97,13 @@ fun MainTopBar(
     onOpenSetup: () -> Unit,
     activeCall: CallSession?,
     onReturnToCall: () -> Unit,
+    extraActions: @Composable () -> Unit = {},
 ) {
     Column {
         TopAppBar(
             title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge) },
             actions = {
+                extraActions()
                 IconButton(onClick = onOpenSetup) {
                     BadgedBox(badge = { if (setupItemsMissing > 0) Badge() }) {
                         Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.setup_title))

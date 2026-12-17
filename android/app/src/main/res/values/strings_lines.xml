@@ -5,9 +5,15 @@
     <string name="line_badge_description">%1$s line, number ending %2$s</string>
     <string name="line_badge_description_no_digits">%1$s line</string>
 
-    <!-- The "From" picker on the dial pad -->
-    <string name="line_from_label">From</string>
-    <string name="line_from_option_description">%1$s, number ending %2$s</string>
+    <!-- The line control in the top bar: the dial pad's "From" line and the Calls / Messages filter -->
+    <string name="line_filter_all">All lines</string>
+    <string name="line_menu_item">%1$s %2$s</string>
+    <string name="line_switcher_from_description">Calling from %1$s, %2$s. Change line</string>
+    <string name="line_switcher_from_description_no_digits">Calling from %1$s. Change line</string>
+    <string name="line_switcher_filter_description">Filter by line: %1$s</string>
+    <string name="line_switcher_filter_line_description">%1$s, %2$s</string>
+    <string name="filter_empty_line_calls">No calls on this line</string>
+    <string name="filter_empty_line_messages">No messages on this line</string>
 
     <!-- The line an incoming call rings on (call screen and notification) -->
     <string name="line_ringing_on">%1$s line</string>

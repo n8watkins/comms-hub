@@ -39,7 +39,8 @@ import dev.n8builds.commshub.data.CallItem
 import dev.n8builds.commshub.notify.OpenTarget
 import dev.n8builds.commshub.ui.components.CallIconButton
 import dev.n8builds.commshub.ui.components.CardRow
-import dev.n8builds.commshub.ui.components.LineBadge
+import dev.n8builds.commshub.data.LineFilter
+import dev.n8builds.commshub.ui.components.LineMark
 import dev.n8builds.commshub.ui.components.shownLineDescription
 import dev.n8builds.commshub.ui.history.CallDetailRoute
 import dev.n8builds.commshub.ui.history.CallListLoader
@@ -75,6 +76,8 @@ fun MessagesRoute(
     onCallBack: ((String) -> Unit)?,
     /** The conversations while texting is on; null while it is off (no Texts chip, no texting request). */
     conversations: ConversationsLoader? = null,
+    /** The line id the lists are narrowed to, or null for all lines (the top bar's filter). */
+    lineFilter: String? = null,
 ) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenFilter by rememberSaveable { mutableStateOf(MessageFilter.ALL) }
@@ -131,6 +134,7 @@ fun MessagesRoute(
             onOpenMessage = { openId = it.id },
             onOpenPerson = openPerson,
             onSearch = { searching = true },
+            lineFilter = lineFilter,
         )
     } else if (id == null) {
         val state by loader.state.collectAsStateWithLifecycle()
@@ -145,6 +149,7 @@ fun MessagesRoute(
             onOpen = { openId = it.id },
             onSearch = { searching = true },
             onOpenPerson = openPerson,
+            lineFilter = lineFilter,
         )
     } else {
         CallDetailRoute(graph = graph, id = id, onBack = { openId = null }, onSeen = loader::markSeen, onCallBack = onCallBack)
@@ -166,6 +171,8 @@ fun MessagesScreen(
     onSearch: (() -> Unit)? = null,
     /** Opens a person's history from a row's avatar; null while the server has no person history. */
     onOpenPerson: ((String) -> Unit)? = null,
+    /** The line id the list is narrowed to, or null for all lines (the top bar's filter). */
+    lineFilter: String? = null,
 ) {
     val zone = remember { ZoneId.systemDefault() }
     CallListScreen(
@@ -193,8 +200,12 @@ fun MessagesScreen(
                 onChange = onFilterChange,
             )
         },
-        show = filter::matches,
-        filteredEmpty = if (filter == MessageFilter.VOICEMAIL) R.string.messages_filter_empty_voicemail else R.string.messages_filter_empty_receptionist,
+        show = { filter.matches(it) && LineFilter.matches(it, lineFilter) },
+        filteredEmpty = when {
+            lineFilter != null -> R.string.filter_empty_line_messages
+            filter == MessageFilter.VOICEMAIL -> R.string.messages_filter_empty_voicemail
+            else -> R.string.messages_filter_empty_receptionist
+        },
         row = { call, _, _, locale -> MessageCard(call, zone, locale, onClick = { onOpen(call) }, onOpenPerson = onOpenPerson) },
     )
 }
@@ -243,16 +254,20 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
             // name too little room beside them, the dot and time drop to a line of their own instead of cutting the name.
             NameAndTime(
                 name = {
-                    Text(
-                        // A number used as the title never breaks inside itself.
-                        if (call.name == null) title.replace(' ', '\u00A0') else title,
-                        fontSize = 20.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            // A number used as the title never breaks inside itself.
+                            if (call.name == null) title.replace(' ', '\u00A0') else title,
+                            fontSize = 20.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        LineMark(call.line)
+                    }
                 },
                 trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -293,7 +308,6 @@ fun MessageCard(call: CallItem, zone: ZoneId, locale: Locale, onClick: () -> Uni
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            LineBadge(call.line, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

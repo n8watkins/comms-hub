@@ -27,6 +27,7 @@ import dev.n8builds.commshub.R
 import dev.n8builds.commshub.BuildConfig
 import dev.n8builds.commshub.data.AudioStatus
 import dev.n8builds.commshub.data.CallAudio
+import dev.n8builds.commshub.data.LineFilter
 import dev.n8builds.commshub.hub.HubError
 import dev.n8builds.commshub.ui.block.BlockButton
 import dev.n8builds.commshub.ui.block.BlockController
@@ -59,6 +60,8 @@ fun CallHistoryRoute(
     listState: LazyListState,
     header: @Composable () -> Unit,
     onCallBack: ((String) -> Unit)?,
+    /** The line id the list is narrowed to, or null for all lines (the top bar's filter). */
+    lineFilter: String? = null,
 ) {
     var filter by rememberSaveable { mutableStateOf(CallFilter.ALL) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -86,7 +89,8 @@ fun CallHistoryRoute(
                 ContactSearchEntry(onClick = { showContacts = true })
                 CallFilterChips(filter = filter, onChange = { filter = it })
             },
-            show = filter::matches,
+            show = { filter.matches(it) && LineFilter.matches(it, lineFilter) },
+            filteredEmpty = if (lineFilter != null) R.string.filter_empty_line_calls else R.string.filter_empty_missed,
             onRefresh = loader::refresh,
             onLoadMore = loader::loadMore,
             onOpen = { openId = it.id },

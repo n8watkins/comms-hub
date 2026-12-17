@@ -1,5 +1,5 @@
 // Looks up two values the Hub's Keypad and the Android app need, and stores them in pass without printing them:
-//   comms-hub/WEBRTC_CREDENTIAL_ID  the id of the telephony credential "N8 Builds Phone App" (tag comms-hub-app)
+//   comms-hub/WEBRTC_CREDENTIAL_ID  the id of the telephony credential "<prefix> Phone App" (tag comms-hub-app)
 //   comms-hub/BUSINESS_NUMBER       the professional number in E.164, found by its last digits
 // Run with: pass-env run -- node scripts/store-calling-values.mjs <last digits of the number> [--force]
 // Needs TELNYX_API_KEY. Read-only on Telnyx. --force replaces entries that already exist.

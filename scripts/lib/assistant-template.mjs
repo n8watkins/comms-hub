@@ -14,7 +14,15 @@ export const PLACEHOLDERS = {
   PUBLIC_FACTS: "what the receptionist may say is public about you, as a short phrase",
 };
 
-/** "contact@example.com" -> "contact at example dot com", the way a voice reads an address. */
+/**
+ * The prefix of the names of the Telnyx resources the scripts create and look up by name ("Comms Hub Calls",
+ * "Comms Hub Receptionist", ...). Set RESOURCE_PREFIX to keep the names of resources made earlier under another prefix.
+ */
+export function resourcePrefix(env) {
+  return (env.RESOURCE_PREFIX ?? "").trim() || "Comms Hub";
+}
+
+/** "contact@example.com" ->"contact at example dot com", the way a voice reads an address. */
 export function speakEmail(address) {
   const [user, host] = String(address).split("@");
   if (!user || !host) return String(address);
@@ -29,7 +37,7 @@ export function placeholdersIn(text) {
 /**
  * Replaces every <<NAME>> in the text with its value. `env` supplies WORKER_URL, OWNER_NAME, OWNER_FIRST_NAME,
  * OWNER_DESCRIPTION, PUBLIC_CONTACT_EMAIL and PUBLIC_FACTS; PUBLIC_CONTACT_EMAIL_SPOKEN is derived from the
- * address. Returns { text, missing }: `missing` names the placeholders that have no value, and the text is
+ * address, and RESOURCE_PREFIX defaults to "Comms Hub". Returns { text, missing }: `missing` names the placeholders that have no value, and the text is
  * only usable when it is empty.
  */
 export function fillTemplate(text, env) {
@@ -40,6 +48,7 @@ export function fillTemplate(text, env) {
     OWNER_DESCRIPTION: (env.OWNER_DESCRIPTION ?? "").trim(),
     PUBLIC_CONTACT_EMAIL: (env.PUBLIC_CONTACT_EMAIL ?? "").trim(),
     PUBLIC_FACTS: (env.PUBLIC_FACTS ?? "").trim(),
+    RESOURCE_PREFIX: resourcePrefix(env),
   };
   values.PUBLIC_CONTACT_EMAIL_SPOKEN = values.PUBLIC_CONTACT_EMAIL ? speakEmail(values.PUBLIC_CONTACT_EMAIL) : "";
   const missing = [];

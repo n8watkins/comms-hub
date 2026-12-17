@@ -6,9 +6,11 @@
 // The Worker ignores this call: it only acts on incoming calls and on legs that carry its own client_state.
 
 import { readFileSync } from "node:fs";
+import { resourcePrefix } from "./lib/assistant-template.mjs";
 
 const BASE = "https://api.telnyx.com/v2";
-const APP_NAME = "N8 Builds Calls";
+const PREFIX = resourcePrefix(process.env);
+const APP_NAME = `${PREFIX} Calls`;
 const RING_SECS = 30;
 // Spoken in the receptionist's own voice from assistant/receptionist.json, the one callers hear, so the
 // test judges the sound of a real call. Trying to speak is also how "answered" is detected.

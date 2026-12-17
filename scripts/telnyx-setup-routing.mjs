@@ -8,29 +8,33 @@
 // Needs TELNYX_API_KEY. Safe to run again: everything is found by name and updated, never duplicated.
 //
 // What it does, in order:
-//   1. Creates or updates the Voice API (Call Control) application "N8 Builds Calls": webhook API version 2,
+//   1. Creates or updates the Voice API (Call Control) application "<prefix> Calls": webhook API version 2,
 //      every event sent to the Worker's /telnyx/events (Telnyx signs them; the Worker checks the signature),
 //      the carrier's SHAKEN/STIR data on inbound calls (inbound.shaken_stir_enabled), and, if a failover
 //      URL was given, the failover webhook.
-//   2. Creates or updates the insight "N8 Builds Call Summary" (a strict JSON schema for the owner's summary email and call page).
+//   2. Creates or updates the insight "<prefix> Call Summary" (a strict JSON schema for the owner's summary email and call page).
 //      Every field is written in English; spoken_language names the language the caller spoke, so the
 //      email and call page can say "Spoken in Spanish, translated".
-//   3. Creates or updates the insight group "N8 Builds Call Summaries" whose webhook is the Worker's /telnyx/insight,
+//   3. Creates or updates the insight group "<prefix> Call Summaries" whose webhook is the Worker's /telnyx/insight,
 //      and puts the insight in it.
-//   4. Attaches the insight group to every line's assistant: "N8 Builds Receptionist" (it must already exist) and
-//      "Tech for Pros Receptionist" (when it exists), so every line's calls get a summary.
+//   4. Attaches the insight group to every line's assistant: "<prefix> Receptionist" (it must already exist) and
+//      any assistants named in EXTRA_ASSISTANT_NAMES (when they exist), so every line's calls get a summary.
 //   5. Points the number at the Call Control application (the Worker then decides: assistant or voicemail).
 //   6. Reads everything back and exits non-zero if anything is not as intended.
 // To undo step 5, run scripts/telnyx-setup-receptionist.mjs <last4>, which points the number straight at the assistant again.
 // No outbound voice profile is set: the application only receives and answers inbound calls.
 
+import { resourcePrefix } from "./lib/assistant-template.mjs";
+
+const PREFIX = resourcePrefix(process.env);
 const BASE = "https://api.telnyx.com/v2";
-const APP_NAME = "N8 Builds Calls";
-const INSIGHT_NAME = "N8 Builds Call Summary";
-const GROUP_NAME = "N8 Builds Call Summaries";
-const ASSISTANT_NAME = "N8 Builds Receptionist";
+const APP_NAME = `${PREFIX} Calls`;
+const INSIGHT_NAME = `${PREFIX} Call Summary`;
+const GROUP_NAME = `${PREFIX} Call Summaries`;
+const ASSISTANT_NAME = `${PREFIX} Receptionist`;
 // The other lines' assistants (scripts/telnyx-assistant-sync.mjs makes them); each gets the summaries too when it exists.
-const OTHER_ASSISTANT_NAMES = ["Tech for Pros Receptionist"];
+// Comma-separated names of other assistants (for example one made from assistant/examples/) that get the summaries too.
+const OTHER_ASSISTANT_NAMES = (process.env.EXTRA_ASSISTANT_NAMES ?? "").split(",").map((n) => n.trim()).filter(Boolean);
 
 const key = process.env.TELNYX_API_KEY;
 const [rawBase, last4, rawFailover] = process.argv.slice(2);
@@ -191,8 +195,8 @@ const insightProperties = {
 const insightBody = {
   name: INSIGHT_NAME,
   instructions: [
-    "Summarize this phone call for the owner, Nathan Watkins, who could not take it.",
-    "The caller spoke with his AI receptionist.",
+    `Summarize this phone call for the owner${(process.env.OWNER_NAME ?? "").trim() ? `, ${(process.env.OWNER_NAME ?? "").trim()}` : ""}, who could not take it.`,
+    "The caller spoke with the owner's AI receptionist.",
     "Describe the call factually and briefly, using only what the caller actually said.",
     "Write every field in English, whatever language the caller spoke: translate what they said faithfully, and keep names, company names, phone numbers and email addresses exactly as given.",
     "Set spoken_language to the language the caller mostly spoke, as its English name.",

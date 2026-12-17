@@ -1,5 +1,5 @@
 {
-  "name": "N8 Builds Receptionist",
+  "name": "<<RESOURCE_PREFIX>> Receptionist",
   "model": "zai-org/GLM-5.3-Flash",
   "greeting": "Hi, you've reached <<OWNER_NAME>>. I'm Hazel, his AI assistant, on a recorded line. How can I help?",
   "enabled_features": [

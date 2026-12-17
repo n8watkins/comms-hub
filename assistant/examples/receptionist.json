@@ -1,7 +1,7 @@
 {
-  "name": "Tech for Pros Receptionist",
+  "name": "<<RESOURCE_PREFIX>> Example Receptionist",
   "model": "zai-org/GLM-5.3-Flash",
-  "greeting": "Thanks for calling Tech for Pros. I'm Hazel, an AI assistant, on a recorded line. How can I help?",
+  "greeting": "Thanks for calling Riverbend Plumbing. I'm Hazel, an AI assistant, on a recorded line. How can I help?",
   "enabled_features": [
     "telephony"
   ],

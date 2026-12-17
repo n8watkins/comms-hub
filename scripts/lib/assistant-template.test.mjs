@@ -22,7 +22,7 @@ const FILES = [
 const read = (name) => readFileSync(fileURLToPath(new URL(`../../assistant/${name}`, import.meta.url)), "utf8");
 
 test("speakEmail reads an address the way a voice says it", () => {
-  assert.equal(speakEmail("contact@example.co.uk"), "contact at example dot co dot uk");
+  assert.equal(speakEmail("contact@mail.example.org"), "contact at mail dot example dot org");
 });
 
 test("fillTemplate fills every placeholder and drops a trailing slash on the Worker address", () => {

@@ -7,7 +7,7 @@
 // ones the Worker itself signed, the Hub's call history, and tel: links to checked E.164 numbers.
 //
 // The layout every call email shares, top to bottom:
-//   1. Brand row: the line's icon and name (n8builds.dev), and the local time.
+//   1. Brand row: the line's icon and name (My line), and the local time.
 //   2. Flagged, when there are flags: the heading first, then a pill per flag.
 //   3. What happened, with its length and cost.
 //   4. Who called: name, caller type and organization, then the contact details once (Callback,

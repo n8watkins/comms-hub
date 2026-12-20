@@ -234,7 +234,7 @@ html.preview-host {
   color: var(--ink-3);
 }
 
-/* The n8builds.dev mark: the theme picks the monogram that reads on it (see ui/Brand.tsx). */
+/* The app's mark: the tile and the name (see ui/Brand.tsx). */
 .brand {
   display: inline-flex;
   align-items: center;
@@ -247,27 +247,7 @@ html.preview-host {
   flex: none;
   position: relative;
 }
-.brand-icon img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.brand-icon .on-dark {
-  display: none;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .brand-icon .on-light {
-    display: none;
-  }
-  :root:not([data-theme="light"]) .brand-icon .on-dark {
-    display: block;
-  }
-}
-:root[data-theme="dark"] .brand-icon .on-light {
-  display: none;
-}
-:root[data-theme="dark"] .brand-icon .on-dark {
+.brand-icon svg {
   display: block;
 }
 

@@ -1,10 +1,13 @@
 // Sets the audio formats (codecs) the app's Telnyx line may use, and reads the result back.
-// Only the "N8 Builds App" credential connection is touched: the leg between Telnyx and the Android app.
+// Only the "<prefix> App" credential connection is touched: the leg between Telnyx and the Android app.
 // Run with: pass-env run -- node scripts/telnyx-app-line-codecs.mjs OPUS G722 G711U G711A G729
 // With no formats it only prints the current list. Prints no number, address or key.
 
 const BASE = "https://api.telnyx.com/v2";
-const CONNECTION_NAME = "N8 Builds App";
+import { resourcePrefix } from "./lib/assistant-template.mjs";
+
+const PREFIX = resourcePrefix(process.env);
+const CONNECTION_NAME = `${PREFIX} App`;
 
 const key = process.env.TELNYX_API_KEY;
 if (!key) {

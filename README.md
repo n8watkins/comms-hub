@@ -4,10 +4,12 @@ Comms Hub is a small, low-cost phone system for a professional identity that doe
 A dedicated Telnyx number takes calls.
 A Cloudflare Worker screens each one, then sends it to an AI receptionist, to voicemail, or rejects it.
 Every call is stored in a database the owner controls, and a summary email arrives within seconds of hanging up.
-N8 Builds comes first.
-The same patterns are meant to be reused for TechForPros later, and personal communication stays separate.
+It is open source, and meant to be run by anyone on their own Telnyx account: see "Run it on your own Telnyx account" below.
+It handles a business line, or several, with personal communication kept separate.
+The examples in this repository (a plumbing company, "Riverbend Plumbing") are made up.
 
-Contact: contact@n8builds.dev
+The repository holds no one's phone numbers, addresses, ids or keys.
+Everything specific to one person comes from your own configuration: a gitignored `wrangler.local.jsonc`, a gitignored `.env`, and secrets on the Worker.
 
 ## What works today
 
@@ -35,6 +37,119 @@ In review (open pull requests, not on `main` yet):
 Not everything on `main` is deployed.
 This README describes what exists in the repository, not what runs in production.
 The deploy steps are in `worker/README.md` and `failover/README.md`.
+
+## Run it on your own Telnyx account
+
+This gets you a number that is answered by an AI receptionist, with voicemail as the fallback and a summary email after each call.
+The phone app, the Hub web app, Google contacts and calendar, ringing your own phone first, and texting are optional extras with their own sections in `worker/README.md` and `android/README.md`.
+Texting is built and switched off (`TEXTING` is `off`); leave it off unless you follow its section, because carriers require registration before a business may text.
+
+### What you need
+
+- A Telnyx account with a balance, one phone number on it, an API key and the account's public key (both in the Telnyx portal).
+- A Cloudflare account that can use Workers, D1, R2 and KV, with a sending domain onboarded to Cloudflare Email Sending for the call emails.
+- Node 24 and `git`.
+- About a dollar a month for the number, and about 5 cents a minute while the receptionist is on a call.
+  The Worker's spending limits (`DAILY_LIMIT_CENTS`, `MONTHLY_LIMIT_CENTS`) send calls to voicemail past a limit.
+  Check the Telnyx portal for real prices.
+
+### 1. Get the code and make your own configuration
+
+```sh
+git clone <the address of this repository or your fork> comms-hub
+cd comms-hub
+cp .env.example .env                                  # your settings and secrets, gitignored
+cp worker/wrangler.jsonc worker/wrangler.local.jsonc  # your ids and addresses, gitignored
+cp failover/wrangler.jsonc failover/wrangler.local.jsonc
+(cd worker && npm ci && npx wrangler login)
+(cd failover && npm ci)
+```
+
+The committed `wrangler.jsonc` files are templates with placeholder ids.
+Scripts and `scripts/worker-deploy-with-secrets.mjs` use `wrangler.local.jsonc` whenever it exists, and refuse to deploy a template.
+Any `wrangler` command you run yourself in `worker/` or `failover/` takes `-c wrangler.local.jsonc`.
+
+The docs in this repository show commands as `pass-env run -- <command>`, the maintainer's tool for putting secrets from a password store into a command.
+Use `node --env-file=.env <command>` instead; every script reads plain environment variables, listed in `.env.example`.
+
+### 2. Create the Cloudflare resources
+
+From `worker/` (if wrangler offers to add a binding to a config file, decline: your ids go in `wrangler.local.jsonc` by hand):
+
+```sh
+npx wrangler d1 create comms-hub-calls            # put the printed id in wrangler.local.jsonc, "database_id"
+npx wrangler r2 bucket create comms-hub-recordings
+npx wrangler r2 bucket create comms-hub-app-builds
+npx wrangler r2 bucket create comms-hub-db-backups
+npx wrangler d1 migrations apply comms-hub-calls --remote -c wrangler.local.jsonc
+```
+
+Then, from `failover/`, `npx wrangler kv namespace create comms-hub-failover-state`, and put its id in `failover/wrangler.local.jsonc` under `kv_namespaces`.
+
+In `worker/wrangler.local.jsonc`, set these plain values:
+
+- `WORKER_URL` to `https://comms-hub-calls.<your-subdomain>.workers.dev`, where the subdomain is your account's `workers.dev` subdomain (`npx wrangler whoami`, or the Cloudflare dashboard).
+- `OWNER_FIRST_NAME` to your first name.
+- Anything else you want different from the template (`RING_MODE`, `CALL_EMAILS`, the spending limits, quiet hours); each is explained in `worker/README.md`, "Configuration".
+
+In `failover/wrangler.local.jsonc`, set `MAIN_URL` to the same address.
+
+### 3. Fill in `.env`
+
+Set the plain settings in `.env`, which the receptionist's files are filled from:
+
+- `WORKER_URL`, the same address as above.
+- `OWNER_NAME`, `OWNER_FIRST_NAME`, `OWNER_DESCRIPTION`, `PUBLIC_CONTACT_EMAIL` and `PUBLIC_FACTS`.
+  `assistant/receptionist-instructions.md` and `assistant/receptionist.json` are a starting point written for one person (they say "he" and "his"), so read them and edit the wording to suit you.
+
+And the secrets: `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, `EMAIL_TO`, `EMAIL_FROM`, and two long random strings you make yourself for `LINK_SECRET` and `HEALTH_TOKEN` (for example `openssl rand -hex 32`).
+Leave `ASSISTANT_ID` empty for now.
+
+### 4. Create the receptionist and deploy
+
+```sh
+node --env-file=.env scripts/telnyx-assistant-sync.mjs --dry-run   # prints what would be sent, sends nothing
+node --env-file=.env scripts/telnyx-assistant-sync.mjs             # creates the assistant on Telnyx and prints its id
+```
+
+Put the printed id in `.env` as `ASSISTANT_ID`, then:
+
+```sh
+node --env-file=.env scripts/worker-deploy-with-secrets.mjs           # deploys the call Worker and sends its secrets
+node --env-file=.env scripts/telnyx-setup-routing.mjs https://comms-hub-calls.<your-subdomain>.workers.dev <last 4 digits of your number>
+node --env-file=.env scripts/worker-deploy-with-secrets.mjs failover  # the safety-net Worker
+node --env-file=.env scripts/telnyx-setup-routing.mjs https://comms-hub-calls.<your-subdomain>.workers.dev <last 4 digits> https://comms-hub-failover.<your-subdomain>.workers.dev
+```
+
+The deploy script prints only the names of the secrets it sends, never the values, and the values pass through memory rather than a file.
+The routing script reads everything back and exits with an error unless every line says `OK`.
+It also creates a few Telnyx resources named "Comms Hub Calls", "Comms Hub Receptionist" and so on.
+Set `RESOURCE_PREFIX` in `.env` to use another prefix, before the first run, and keep it the same afterward: the scripts find the resources again by name.
+
+### 5. Check it
+
+- `curl https://comms-hub-calls.<your-subdomain>.workers.dev/health` prints `ok`.
+- The same request to `/health/deep` with `Authorization: Bearer <your HEALTH_TOKEN>` answers `{"ok":true,...}`.
+- Call your number.
+  The receptionist answers, takes a message, and a summary email arrives within seconds of hanging up.
+- To name the line in your own words and give it your number, first run `node scripts/line-set.mjs --list` to see the default line's id (the database starts with one default line).
+  Then run `node --env-file=.env scripts/line-set.mjs <that id> --name "Your Business" --number <your number in E.164> --dry-run`, and again without `--dry-run`.
+
+### What stays yours
+
+- The Hub web app and the emails show the name "Comms Hub" and a generic tile.
+  Your line's own name comes from `line-set.mjs` as above; replacing the mark itself means editing `worker/web/src/ui/Brand.tsx` and the icon set in `worker/src/lines.ts`.
+- `assistant/examples/` is an example receptionist for a business, with made-up facts.
+  Copy it to `assistant/local/` (gitignored), edit it, and sync it with `--dir assistant/local`; or use it as a pattern for a second line (see "Lines" in `worker/README.md`).
+- Secrets belong on the Worker and in your environment, never in a file you commit.
+  `.env`, `wrangler.local.jsonc`, `google-services.json`, signing keys, recordings and database dumps are gitignored.
+
+### Before you publish a fork
+
+Run `node scripts/check-open-source-safe.mjs`.
+It reads the files git tracks and fails if it finds a real `workers.dev` address, a phone number outside the reserved test ranges, an email address on a real domain, a home-folder path, or a file that must stay local.
+Also scan the history, which the check does not: `gitleaks detect --source . --log-opts="--all"`.
+CI runs the first check on every pull request.
 
 ## How a call flows
 
@@ -114,10 +229,10 @@ flowchart TD
 | Identity | Scope | Line |
 |---|---|---|
 | Personal | Friends, family, private relationships | Existing personal line, outside this repo |
-| N8 Builds | Public professional identity, networking, recruiters, developers | Dedicated Telnyx number |
-| TechForPros | Clients, leads, vendors, partners | Dedicated Telnyx number, a second line in the same app |
+| Business line | Public professional identity, clients, leads, recruiters | Dedicated Telnyx number |
+| Second business line (optional) | A separate business or role | Dedicated Telnyx number, a second line in the same app |
 
-N8 Builds and TechForPros are two lines of one account: one app, one Worker, one call history, each call marked with its line's icon.
+Two business lines are two lines of one account: one app, one Worker, one call history, each call marked with its line's icon.
 Each line has its own receptionist, ring hours, meeting settings, booking calendar, summary address and outgoing caller id; the block list, spending limit, contacts and devices are shared.
 See "Lines" in `worker/README.md`.
 
@@ -144,7 +259,7 @@ Check the Telnyx portal for real spending.
 3. Ring the app first, with the owner's cell as the backup before the AI.
 4. Contacts lookup, so the receptionist and the call page know who is calling.
 5. Calendar booking of Google Meet appointments, with rules enforced in the backend.
-6. A second number, for TechForPros.
+6. A second number, for a second business line.
 7. A listening comparison of voice models, to decide whether the receptionist should move to a raw voice model behind the same handoff point.
 
 ## Deliberately not being built
@@ -183,7 +298,7 @@ Check the Telnyx portal for real spending.
 - [ ] Block list, spending limit and failover verified with real calls after deploy.
 - [ ] Voicemail and summary emails, and the call page, verified with real calls after deploy.
 - [ ] Incoming calls ring the phone app while locked, after long inactivity and across Wi-Fi and cellular changes.
-- [ ] Caller ID shows N8 Builds, never a personal number.
+- [ ] Caller ID shows your business name, never a personal number.
 - [ ] Missed, declined, busy and after-hours calls reach the right fallback.
 - [ ] The receptionist can book an authorized Google Meet appointment.
 - [ ] Recording and transcription honor the consent policy.

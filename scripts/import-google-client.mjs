@@ -8,7 +8,13 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-const REDIRECT = "https://comms-hub-calls.n8builds.workers.dev/google/callback";
+// The call Worker's own address (WORKER_URL, see .env.example) plus the path Google sends the owner back to.
+const WORKER_URL = (process.env.WORKER_URL ?? "").trim().replace(/\/+$/, "");
+if (!/^https:\/\/[^/\s]+$/.test(WORKER_URL)) {
+  console.error("WORKER_URL is missing or not https://host (the call Worker's address, no path). See .env.example.");
+  process.exit(1);
+}
+const REDIRECT = `${WORKER_URL}/google/callback`;
 
 const args = process.argv.slice(2);
 const force = args.includes("--force");

@@ -6,6 +6,7 @@
 
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { fillTemplate, missingMessage } from "./lib/assistant-template.mjs";
 
 const BASE = "https://api.telnyx.com/v2";
 const key = process.env.TELNYX_API_KEY;
@@ -45,8 +46,16 @@ async function call(method, path, body) {
 }
 
 const root = new URL("../assistant/", import.meta.url);
-const settings = JSON.parse(await readFile(fileURLToPath(new URL("receptionist.json", root)), "utf8"));
-const instructions = (await readFile(fileURLToPath(new URL("receptionist-instructions.md", root)), "utf8")).trim();
+// The files hold <<PLACEHOLDERS>> for everything specific to one person; they are filled from the environment.
+const settingsText = fillTemplate(await readFile(fileURLToPath(new URL("receptionist.json", root)), "utf8"), process.env);
+const instructionsText = fillTemplate(await readFile(fileURLToPath(new URL("receptionist-instructions.md", root)), "utf8"), process.env);
+const missing = [...new Set([...settingsText.missing, ...instructionsText.missing])];
+if (missing.length > 0) {
+  console.error(missingMessage(missing));
+  process.exit(1);
+}
+const settings = JSON.parse(settingsText.text);
+const instructions = instructionsText.text.trim();
 const definition = { ...settings, instructions };
 
 // 1. Create or update the assistant.

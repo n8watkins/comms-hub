@@ -102,7 +102,7 @@ export function pathFor(view: View): string {
 export function parseHashName(hash: string): View {
   const name = hash.replace(/^#/, "");
   if (name === "" || name === "calls") return { name: "calls", filter: "all" };
-  // "calls-missed", "calls-line-techforpros", "calls-missed-line-techforpros".
+  // "calls-missed", "calls-line-second", "calls-missed-line-second".
   const list = /^calls(?:-([a-z]+))?(?:-line-([a-z0-9-]{1,32}))?$/.exec(name);
   if (list && (list[1] === undefined || FILTERS.includes(list[1] as CallFilter))) {
     return { name: "calls", filter: (list[1] as CallFilter | undefined) ?? "all", ...(list[2] ? { line: list[2] } : {}) };

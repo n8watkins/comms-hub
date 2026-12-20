@@ -283,12 +283,12 @@ describe("migrations", () => {
 
   it("0024 fills a past call's line from the number it was made to, or from", async () => {
     for (const name of NAMES.filter((n) => n !== "0021_texting.sql" && n !== "0024_lines.sql")) await apply(name);
-    await fullRow("s-n8", "assistant");
-    await fullRow("s-tfp", "assistant");
+    await fullRow("s-main", "assistant");
+    await fullRow("s-second", "assistant");
     await fullRow("s-out", "human");
     await db.batch([
-      db.prepare("UPDATE calls SET to_number = '+15555550100', direction = 'incoming' WHERE call_session_id = 's-n8'"),
-      db.prepare("UPDATE calls SET to_number = '+15555550123', direction = NULL WHERE call_session_id = 's-tfp'"),
+      db.prepare("UPDATE calls SET to_number = '+15555550100', direction = 'incoming' WHERE call_session_id = 's-main'"),
+      db.prepare("UPDATE calls SET to_number = '+15555550123', direction = NULL WHERE call_session_id = 's-second'"),
       db.prepare("UPDATE calls SET from_number = '+15555550123', to_number = '+15555550142', direction = 'outgoing' WHERE call_session_id = 's-out'"),
     ]);
     // The migration's own statements, run against lines that already have numbers (as on a database where
@@ -299,14 +299,14 @@ describe("migrations", () => {
     await db.batch(queries.slice(0, firstUpdate).map((q) => db.prepare(q)));
     await db.batch([
       db.prepare("UPDATE lines SET number = '+15555550100' WHERE id = 'n8builds'"),
-      db.prepare("INSERT INTO lines (id, name, number, position, chip_bg, chip_fg, created_at, updated_at) VALUES ('techforpros', 'techforpros.com', '+15555550123', 1, '#0b5e5a', '#ffffff', 'c', 'u')"),
+      db.prepare("INSERT INTO lines (id, name, number, position, chip_bg, chip_fg, created_at, updated_at) VALUES ('second', 'Second line', '+15555550123', 1, '#0b5e5a', '#ffffff', 'c', 'u')"),
     ]);
     await db.batch(queries.slice(firstUpdate).map((q) => db.prepare(q)));
     const rows = await db.prepare("SELECT call_session_id AS id, line_id FROM calls ORDER BY call_session_id").all();
     expect(rows.results).toEqual([
-      { id: "s-n8", line_id: "n8builds" },
-      { id: "s-out", line_id: "techforpros" },
-      { id: "s-tfp", line_id: "techforpros" },
+      { id: "s-main", line_id: "n8builds" },
+      { id: "s-out", line_id: "second" },
+      { id: "s-second", line_id: "second" },
     ]);
   });
 

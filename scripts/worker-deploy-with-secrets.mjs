@@ -2,6 +2,7 @@
 // Needed for the first deploy (a Worker that does not exist yet cannot take `wrangler secret put`),
 // and usable any time the secrets should be refreshed from pass.
 // Run with: pass-env run -- node scripts/worker-deploy-with-secrets.mjs [calls|failover]
+// (or, without pass-env: node --env-file=.env scripts/worker-deploy-with-secrets.mjs [calls|failover]; see .env.example)
 // "calls" (the default) is the main call Worker in worker/, "failover" is the safety-net Worker in failover/.
 //
 // Required and optional secrets:
@@ -19,7 +20,7 @@
 // private temporary folder: the values pass through memory and are never stored. Only names are printed.
 
 import { execFileSync, spawn } from "node:child_process";
-import { createWriteStream, readFileSync } from "node:fs";
+import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,13 +69,23 @@ if (!target) {
 }
 const cwd = fileURLToPath(new URL(target.folder, import.meta.url));
 
-// The required list here must match wrangler.jsonc: Wrangler refuses a deploy while a required secret is
+// The committed wrangler.jsonc is a template with placeholder ids. Your own values live in wrangler.local.jsonc
+// (gitignored, a copy of the template); it is used whenever it exists, and a template with placeholders is never deployed.
+const configFile = existsSync(join(cwd, "wrangler.local.jsonc")) ? "wrangler.local.jsonc" : "wrangler.jsonc";
+const config = readFileSync(join(cwd, configFile), "utf8");
+if (/"(?:database_id|id)"\s*:\s*"0{8}(?:-0{4}){3}-0{12}"|"(?:database_id|id)"\s*:\s*"0{32}"|"MAIN_URL"\s*:\s*"[^"]*your-subdomain/.test(config)) {
+  console.error(`${target.folder}${configFile} still has the template's placeholder ids or addresses.`);
+  console.error(`Copy it to ${target.folder}wrangler.local.jsonc, fill in your own ids (README, "Run it on your own Telnyx account"), and run again.`);
+  process.exit(1);
+}
+console.log(`Deploying with ${target.folder}${configFile}.`);
+
+// The required list here must match the config: Wrangler refuses a deploy while a required secret is
 // missing on the Worker, and a name missing here would never be sent.
-const config = readFileSync(join(cwd, "wrangler.jsonc"), "utf8");
 const block = /"secrets"\s*:\s*\{\s*"required"\s*:\s*\[([^\]]*)\]/.exec(config);
 const declared = block ? [...block[1].matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1]).sort() : null;
 if (!declared || declared.join(",") !== [...target.required].sort().join(",")) {
-  console.error(`The required secrets here do not match secrets.required in ${target.folder}wrangler.jsonc. Update this script.`);
+  console.error(`The required secrets here do not match secrets.required in ${target.folder}${configFile}. Update this script, or your local copy of the template.`);
   process.exit(1);
 }
 
@@ -93,7 +104,7 @@ if (target.optionalDeclarations) {
 const set = (name) => typeof process.env[name] === "string" && process.env[name] !== "";
 const missing = target.required.filter((n) => !set(n));
 if (missing.length) {
-  console.error(`Missing required secrets: ${missing.join(", ")}. Run through pass-env, with each listed in .env.pass.`);
+  console.error(`Missing required secrets: ${missing.join(", ")}. Put them in the environment (see .env.example), for example with node --env-file=.env.`);
   process.exit(1);
 }
 const optionalSent = target.optional.filter(set);
@@ -112,7 +123,7 @@ const dir = await mkdtemp(join(tmpdir(), "comms-hub-deploy-"));
 const pipe = join(dir, "secrets.json");
 execFileSync("mkfifo", ["-m", "600", pipe]);
 
-const child = spawn("npx", ["wrangler", "deploy", "--secrets-file", pipe], { cwd, env, stdio: ["ignore", "inherit", "inherit"] });
+const child = spawn("npx", ["wrangler", "deploy", "--config", configFile, "--secrets-file", pipe], { cwd, env, stdio: ["ignore", "inherit", "inherit"] });
 // Opening a named pipe for writing waits until wrangler opens it for reading.
 const writer = createWriteStream(pipe);
 writer.on("error", () => {});

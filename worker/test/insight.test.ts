@@ -87,7 +87,7 @@ describe("POST /telnyx/insight", () => {
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) {
       expect(link).toMatch(
-        /^https:\/\/hub\.example\.test\/(blocklist\?action=(block|voicemail)&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+(#(recording|transcript))?$|brand\/(n8-tile-72|icon-[a-z]+-(blue|red|gray|white))\.png$|google\/save-contact\/[\w-]+\/\d+\/[\w-]+$)/,
+        /^https:\/\/hub\.example\.test\/(blocklist\?action=(block|voicemail)&(amp;)?number=%2B15555550100&|calls\/sess-1\/\d+\/[\w-]+(#(recording|transcript))?$|brand\/(comms-tile-72|icon-[a-z]+-(blue|red|gray|white))\.png$|google\/save-contact\/[\w-]+\/\d+\/[\w-]+$)/,
       );
     }
     expect(mail.text + mail.html).toContain("[link removed]");
@@ -100,7 +100,7 @@ describe("POST /telnyx/insight", () => {
     // This call has neither a recording nor a transcript yet, so neither is offered.
     expect(mail.html).not.toContain(">Listen</a>");
     expect(mail.html).not.toContain(">Read transcript</a>");
-    expect(mail.html).toContain('src="https://hub.example.test/brand/n8-tile-72.png"');
+    expect(mail.html).toContain('src="https://hub.example.test/brand/comms-tile-72.png"');
   });
 
   it("links the Hub, and offers the undo for a number already on the voicemail list", async () => {

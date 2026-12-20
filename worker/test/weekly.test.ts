@@ -213,7 +213,7 @@ describe("the weekly email", () => {
     expect(t).not.toMatch(/\d+ cents/);
 
     const h = mail.html;
-    expect(h).toContain("n8builds.dev");
+    expect(h).toContain("My line");
     expect(h).toContain("Totals");
     expect(h).toContain("New caller · 1 call · latest Tue 11:30 AM");
     expect(h).toContain("2 calls · latest Thu 11:00 AM");

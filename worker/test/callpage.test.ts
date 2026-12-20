@@ -115,7 +115,7 @@ describe("GET /calls/...", () => {
     expect(html).toContain("<b>Hazel answered</b>");
     // The brand: the same tile as the emails, in light and dark.
     expect(html).toContain(
-      '<span class="brand"><img src="/brand/n8-tile-24.png" srcset="/brand/n8-tile-24.png 1x, /brand/n8-tile-48.png 2x, /brand/n8-tile-72.png 3x" width="24" height="24" alt=""><span>n8builds.dev</span></span>',
+      '<span class="brand"><img src="/brand/comms-tile-24.png" srcset="/brand/comms-tile-24.png 1x, /brand/comms-tile-48.png 2x, /brand/comms-tile-72.png 3x" width="24" height="24" alt=""><span>My line</span></span>',
     );
     // The recording sits right under the summary card; the details and transcript follow.
     expect(html.indexOf('id="recording"')).toBeLessThan(html.indexOf("<h2>Details</h2>"));
@@ -431,7 +431,7 @@ describe("renderCallPage for a voicemail", () => {
   });
 
   it("names the line from the called number", () => {
-    expect(renderCallPage(base)).toContain("<span>n8builds.dev</span>");
+    expect(renderCallPage(base)).toContain("<span>My line</span>");
   });
 
   it("says a number on the voicemail list went there on purpose", () => {
@@ -455,17 +455,9 @@ describe("callMedia", () => {
 describe("GET /brand/...", () => {
   it("serves the brand and button icons as public, cacheable PNGs and nothing else", async () => {
     const files = [
-      ["n8builds-20.png", 20],
-      ["n8builds-40.png", 40],
-      ["n8-tile-24.png", 24],
-      ["n8-tile-48.png", 48],
-      ["n8-tile-72.png", 72],
-      ["n8-mark-24.png", 24],
-      ["n8-mark-48.png", 48],
-      ["n8-mark-72.png", 72],
-      ["tfp-tile-24.png", 24],
-      ["tfp-tile-48.png", 48],
-      ["tfp-tile-72.png", 72],
+      ["comms-tile-24.png", 24],
+      ["comms-tile-48.png", 48],
+      ["comms-tile-72.png", 72],
       // Every email icon: action icons at 54 px (18 px drawn), detail icons at 48 px (16 px drawn).
       ...Object.keys(ICON_FILES).map((f) => [f, f.endsWith("-gray.png") ? 48 : 54] as const),
     ] as const;
@@ -483,8 +475,8 @@ describe("GET /brand/...", () => {
       expect([view.getUint32(16), view.getUint32(20)]).toEqual([size, size]);
       expect(bytes.byteLength).toBeLessThan(4096);
     }
-    for (const bad of ["x.png", "../index.ts", "", "toString", "n8builds-20.png/x"]) expect((await get(`${ORIGIN}${BRAND_PATH}/${bad}`)).status).toBe(404);
-    expect((await get(`${ORIGIN}${BRAND_PATH}/n8builds-20.png`, { method: "POST" })).status).toBe(404);
+    for (const bad of ["x.png", "../index.ts", "", "toString", "comms-tile-24.png/x"]) expect((await get(`${ORIGIN}${BRAND_PATH}/${bad}`)).status).toBe(404);
+    expect((await get(`${ORIGIN}${BRAND_PATH}/comms-tile-24.png`, { method: "POST" })).status).toBe(404);
     expect(iconBytes("constructor")).toBeNull();
   });
 });

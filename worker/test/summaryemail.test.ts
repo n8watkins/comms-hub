@@ -3,10 +3,10 @@ import type { CallRow } from "../src/calls";
 import { normalizeSummary } from "../src/summaryfields";
 import { BUILTIN_DEFAULT_LINE, NEW_LINE_CHIP, lineForNumber, lineOfCall, type Line } from "../src/lines";
 
-const TFP: Line = {
+const SECOND: Line = {
   ...BUILTIN_DEFAULT_LINE,
-  id: "techforpros",
-  name: "techforpros.com",
+  id: "second",
+  name: "Second line",
   number: "+15555550123",
   isDefault: false,
   position: 1,
@@ -251,7 +251,7 @@ describe("body", () => {
 
   it("opens with the line, the time, what happened, the length and the cost", () => {
     const mail = composeSummaryEmail({ ...recruiter, ended_by: "message_taken" }, ctx({ assetOrigin: "https://hub.example.test" }));
-    const top = mail.html.indexOf("n8builds.dev");
+    const top = mail.html.indexOf("My line");
     expect(top).toBeGreaterThan(-1);
     expect(top).toBeLessThan(mail.html.indexOf("Alex Example</div>"));
     // The time may break only between the day and the clock.
@@ -259,8 +259,8 @@ describe("body", () => {
     expect(mail.html).toContain("Message&nbsp;taken");
     expect(mail.html).toContain('<span style="white-space:nowrap">2 min 5 s call</span> &middot; <span style="white-space:nowrap">about $0.17</span>');
     // The brand icon is the tile, which reads on white and on Gmail's dark recoloring alike.
-    expect(mail.html).toContain('src="https://hub.example.test/brand/n8-tile-72.png" width="24" height="24" alt=""');
-    expect(mail.text.split("\n").slice(0, 4)).toEqual(["n8builds.dev, Tue, Dec 1, 2:14 PM PST", "Message taken", "2 min 5 s call. Estimated cost: $0.17 (3 billed minutes)", ""]);
+    expect(mail.html).toContain('src="https://hub.example.test/brand/comms-tile-72.png" width="24" height="24" alt=""');
+    expect(mail.text.split("\n").slice(0, 4)).toEqual(["My line, Tue, Dec 1, 2:14 PM PST", "Message taken", "2 min 5 s call. Estimated cost: $0.17 (3 billed minutes)", ""]);
     expect(mail.html).not.toMatch(/\d cents/);
     expect(mail.text).not.toMatch(/\d cents/);
   });
@@ -271,20 +271,20 @@ describe("body", () => {
 
   it("names the line from the called number, and shows the brand as text without an origin", () => {
     const mail = composeSummaryEmail(recruiter, ctx());
-    expect(mail.html).toContain(">n8builds.dev</td>");
+    expect(mail.html).toContain(">My line</td>");
     expect(mail.html).not.toContain("<img");
-    const tfp = composeSummaryEmail(recruiter, ctx({ line: TFP, assetOrigin: "https://hub.example.test" }));
-    expect(tfp.html).toContain(">techforpros.com</td>");
-    expect(tfp.html).not.toContain("brand/n8-");
-    expect(tfp.text.startsWith("techforpros.com, ")).toBe(true);
-    const lines = [BUILTIN_DEFAULT_LINE, TFP];
-    expect(lineForNumber(lines, "+15555550123").name).toBe("techforpros.com");
-    expect(lineForNumber(lines, "+15555550999").name).toBe("n8builds.dev");
-    expect(lineForNumber(lines, null).name).toBe("n8builds.dev");
+    const second = composeSummaryEmail(recruiter, ctx({ line: SECOND, assetOrigin: "https://hub.example.test" }));
+    expect(second.html).toContain(">Second line</td>");
+    expect(second.html).not.toContain("brand/main-");
+    expect(second.text.startsWith("Second line, ")).toBe(true);
+    const lines = [BUILTIN_DEFAULT_LINE, SECOND];
+    expect(lineForNumber(lines, "+15555550123").name).toBe("Second line");
+    expect(lineForNumber(lines, "+15555550999").name).toBe("My line");
+    expect(lineForNumber(lines, null).name).toBe("My line");
     // The stored line wins over the called number.
-    expect(lineOfCall(lines, { line_id: "techforpros", to_number: "+15555550999" }).name).toBe("techforpros.com");
+    expect(lineOfCall(lines, { line_id: "second", to_number: "+15555550999" }).name).toBe("Second line");
     // A call on a line since removed reads as the default line.
-    expect(lineOfCall(lines, { line_id: "gone", to_number: null }).name).toBe("n8builds.dev");
+    expect(lineOfCall(lines, { line_id: "gone", to_number: null }).name).toBe("My line");
   });
 
   it("says plainly when the assistant ended the call early, and makes it stand out", () => {
@@ -396,7 +396,7 @@ describe("body", () => {
     // and Send to voicemail, Listen and Read transcript: every image a file on this Worker.
     const imgs = [...mail.html.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]);
     expect(imgs).toEqual([
-      "https://hub.example.test/brand/n8-tile-72.png",
+      "https://hub.example.test/brand/comms-tile-72.png",
       "https://hub.example.test/brand/icon-callback-gray.png",
       "https://hub.example.test/brand/icon-unverified-gray.png",
       "https://hub.example.test/brand/icon-email-gray.png",
@@ -430,9 +430,9 @@ describe("body", () => {
 
   it("puts the line and what happened in the inbox preview", () => {
     const mail = composeSummaryEmail({ ...recruiter, ended_by: "message_taken" }, ctx());
-    expect(mail.html).toMatch(/<div style="display:none[^>]*>n8builds\.dev\. Message taken\. Next step: Call back tomorrow morning/);
+    expect(mail.html).toMatch(/<div style="display:none[^>]*>My line\. Message taken\. Next step: Call back tomorrow morning/);
     const flagged = composeSummaryEmail({ ...recruiter, flags: ["sales_pitch"] }, ctx());
-    expect(flagged.html).toMatch(/<div style="display:none[^>]*>n8builds\.dev\. Flagged: Sales pitch\. /);
+    expect(flagged.html).toMatch(/<div style="display:none[^>]*>My line\. Flagged: Sales pitch\. /);
   });
 
   it("escapes caller text and never turns a link the caller said into a link", () => {
@@ -569,8 +569,8 @@ describe("call flags", () => {
     expect(mail.html).toMatch(/font-size:18px;line-height:24px;font-weight:800;color:#4a2a9e">Flagged<\/div><div style="margin-top:8px;line-height:0;font-size:0"><span/);
     expect(mail.html.indexOf(">Flagged<")).toBeLessThan(mail.html.indexOf("Alex Example</div>"));
     expect(mail.html.indexOf(">Flagged<")).toBeLessThan(mail.html.indexOf("Hazel&nbsp;answered"));
-    expect(mail.html.indexOf(">Flagged<")).toBeGreaterThan(mail.html.indexOf("n8builds.dev"));
-    expect(mail.text.split("\n").slice(0, 4)).toEqual(["n8builds.dev, Tue, Dec 1, 2:14 PM PST", "", "FLAGGED: Sales pitch, Crisis, Asked about codes", ""]);
+    expect(mail.html.indexOf(">Flagged<")).toBeGreaterThan(mail.html.indexOf("My line"));
+    expect(mail.text.split("\n").slice(0, 4)).toEqual(["My line, Tue, Dec 1, 2:14 PM PST", "", "FLAGGED: Sales pitch, Crisis, Asked about codes", ""]);
     const order = ["Sales pitch", "Crisis", "Asked about codes"].map((l) => mail.html.indexOf(`>${l}</span>`));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     // Filled for block and care flags, outlined for notes: the level reads without color.

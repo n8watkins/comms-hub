@@ -1044,7 +1044,7 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, you've reached N8 Builds. This is Hazel, the assistant. Who's calling?",
+     "text": "Hi, you've reached Example Co. This is Hazel, the assistant. Who's calling?",
      "at": "2026-12-01T09:36:56.055Z"
     },
     {
@@ -1189,7 +1189,7 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, you've reached N8 Builds. This is Hazel. Who's calling?",
+     "text": "Hi, you've reached Example Co. This is Hazel. Who's calling?",
      "at": "2026-12-01T08:14:56.055Z"
     },
     {
@@ -1256,12 +1256,12 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, you've reached N8 Builds. This is Hazel. Who's calling?",
+     "text": "Hi, you've reached Example Co. This is Hazel. Who's calling?",
      "at": "2026-12-01T07:39:55.055Z"
     },
     {
      "role": "caller",
-     "text": "Hey there, we're updating the business listing for N8 Builds, can you confirm the owner's email?",
+     "text": "Hey there, we're updating the business listing for Example Co, can you confirm the owner's email?",
      "at": "2026-12-01T07:40:00.055Z"
     },
     {
@@ -1381,7 +1381,7 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, you've reached N8 Builds. This is Hazel. How can I help?",
+     "text": "Hi, you've reached Example Co. This is Hazel. How can I help?",
      "at": "2026-11-30T07:50:56.055Z"
     },
     {
@@ -1488,7 +1488,7 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, this is Hazel, the assistant at N8 Builds. Who's calling?",
+     "text": "Hi, this is Hazel, the assistant at Example Co. Who's calling?",
      "at": "2026-11-29T07:50:55.055Z"
     },
     {
@@ -1570,7 +1570,7 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, you've reached N8 Builds. This is Hazel.",
+     "text": "Hi, you've reached Example Co. This is Hazel.",
      "at": "2026-11-29T04:50:55.055Z"
     },
     {
@@ -1641,7 +1641,7 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, this is Hazel, the assistant at N8 Builds.",
+     "text": "Hi, this is Hazel, the assistant at Example Co.",
      "at": "2026-11-28T06:50:55.055Z"
     },
     {
@@ -1697,12 +1697,12 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, you've reached N8 Builds. This is Hazel.",
+     "text": "Hi, you've reached Example Co. This is Hazel.",
      "at": "2026-11-27T07:50:55.055Z"
     },
     {
      "role": "caller",
-     "text": "Hi Hazel, Sam here. I maintain a library that overlaps with the N8 Builds webhook package.",
+     "text": "Hi Hazel, Sam here. I maintain a library that overlaps with the Example Co webhook package.",
      "at": "2026-11-27T07:50:59.055Z"
     },
     {
@@ -1849,7 +1849,7 @@
    "transcript": [
     {
      "role": "assistant",
-     "text": "Hi, you've reached N8 Builds. This is Hazel.",
+     "text": "Hi, you've reached Example Co. This is Hazel.",
      "at": "2026-11-24T05:50:55.055Z"
     },
     {

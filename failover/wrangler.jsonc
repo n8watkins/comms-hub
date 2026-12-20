@@ -1,4 +1,7 @@
 {
+  // THIS FILE IS THE TEMPLATE: no real ids or addresses. Copy it to `wrangler.local.jsonc` (gitignored), fill in
+  // your own values there, and deploy with `scripts/worker-deploy-with-secrets.mjs failover`, which uses the local
+  // file when it exists. See the README, "Run it on your own Telnyx account".
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "comms-hub-failover",
   "main": "src/index.ts",
@@ -10,14 +13,15 @@
   "kv_namespaces": [
     {
       "binding": "STATE",
-      // The id printed by `wrangler kv namespace create comms-hub-failover-state`.
-      "id": "2352c64ef9d244e497f820a021fb02f5"
+      // Replace (in wrangler.local.jsonc) with the id printed by `wrangler kv namespace create comms-hub-failover-state`.
+      "id": "00000000000000000000000000000000"
     }
   ],
   "send_email": [{ "name": "EMAIL" }],
   "vars": {
     // The main Worker's base URL, https only, no trailing path.
-    "MAIN_URL": "https://comms-hub-calls.n8builds.workers.dev"
+    // Replace (in wrangler.local.jsonc) with your call Worker's address: https://comms-hub-calls.<your-subdomain>.workers.dev
+    "MAIN_URL": "https://comms-hub-calls.your-subdomain.workers.dev"
   },
   // Set each one with `wrangler secret put <NAME>`; nothing identifying lives in this file.
   "secrets": {

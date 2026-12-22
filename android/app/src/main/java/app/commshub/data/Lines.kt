@@ -5,9 +5,6 @@ import com.google.gson.JsonObject
 import app.commshub.hub.HubResponses
 import app.commshub.hub.HubResult
 
-/** The icon tiles the app carries for the account's lines. The server names a tile by its web address; the app draws its own copy. */
-enum class LineIconSet { DEFAULT }
-
 /**
  * One phone line of the account (`line` on every API item, and `GET /api/lines`). Only the last four digits of the
  * number ever reach the app. [name] is what the server shows for the line, as the business writes it.
@@ -16,8 +13,8 @@ data class LineInfo(
     val id: String,
     val name: String,
     val numberLast4: String?,
-    /** The tile to draw, or null for a line without an icon (its name is shown alone). */
-    val icon: LineIconSet?,
+    /** The name of the icon set whose tile to draw (`LineIcons`), or null for a line without an icon. */
+    val icon: String?,
     val isDefault: Boolean = false,
 )
 
@@ -44,14 +41,11 @@ object LinesParser {
         return array.mapNotNull { line(it) }
     }
 
-    /** The tile a server icon (`{x1, x2, x3}` web addresses of `/brand/<set>-tile-<size>.png`) names, or null. */
-    private fun iconSet(icon: JsonElement?): LineIconSet? {
+    /** The icon set a server icon (`{x1, x2, x3}` web addresses of `/brand/<set>-tile-<size>.png`) names, or null. */
+    private fun iconSet(icon: JsonElement?): String? {
         val url = icon?.takeIf(JsonElement::isJsonObject)?.asJsonObject?.text("x1") ?: return null
         val file = url.substringAfterLast('/')
-        return when {
-            file.startsWith("comms-tile-") -> LineIconSet.DEFAULT
-            else -> null
-        }
+        return TILE_FILE.matchEntire(file)?.groupValues?.get(1)
     }
 
     private fun JsonObject.text(name: String): String? =
@@ -59,6 +53,7 @@ object LinesParser {
 
     private val ID = Regex("^[a-z0-9][a-z0-9-]{0,39}$")
     private val LAST4 = Regex("^\\d{4}$")
+    private val TILE_FILE = Regex("([a-z0-9][a-z0-9-]*)-tile-\\d+\\.png")
 }
 
 /**

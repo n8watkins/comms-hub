@@ -27,6 +27,7 @@ const FORBIDDEN_FILE = [
   /(^|\/)\.dev\.vars/,
   /(^|\/)wrangler\.local\.jsonc$/,
   /(^|\/)google-services\.json$/,
+  /^brand\/local\//,
   /\.(jks|keystore|p12|pem)$/,
   /\.(mp3|wav|m4a|sqlite3?|db)$/,
 ];

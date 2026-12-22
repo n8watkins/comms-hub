@@ -10,10 +10,9 @@ import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import android.graphics.BitmapFactory
 import app.commshub.R
 import app.commshub.data.LineInfo
-import app.commshub.ui.components.lineIconRes
+import app.commshub.ui.components.LineIcons
 import app.commshub.ui.meetings.MeetingText
 import java.time.ZoneId
 import java.util.Locale
@@ -39,7 +38,7 @@ class HubNotifications(private val context: Context) {
     private fun NotificationCompat.Builder.nameLine(lineId: String?): NotificationCompat.Builder {
         val line = lineFor(lineId) ?: return this
         setSubText(context.getString(R.string.notify_line_subtext, line.name))
-        line.icon?.let { icon -> BitmapFactory.decodeResource(context.resources, lineIconRes(icon))?.let(::setLargeIcon) }
+        line.icon?.let { LineIcons.tile(context, it) }?.let(::setLargeIcon)
         return this
     }
 

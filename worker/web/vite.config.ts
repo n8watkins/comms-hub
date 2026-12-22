@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -42,6 +42,23 @@ function previewFragment(): Plugin {
 }
 
 /**
+ * Adds the deployment's own line icons (brand/local/line-icons, gitignored; see brand/README.md) to the build as
+ * /brand/<set>-tile-<size>.png, where the Worker reads them (../src/lines.ts). Without the folder nothing is added.
+ */
+function localLineIcons(): Plugin {
+  const folder = fileURLToPath(new URL("../../brand/local/line-icons/", import.meta.url));
+  return {
+    name: "hub-local-line-icons",
+    apply: "build",
+    generateBundle() {
+      const files = existsSync(folder) ? readdirSync(folder).filter((f) => /^[a-z0-9][a-z0-9-]*-tile-(24|48|72)\.png$/.test(f)) : [];
+      for (const file of files) this.emitFile({ type: "asset", fileName: `brand/${file}`, source: readFileSync(`${folder}${file}`) });
+      console.log(files.length > 0 ? `Line icons from brand/local: ${files.join(", ")}` : "Line icons: only the generic tile (no brand/local/line-icons).");
+    },
+  };
+}
+
+/**
  * `virtual:preview-audio`: the fake voicemail audio as data URLs, made from the dataset exactly as the
  * local end-to-end Worker's recordings are (scripts/seed.mjs). Empty outside the preview build.
  */
@@ -72,7 +89,7 @@ function previewAudio(preview: boolean): Plugin {
 export default defineConfig(({ mode }) => {
   const preview = mode === "preview";
   return {
-    plugins: [react(), previewAudio(preview), ...(preview ? [previewHtml(), viteSingleFile({ removeViteModuleLoader: true }), previewFragment()] : [])],
+    plugins: [react(), previewAudio(preview), ...(preview ? [previewHtml(), viteSingleFile({ removeViteModuleLoader: true }), previewFragment()] : [localLineIcons()])],
     define: { __PREVIEW__: JSON.stringify(preview) },
     // The preview file has no public/ next to it; its icons are not needed.
     publicDir: preview ? false : "public",

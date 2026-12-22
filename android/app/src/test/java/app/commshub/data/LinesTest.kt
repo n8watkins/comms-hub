@@ -10,8 +10,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Fake lines: the ids and icon files are the server's (worker/src/lines.ts); the digits are made up. */
-internal val MAIN_LINE = LineInfo("main", "My line", "0100", LineIconSet.DEFAULT, isDefault = true)
-internal val SECOND_LINE = LineInfo("second", "Second line", "0188", LineIconSet.DEFAULT)
+internal val MAIN_LINE = LineInfo("main", "My line", "0100", "comms", isDefault = true)
+internal val SECOND_LINE = LineInfo("second", "Second line", "0188", "comms")
 
 class LinesParserTest {
 
@@ -40,9 +40,17 @@ class LinesParserTest {
     }
 
     @Test
-    fun `an icon the app has no tile for reads as no icon`() {
-        val line = LinesParser.line(element("""{"id":"x","name":"X","icon":{"x1":"https://example.test/brand/other-tile-48.png"}}"""))!!
-        assertNull(line.icon)
+    fun `an icon of the deployment's own reads as its set's name`() {
+        val line = LinesParser.line(element("""{"id":"x","name":"X","icon":{"x1":"https://example.test/brand/my-shop-tile-24.png"}}"""))!!
+        assertEquals("my-shop", line.icon)
+    }
+
+    @Test
+    fun `an icon address that names no tile reads as no icon`() {
+        for (file in listOf("logo.png", "-tile-24.png", "a/..-tile-24.png", "x-tile-24.svg", "")) {
+            val line = LinesParser.line(element("""{"id":"x","name":"X","icon":{"x1":"https://example.test/brand/$file"}}"""))!!
+            assertNull(file, line.icon)
+        }
     }
 
     @Test

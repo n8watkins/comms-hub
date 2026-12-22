@@ -19,13 +19,13 @@ import app.commshub.data.CallItem
 import app.commshub.data.CallKind
 import app.commshub.data.FromLine
 import app.commshub.data.LineFilter
-import app.commshub.data.LineIconSet
 import app.commshub.data.LineInfo
 import app.commshub.data.Meeting
 import app.commshub.data.MeetingKind
 import app.commshub.data.MeetingStatus
 import app.commshub.ui.components.LineSwitcher
 import app.commshub.ui.components.LineSwitcherMode
+import app.commshub.ui.components.LineIcons
 import app.commshub.ui.components.LocalLines
 import app.commshub.ui.contacts.ContactSearchEntry
 import app.commshub.ui.dialer.LocalStartCall
@@ -61,7 +61,7 @@ import java.time.temporal.ChronoUnit
 class LineSwitcherScreenshotTest {
     @get:Rule val rule = createComposeRule()
 
-    private val main = LineInfo("main", "My line", "0100", LineIconSet.DEFAULT, isDefault = true)
+    private val main = LineInfo("main", "My line", "0100", LineIcons.GENERIC, isDefault = true)
     private val second = LineInfo("second", "Second line", "0188", null)
     private val both = listOf(main, second)
 

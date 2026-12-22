@@ -7,9 +7,11 @@
 // When the table cannot be read (D1 trouble, or the migration not applied yet), BUILTIN_DEFAULT_LINE stands in
 // for it, so a call is never refused for want of a line.
 //
-// Icons are small PNGs served by this Worker at /brand/<file>. A line names an icon set (ICON_SETS) or none; a
-// line without an icon shows its name only. Email clients fetch the icons over HTTPS (Gmail through its image
-// proxy); when images are off, the line's name still identifies it, so the icon is never the only signal.
+// Icons are small PNGs served by this Worker at /brand/<file>. A line names an icon set or none: the generic
+// `default` (ICON_SETS), or one of the deployment's own from brand/local/line-icons (brand/README.md), which the
+// web build adds to the assets. A line without an icon shows its name only. Email clients fetch the icons over
+// HTTPS (Gmail through its image proxy); when images are off, the line's name still identifies it, so the icon is
+// never the only signal.
 //
 // The icon is the square tile: Gmail's dark mode recolors an email's light backgrounds to dark but never touches
 // images, and it does not reliably honor prefers-color-scheme, so one image has to read on white and on dark gray.
@@ -29,16 +31,31 @@ export interface LineIcon {
   dark: readonly [string, string, string];
 }
 
-/** The icon sets this Worker serves, by the name a line stores in `lines.icon`. */
+/** The icon sets built into this Worker, by the name a line stores in `lines.icon`. */
 export const ICON_SETS: Readonly<Record<string, LineIcon>> = {
-  // The generic Comms Hub tile. To brand a line, add a set here and its PNG files below (ICONS), then
-  // `node scripts/line-set.mjs <line> --icon <set>`.
+  // The generic Comms Hub tile. A deployment's own icons are not listed here (see iconSetFiles).
   default: {
     email: "comms-tile-72.png",
     light: ["comms-tile-24.png", "comms-tile-48.png", "comms-tile-72.png"],
     dark: ["comms-tile-24.png", "comms-tile-48.png", "comms-tile-72.png"],
   },
 };
+
+const ICON_SET_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
+/** A tile of a deployment's own icon set: `<set>-tile-<24|48|72>.png`. */
+const OWN_TILE_FILE = /^[a-z0-9][a-z0-9-]{0,29}-tile-(24|48|72)\.png$/;
+
+/**
+ * The files of an icon set, or null for a name no set can have. A set that is not built in is the deployment's own
+ * and its files are named by rule; one that was never added is served as the generic tile (handleBrandAsset).
+ */
+export function iconSetFiles(set: string): LineIcon | null {
+  if (Object.prototype.hasOwnProperty.call(ICON_SETS, set)) return ICON_SETS[set] ?? null;
+  if (!ICON_SET_NAME.test(set)) return null;
+  const tiles = [`${set}-tile-24.png`, `${set}-tile-48.png`, `${set}-tile-72.png`] as const;
+  return { email: tiles[2], light: tiles, dark: tiles };
+}
+
 export interface Line {
   id: LineId;
   /** The name shown beside the icon, as the business writes it (its web address). */
@@ -126,7 +143,7 @@ export function lineFromRow(row: LineRow): Line {
     iconSet,
     chipBg: row.chip_bg,
     chipFg: row.chip_fg,
-    icon: iconSet ? (ICON_SETS[iconSet] ?? null) : null,
+    icon: iconSet ? iconSetFiles(iconSet) : null,
     assistantId: blank(row.assistant_id),
     bookingCalendarId: blank(row.booking_calendar_id),
     summaryEmail: blank(row.summary_email),
@@ -247,7 +264,7 @@ export const BUTTON_ICON_SIZE = 18;
 /** Detail icons (beside a field label) are drawn at this size (px); the files are 3x. */
 export const DETAIL_ICON_SIZE = 16;
 
-// Kept as base64 so the Worker needs no asset binding. Every file is a small PNG:
+// The built-in files, kept as base64. Every file is a small PNG:
 // - comms-tile-*: the generic line tile (a rounded teal square with a white ring and dot), at 1x, 2x and 3x.
 // - icon-*: the line icons of icons.ts, rendered from the same SVG drawings (iconfiles.ts).
 const ICONS: Record<string, string> = {
@@ -273,19 +290,58 @@ export function iconBytes(file: string): Uint8Array | null {
   return b64 ? decode(b64) : null;
 }
 
-/** GET /brand/<file>: a public, cacheable icon. Anything else under /brand is a plain 404. */
-export function handleBrandAsset(request: Request): Response {
+/** The part of the ASSETS binding used here. */
+export interface AssetSource {
+  fetch(request: Request): Promise<Response>;
+}
+
+// The built-in files never change under the same name; a new icon gets a new name.
+const BUILTIN_CACHE = "public, max-age=31536000, immutable";
+// A deployment may replace its own icon without renaming it.
+const OWN_CACHE = "public, max-age=86400";
+// The generic tile standing in for a missing file must not outlive the next deploy by much.
+const STAND_IN_CACHE = "public, max-age=300";
+
+/** The deployment's own tile from the assets, or null when it was not in the build. Never throws. */
+async function ownTile(request: Request, file: string, assets: AssetSource | undefined): Promise<Uint8Array | null> {
+  if (!assets) return null;
+  try {
+    const res = await assets.fetch(new Request(new URL(`${BRAND_PATH}/${file}`, request.url)));
+    if (res.ok && res.headers.get("content-type") === "image/png") return new Uint8Array(await res.arrayBuffer());
+    await res.body?.cancel();
+  } catch {
+    // The generic tile stands in.
+  }
+  return null;
+}
+
+/**
+ * GET /brand/<file>: a public, cacheable icon. A deployment's own line tile comes from the assets, and the generic
+ * tile of the same size stands in when it is not there, so a mail never shows a broken image. Anything else under
+ * /brand is a plain 404.
+ */
+export async function handleBrandAsset(request: Request, assets?: AssetSource): Promise<Response> {
   const { pathname } = new URL(request.url);
   const file = pathname.slice(BRAND_PATH.length + 1);
-  const bytes = request.method === "GET" || request.method === "HEAD" ? iconBytes(file) : null;
+  const readable = request.method === "GET" || request.method === "HEAD";
+  let bytes = readable ? iconBytes(file) : null;
+  let cache = BUILTIN_CACHE;
+  const tileSize = readable && !bytes ? OWN_TILE_FILE.exec(file)?.[1] : undefined;
+  if (tileSize) {
+    bytes = await ownTile(request, file, assets);
+    cache = OWN_CACHE;
+    if (!bytes) {
+      bytes = iconBytes(`comms-tile-${tileSize}.png`);
+      cache = STAND_IN_CACHE;
+    }
+  }
   if (!bytes) return new Response("not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
   return new Response(request.method === "HEAD" ? null : bytes, {
     status: 200,
     headers: {
       "content-type": "image/png",
       "content-length": String(bytes.byteLength),
-      // The files never change under the same name; a new icon gets a new name.
-      "cache-control": "public, max-age=31536000, immutable",
+      "cache-control": cache,
       "x-content-type-options": "nosniff",
       "cross-origin-resource-policy": "cross-origin",
     },

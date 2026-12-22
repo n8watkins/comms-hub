@@ -13,9 +13,9 @@ import app.commshub.call.CallSession
 import app.commshub.data.AudioStatus
 import app.commshub.data.CallItem
 import app.commshub.data.CallKind
-import app.commshub.data.LineIconSet
 import app.commshub.data.LineInfo
 import app.commshub.ui.call.CallScreen
+import app.commshub.ui.components.LineIcons
 import app.commshub.ui.components.LocalLines
 import app.commshub.ui.dialer.LocalStartCall
 import app.commshub.ui.history.CallListScreen
@@ -44,8 +44,8 @@ import java.time.temporal.ChronoUnit
 class LinesScreenshotTest {
     @get:Rule val rule = createComposeRule()
 
-    private val main = LineInfo("main", "My line", "0100", LineIconSet.DEFAULT, isDefault = true)
-    private val second = LineInfo("second", "Second line", "0188", LineIconSet.DEFAULT)
+    private val main = LineInfo("main", "My line", "0100", LineIcons.GENERIC, isDefault = true)
+    private val second = LineInfo("second", "Second line", "0188", LineIcons.GENERIC)
     private val both = listOf(main, second)
 
     private fun shot(name: String, lines: List<LineInfo> = both, dark: Boolean = true, content: @Composable () -> Unit) {

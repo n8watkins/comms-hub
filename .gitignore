@@ -12,6 +12,9 @@ wrangler.local.jsonc
 
 # Your own receptionist text (a copy of assistant/examples/ with your business facts).
 assistant/local/
+
+# Your own line icons (see brand/README.md).
+brand/local/
 **/wrangler.local.jsonc
 
 # Wrangler's local state (a copy of the database, logs).

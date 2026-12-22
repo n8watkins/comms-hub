@@ -104,6 +104,16 @@ if (hubUrl.isEmpty() || googleServerClientId.isEmpty()) {
     )
 }
 
+/**
+ * The deployment's own line icons, `<set>-tile-72.png` (gitignored; see brand/README.md). They go in as assets, read
+ * by `LineIcons`. Without the folder a line that names its own icon shows its initial instead.
+ */
+val localLineIcons = rootProject.layout.projectDirectory.dir("../brand/local/line-icons").asFile
+logger.lifecycle(
+    "Comms Hub: line icons from brand/local: " +
+        (localLineIcons.list { _, name -> name.endsWith("-tile-72.png") }?.sorted()?.joinToString()?.ifEmpty { null } ?: "none"),
+)
+
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
@@ -156,6 +166,8 @@ android {
             dimension = "distribution"
         }
     }
+
+    sourceSets.getByName("main").assets.srcDir(localLineIcons)
 
     buildTypes {
         release {

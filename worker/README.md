@@ -1547,6 +1547,7 @@ Nothing here runs on its own; every step changes the live account and waits for 
    `env:<NAME>` reads a value from the environment, so a real number never appears on the command line or in the repository.
 4. Optionally set `--calendar-id` (where its holds go), `--summary-email` (a verified Email Routing destination) and `--contact-label`.
 5. Point the number's Telnyx connection at this Worker's Call Control app (the same one as the default line's number), and add any other calendar of that business to `GOOGLE_BUSY_CALENDAR_IDS` (a line's booking calendar already counts as busy).
+6. Optionally give the line its own icon with `--icon <set>` (see `brand/README.md`); without one it shows its name.
 
 `node scripts/line-set.mjs --list` shows each line and what is set on it, never the values.
 

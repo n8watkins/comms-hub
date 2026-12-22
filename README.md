@@ -68,6 +68,7 @@ cp failover/wrangler.jsonc failover/wrangler.local.jsonc
 The committed `wrangler.jsonc` files are templates with placeholder ids.
 Scripts and `scripts/worker-deploy-with-secrets.mjs` use `wrangler.local.jsonc` whenever it exists, and refuse to deploy a template.
 Any `wrangler` command you run yourself in `worker/` or `failover/` takes `-c wrangler.local.jsonc`.
+Your own icons for the phone lines, if you want them, go in `brand/local/line-icons/`, gitignored too (see `brand/README.md`).
 
 The docs in this repository show commands as `pass-env run -- <command>`, the maintainer's tool for putting secrets from a password store into a command.
 Use `node --env-file=.env <command>` instead; every script reads plain environment variables, listed in `.env.example`.

@@ -14,7 +14,8 @@
 //   --calendar-id <id>         where this line's holds and meetings are written (all lines' calendars count as busy)
 //   --summary-email <address>  where this line's call emails go; it must be a verified Email Routing destination
 //   --contact-label <label>    the Google contact label of contacts saved from this line's calls
-//   --icon <default|none>      the icon set the Worker serves for the line, or none (the name is shown)
+//   --icon <set|default|none>  one of your own icon sets (brand/README.md), the generic tile, or none (the name
+//                              is shown); deploy the Worker afterwards when the set is new
 //   --clear <field>            set a field back to unset: number, assistant-id, calendar-id, summary-email, contact-label
 //   --backfill                 also move past calls to or from --number onto this line (and their meetings)
 //   --local                    run on the local development database instead of the live one
@@ -23,14 +24,24 @@
 //   pass-env run -- node scripts/line-set.mjs second --create --name "Second line" --number env:SECOND_NUMBER --dry-run
 
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { configArgs } from "./lib/wrangler-config.mjs";
 
 const DATABASE = "comms-hub-calls";
 const workerDir = fileURLToPath(new URL("../worker/", import.meta.url));
 const NEW_LINE_CHIP = { bg: "#0b5e5a", fg: "#ffffff" };
-// The icon sets the Worker serves (worker/src/lines.ts ICON_SETS). A line made with --create has none unless --icon is given.
-const ICON_SETS = new Set(["default"]);
+// Your own icon sets, one PNG per size. A line made with --create has no icon unless --icon is given.
+const iconDir = fileURLToPath(new URL("../brand/local/line-icons/", import.meta.url));
+const ICON_SIZES = [24, 48, 72];
+
+/** What is wrong with an icon set's name or files, or null when it can be used. */
+function iconProblem(set) {
+  if (set === "default") return null;
+  if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(set)) return "--icon must be none, default, or a set name of lowercase letters, digits and dashes.";
+  const missing = ICON_SIZES.map((s) => `${set}-tile-${s}.png`).filter((f) => !existsSync(`${iconDir}${f}`));
+  return missing.length > 0 ? `--icon ${set}: brand/local/line-icons has no ${missing.join(", ")} (see brand/README.md).` : null;
+}
 
 const FIELDS = {
   number: "number",
@@ -42,7 +53,7 @@ const FIELDS = {
 
 function fail(message) {
   console.error(message);
-  console.error("Usage: pass-env run -- node scripts/line-set.mjs <line> [--create] [--name ..] [--number ..] [--assistant-id ..] [--calendar-id ..] [--summary-email ..] [--contact-label ..] [--icon default|none] [--clear <field>] [--backfill] [--local] [--dry-run]");
+  console.error("Usage: pass-env run -- node scripts/line-set.mjs <line> [--create] [--name ..] [--number ..] [--assistant-id ..] [--calendar-id ..] [--summary-email ..] [--contact-label ..] [--icon <set>|default|none] [--clear <field>] [--backfill] [--local] [--dry-run]");
   process.exit(1);
 }
 
@@ -139,7 +150,8 @@ for (const option of ["name", ...Object.keys(FIELDS)]) {
 }
 let icon;
 if (opts.icon !== undefined) {
-  if (opts.icon !== "none" && !ICON_SETS.has(opts.icon)) fail(`--icon must be none or one of: ${[...ICON_SETS].join(", ")}.`);
+  const wrong = opts.icon === "none" ? null : iconProblem(opts.icon);
+  if (wrong) fail(wrong);
   icon = opts.icon === "none" ? null : opts.icon;
 }
 if (opts.backfill && !values.number) fail("--backfill needs --number: past calls are moved by the number they were made to.");

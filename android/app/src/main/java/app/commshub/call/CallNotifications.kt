@@ -13,10 +13,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
-import android.graphics.BitmapFactory
 import app.commshub.R
 import app.commshub.data.LineInfo
-import app.commshub.ui.components.lineIconRes
+import app.commshub.ui.components.LineIcons
 import app.commshub.phone.PhoneNumbers
 import app.commshub.ui.MainActivity
 import app.commshub.ui.call.CallActivity
@@ -153,9 +152,7 @@ class CallNotifications(private val context: Context) {
             .setContentIntent(fullScreen)
         if (line != null) {
             // The line's tile beside the text, and its last four digits under the app name.
-            line.icon?.let { icon ->
-                BitmapFactory.decodeResource(context.resources, lineIconRes(icon))?.let(builder::setLargeIcon)
-            }
+            line.icon?.let { LineIcons.tile(context, it) }?.let(builder::setLargeIcon)
             line.numberLast4?.let { builder.setSubText(context.getString(R.string.notify_line_digits, it)) }
         }
         if (IncomingSurfaces.isQuiet(surface)) {

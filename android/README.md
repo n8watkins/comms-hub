@@ -312,6 +312,9 @@ sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "platform-too
 
 ## Build, lint and test
 
+The build puts your own line icons in the app when `brand/local/line-icons/` exists, and prints which ones it found (see `brand/README.md`).
+It is gitignored, so a new clone or worktree needs its own copy.
+
 The app has two flavors (see "In-app updates"):
 
 - `direct`: the build the owner installs from an APK file, with the in-app updater.

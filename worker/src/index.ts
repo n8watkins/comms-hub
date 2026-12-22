@@ -323,7 +323,7 @@ export function createWorker(deps: Deps): {
       if (pathname === "/health/deep") return handleDeepHealth(request, env);
       if (pathname === LINK_PATH) return handleBlocklistRoute(request, env);
       if (pathname.startsWith(`${LISTS_PATH}/`)) return handleListsRoute(request, env);
-      if (pathname.startsWith(`${BRAND_PATH}/`)) return handleBrandAsset(request);
+      if (pathname.startsWith(`${BRAND_PATH}/`)) return handleBrandAsset(request, env.ASSETS);
       if (pathname.startsWith(`${CALL_PAGE_PATH}/`) || pathname.startsWith(`${AUDIO_PATH}/`)) {
         const pending: Promise<unknown>[] = [];
         const pageDeps = {

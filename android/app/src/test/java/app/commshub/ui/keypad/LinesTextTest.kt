@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import app.commshub.call.CallDirection
 import app.commshub.call.CallPhase
 import app.commshub.call.CallSession
-import app.commshub.data.FromLine
 import app.commshub.data.LineVisibility
 import app.commshub.data.MAIN_LINE
 import app.commshub.data.SECOND_LINE
@@ -43,13 +42,12 @@ class LinesTextTest {
                 onDialedChange = {},
                 onCall = {},
                 lines = lines,
-                fromLine = FromLine.selected(lines, "second"),
             )
         }
     }
 
     @Test
-    fun `the keypad drops the business number sentence when the picker shows`() {
+    fun `the keypad drops the business number sentence when the line control shows`() {
         keypad(both)
         rule.onAllNodesWithText(fromBusiness).assertCountEquals(0)
     }

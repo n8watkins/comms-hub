@@ -15,6 +15,10 @@ import java.util.Base64
  * The list is kept on the phone (encrypted, like the call list copy: names and the last digits are the owner's
  * business) so a call that wakes the app can name its line before the first request has finished. It is replaced by
  * every successful refresh and deleted on sign-out.
+ *
+ * The two choices the owner makes with the top-bar line control are kept too (the keypad's "From" line and the line
+ * the Calls and Messages lists are narrowed to), so they survive a restart; sign-out deletes them with the list.
+ * A remembered line that is no longer one of the account's is ignored (see [FromLine.selected], [LineFilter.effective]).
  */
 class LineDirectory(
     private val api: LinesApi,
@@ -25,10 +29,15 @@ class LineDirectory(
     private val _lines = MutableStateFlow(readCopy())
     val lines: StateFlow<List<LineInfo>> = _lines.asStateFlow()
 
-    private val _picked = MutableStateFlow<String?>(null)
+    private val _picked = MutableStateFlow(store.getString(PICKED_KEY))
 
-    /** The owner's pick in the "From" picker, kept while the app runs; [selected] falls back to the default line. */
+    /** The owner's pick in the "From" picker, kept across restarts; [selected] falls back to the default line. */
     val picked: StateFlow<String?> = _picked.asStateFlow()
+
+    private val _filter = MutableStateFlow(store.getString(FILTER_KEY))
+
+    /** The line the Calls and Messages lists are narrowed to, or null for all lines; read it through [LineFilter.effective]. */
+    val filter: StateFlow<String?> = _filter.asStateFlow()
 
     fun line(id: String?): LineInfo? = id?.let { wanted -> _lines.value.firstOrNull { it.id == wanted } }
 
@@ -37,6 +46,13 @@ class LineDirectory(
 
     fun pick(id: String) {
         _picked.value = id
+        store.putString(PICKED_KEY, id)
+    }
+
+    /** Narrows Calls and Messages to the line [id], or shows every line again with null. */
+    fun setFilter(id: String?) {
+        _filter.value = id
+        if (id == null) store.remove(FILTER_KEY) else store.putString(FILTER_KEY, id)
     }
 
     /** The line id to send as a call's `X-Hub-Line` header (see [FromLine.header]). */
@@ -55,7 +71,10 @@ class LineDirectory(
     fun clear() {
         _lines.value = emptyList()
         _picked.value = null
+        _filter.value = null
         store.remove(KEY)
+        store.remove(PICKED_KEY)
+        store.remove(FILTER_KEY)
     }
 
     private fun readCopy(): List<LineInfo> {
@@ -79,6 +98,8 @@ class LineDirectory(
 
     private companion object {
         const val KEY = "lines"
+        const val PICKED_KEY = "lines_from"
+        const val FILTER_KEY = "lines_filter"
         val LIST_TYPE = object : TypeToken<List<LineInfo>>() {}.type
     }
 }

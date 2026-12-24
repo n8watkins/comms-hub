@@ -1460,7 +1460,8 @@ The code is `src/lines.ts` (the model and the icons), `src/linesettings.ts` (per
 Migration `0024_lines.sql` adds the `lines` table, one row per number, and `line_settings`, one row per line that has settings of its own.
 It also adds `line_id` to `calls`, `bookings` and `contact_suggestions`, and fills it for every row already stored: a call by its number (the number called, or the number called from for an outgoing call), else the default line.
 It creates only the default line (with the id and name of the first deployment, and no number; run `node scripts/line-set.mjs --list` to see it and rename it with `--name`; the id is only a key, nothing reads it), so with one line every call, email and API answer is what it was before.
-A `line_id` that is null (a row written before the column was filled, or while the `lines` table could not be read) reads as the default line everywhere.
+A call whose `line_id` is null (written before the column was filled, or while the `lines` table could not be read) is shown, emailed and called back on the line whose number it has, else on the default line.
+The call list's line filter, the spending per line, the pushes and the meetings read only the column, so there such a call counts as the default line's.
 `account_id` is reserved for an account that owns lines later; nothing reads it yet.
 
 | Per line | Shared by every line |

@@ -27,7 +27,7 @@
 
 import { getCall, hasSeenEvent, markEventSeen, upsertCall, type CallPatch } from "./calls";
 import type { CallEvent } from "./events";
-import { defaultLine, lineWithNumber, loadLines, storedLineId, type Line } from "./lines";
+import { defaultLine, lineOfCall, lineWithNumber, loadLines, storedLineId, type Line } from "./lines";
 import { payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 
@@ -297,7 +297,7 @@ async function onAppInitiated(deps: OutboundDeps, event: CallEvent): Promise<voi
   // The line the call goes out from (the caller id the far phone sees): the one the app asked for, else the line
   // this number last called, else the default line. A line that is not the account's turns the call away.
   const lines = await loadLines(deps.db, deps.log);
-  const choice = chooseLine(lines, lineHeader(p.custom_headers), await lastCalledLine(deps, classified));
+  const choice = chooseLine(lines, lineHeader(p.custom_headers), await lastCalledLine(deps, lines, classified));
   const destination: Destination = classified.kind === "ok" && choice.kind === "unknown" ? { kind: "refused", reason: "unknown_line" } : classified;
   const line = choice.kind === "ok" ? choice.line : defaultLine(lines);
   const callerId = line.number ?? (line.isDefault ? deps.businessNumber : null);
@@ -416,18 +416,18 @@ export function chooseLine(lines: readonly Line[], asked: string | null, lastCal
   return { kind: "ok", line: defaultLine(lines), by: "default" };
 }
 
-/** The line id of the newest incoming call from this number; null (the default line) when it has none or there is no call. Never throws. */
-async function lastCalledLine(deps: OutboundDeps, destination: Destination): Promise<string | null> {
+/** The id of the line this number last called (lineOfCall), or null when it has not called. Never throws. */
+async function lastCalledLine(deps: OutboundDeps, lines: readonly Line[], destination: Destination): Promise<string | null> {
   if (destination.kind !== "ok") return null;
   try {
     const row = await deps.db
       .prepare(
-        `SELECT line_id FROM calls WHERE from_number = ?1 AND (direction IS NULL OR direction = 'incoming')
+        `SELECT line_id, to_number FROM calls WHERE from_number = ?1 AND (direction IS NULL OR direction = 'incoming')
          ORDER BY received_at DESC LIMIT 1`,
       )
       .bind(destination.e164)
-      .first<{ line_id: string | null }>();
-    return row?.line_id ?? null;
+      .first<{ line_id: string | null; to_number: string | null }>();
+    return row ? lineOfCall(lines, row).id : null;
   } catch (error) {
     deps.log("db_error", { op: "outbound_last_line", message: String(error) });
     return null;

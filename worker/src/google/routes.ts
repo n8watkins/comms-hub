@@ -188,10 +188,12 @@ export async function summaryExtras(
     // The summary email matters more than the extras.
   }
   try {
-    // The contact is labeled with the line the call came in on.
+    // The contact is labeled with the line the call came in on, and keeps the call's own line id when that line
+    // cannot be read just now.
     const line = lineOfCall(await loadLines(env.DB), call);
     const label = contactLabelFor(line, readContactSettings(env));
-    out.quiet.push(...(await contactActions(env.DB, origin, env.LINK_SECRET, call?.from_number ?? null, normalizeSummary(summary), label, storedLineId(line))));
+    const lineId = call?.line_id ?? storedLineId(line);
+    out.quiet.push(...(await contactActions(env.DB, origin, env.LINK_SECRET, call?.from_number ?? null, normalizeSummary(summary), label, lineId)));
   } catch {
     // As above.
   }

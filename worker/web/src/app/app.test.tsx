@@ -126,6 +126,13 @@ describe("the Hub", () => {
     renderApp({ ...fakeApi, session: () => Promise.reject(new ApiError(401, "signed_out", "Your sign-in has ended.")) });
     expect(await screen.findByRole("heading", { name: "Your sign-in has ended" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("main")).toHaveTextContent(/^Comms Hub(?!.*Comms Hub)/);
+  });
+
+  it("says the app's name once in the side rail", async () => {
+    renderApp();
+    const rail = (await screen.findAllByRole("navigation", { name: "Main" }))[0] as HTMLElement;
+    expect(within(rail).getAllByRole("link")[0]).toHaveTextContent(/^Comms Hub$/);
   });
 
   it("creates a device token and shows it once", async () => {

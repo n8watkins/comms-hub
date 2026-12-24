@@ -187,7 +187,7 @@ export function lineById(lines: readonly Line[], id: string | null | undefined):
 
 /**
  * The line id to store with a call or a contact suggestion. The built-in default line's id is in no table, so
- * nothing is stored under it: a row without a line id is the default line's everywhere (lineById, lineFilterSql).
+ * nothing is stored under it: a call without a line id is later read by the number it was made to (lineOfCall).
  */
 export function storedLineId(line: Line): string | null {
   return line === BUILTIN_DEFAULT_LINE ? null : line.id;

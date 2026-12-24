@@ -8,6 +8,7 @@ import type { Device, GoogleStatus, LineSettings, LineStatus, LineSummary, Meeti
 import { LineMark } from "../ui/LineMark";
 import { clearCache, useResource } from "../app/data";
 import { useCalling, useHub } from "../app/hub";
+import { useLines } from "../app/lines";
 import type { DemoEngine } from "../calling/demo";
 import type { CallingEngine } from "../calling/types";
 import { ago, dollars, dollarsPerMinute, fullTime, megabytes } from "../lib/format";
@@ -15,7 +16,6 @@ import { COPY_BLOCKED, copyText, selectText } from "../lib/copy";
 import { go, hrefFor, type SettingsSection } from "../lib/router";
 import { applyTheme, readTheme, type Theme } from "../lib/theme";
 import { capitalize } from "../lib/words";
-import { Brand } from "../ui/Brand";
 import { Notice } from "../ui/bits";
 import { Icon, type IconName } from "../ui/icons";
 import { DevicePickers } from "./calling";
@@ -129,6 +129,7 @@ function LoadingBlock({ label, height = 220 }: { label: string; height?: number 
 
 function LineSection() {
   const { api, assistant } = useHub();
+  const { all: lines, several } = useLines();
   const res = useResource("status", () => api.status(), { live: true });
   const s: LineStatus | null = res.data;
   return (
@@ -141,10 +142,20 @@ function LineSection() {
         <>
           <Group title="Your line" icon="line">
             <dl className="kv">
-              <dt>Business</dt>
-              <dd>
-                <Brand />
-              </dd>
+              {lines.length > 0 ? (
+                <>
+                  <dt>{several ? "Businesses" : "Business"}</dt>
+                  <dd>
+                    <ul className="line-names">
+                      {lines.map((l) => (
+                        <li key={l.id}>
+                          <LineMark line={l} named size={20} />
+                        </li>
+                      ))}
+                    </ul>
+                  </dd>
+                </>
+              ) : null}
               <dt>Calls arriving</dt>
               <dd>{s.telnyx.lastEventAt ? `${s.telnyx.seenRecently ? "Yes" : "None lately"}, the last ${ago(s.telnyx.lastEventAt)}` : "None received yet"}</dd>
             </dl>

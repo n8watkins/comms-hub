@@ -434,16 +434,20 @@ describe("the outgoing line", () => {
       expect(telnyx.last("dial")?.body.from).toBe(SECOND_NUMBER);
     });
 
-    it("calls back on the default line when the person's newest call was stored without a line", async () => {
+    // A call that came in while the lines could not be read is stored without one; the number called still says it.
+    it.each([
+      { newest: "the default line", called: MAIN_NUMBER, before: { called: SECOND_NUMBER, line: "second" } },
+      { newest: "the second line", called: SECOND_NUMBER, before: { called: MAIN_NUMBER, line: "main" } },
+    ])("calls back on $newest when the person's newest call was to its number and stored without a line", async ({ called, before }) => {
       await addLines();
       const add =
         "INSERT INTO calls (call_session_id, from_number, to_number, direction, received_at, updated_at, status, route, line_id) VALUES (?1, ?2, ?3, 'incoming', ?4, ?4, 'completed', 'assistant', ?5)";
       await env.DB.batch([
-        env.DB.prepare(add).bind("older", CALLED, SECOND_NUMBER, new Date(Date.now() - 7_200_000).toISOString(), "second"),
-        env.DB.prepare(add).bind("newer", CALLED, MAIN_NUMBER, new Date(Date.now() - 3_600_000).toISOString(), null),
+        env.DB.prepare(add).bind("older", CALLED, before.called, new Date(Date.now() - 7_200_000).toISOString(), before.line),
+        env.DB.prepare(add).bind("newer", CALLED, called, new Date(Date.now() - 3_600_000).toISOString(), null),
       ]);
       await place();
-      expect(telnyx.last("dial")?.body.from).toBe(MAIN_NUMBER);
+      expect(telnyx.last("dial")?.body.from).toBe(called);
     });
 
     it("refuses a line that is not the account's, and never dials", async () => {

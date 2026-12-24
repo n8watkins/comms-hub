@@ -48,7 +48,16 @@ describe("Settings", () => {
     renderApp();
     expect(await screen.findByText(/Hazel costs about \$0\.057 a minute/)).toBeInTheDocument();
     expect(screen.queryByText(/cents/)).not.toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Line" })).getByText("Comms Hub")).toBeInTheDocument();
+  });
+
+  it("names the account's own businesses, not the app", async () => {
+    window.history.replaceState(null, "", "/settings/line");
+    renderApp();
+    const section = await screen.findByRole("region", { name: "Line" });
+    expect(await within(section).findByText("Businesses")).toBeInTheDocument();
+    expect(within(section).getByText("My line")).toBeInTheDocument();
+    expect(within(section).getByText("Second line")).toBeInTheDocument();
+    expect(within(section).queryByText("Comms Hub")).not.toBeInTheDocument();
   });
 });
 

@@ -40,6 +40,15 @@ describe("with one line", () => {
     await waitFor(() => expect(screen.queryByRole("navigation", { name: "Show calls on" })).not.toBeInTheDocument());
     for (const row of await rows()) expect(row.getAttribute("aria-label")).not.toMatch(/, on /);
   });
+
+  it("names the one business in Settings", async () => {
+    window.history.replaceState(null, "", "/settings/line");
+    renderApp(oneLine);
+    const section = await screen.findByRole("region", { name: "Line" });
+    expect(await within(section).findByText("Business")).toBeInTheDocument();
+    expect(within(section).getByText("My line")).toBeInTheDocument();
+    expect(within(section).queryByText("Second line")).not.toBeInTheDocument();
+  });
 });
 
 describe("with two lines", () => {

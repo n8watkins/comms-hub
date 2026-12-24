@@ -224,24 +224,8 @@ html.preview-host {
   letter-spacing: -0.02em;
   line-height: 1.15;
 }
-.wordmark-text {
-  display: grid;
-}
-.wordmark-line {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--ink-3);
-}
 
-/* The app's mark: the tile and the name (see ui/Brand.tsx). */
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 650;
-  color: var(--ink);
-}
+/* The app's tile (see ui/Brand.tsx). */
 .brand-icon {
   display: inline-block;
   flex: none;
@@ -1521,6 +1505,13 @@ li:has(> .call-row[aria-current="page"]) + li > .call-row::before {
 .line-title .quiet {
   font-size: 13px;
   font-weight: 600;
+}
+.line-names {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .spend-lines {
   display: grid;

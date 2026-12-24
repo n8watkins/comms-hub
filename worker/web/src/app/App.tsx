@@ -119,10 +119,7 @@ function Wordmark() {
   return (
     <a className="wordmark" href={hrefFor({ name: "calls", filter: "all" })} onClick={link({ name: "calls", filter: "all" })}>
       <BrandIcon size={32} />
-      <span className="wordmark-text">
-        Comms Hub
-        <span className="wordmark-line">{BRAND_NAME}</span>
-      </span>
+      {BRAND_NAME}
     </a>
   );
 }
@@ -381,10 +378,7 @@ function BrandPanelHead() {
   return (
     <span className="wordmark" style={{ pointerEvents: "none" }}>
       <BrandIcon size={36} />
-      <span className="wordmark-text">
-        Comms Hub
-        <span className="wordmark-line">{BRAND_NAME}</span>
-      </span>
+      {BRAND_NAME}
     </span>
   );
 }

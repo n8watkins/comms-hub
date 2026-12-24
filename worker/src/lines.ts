@@ -94,8 +94,8 @@ export const NEW_LINE_CHIP = { bg: "#0b5e5a", fg: "#ffffff" } as const;
 export const DEFAULT_LINE_ID = "main";
 
 /**
- * The default line, as stood in for when the table cannot be read. Used whenever the lines table cannot be read, so the call flow
- * and every email behave as they did before lines existed.
+ * Stands in for the default line while the lines table cannot be read, so calls are still answered and emails still
+ * go out. Its name and icon are generic: pass the real line wherever one was read. Never store its id (storedLineId).
  */
 export const BUILTIN_DEFAULT_LINE: Line = Object.freeze({
   id: DEFAULT_LINE_ID,
@@ -183,6 +183,14 @@ export function defaultLine(lines: readonly Line[]): Line {
 /** The line with this id, or the default line for null or an id that is not listed. */
 export function lineById(lines: readonly Line[], id: string | null | undefined): Line {
   return (id ? lines.find((l) => l.id === id) : undefined) ?? defaultLine(lines);
+}
+
+/**
+ * The line id to store with a call or a contact suggestion. The built-in default line's id is in no table, so
+ * nothing is stored under it: a call without a line id is later read by the number it was made to (lineOfCall).
+ */
+export function storedLineId(line: Line): string | null {
+  return line === BUILTIN_DEFAULT_LINE ? null : line.id;
 }
 
 /** The line whose number this is, or null when no line has it. */

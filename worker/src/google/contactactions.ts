@@ -4,6 +4,7 @@
 // email address never travels in a URL. GET shows a page, POST does it, once.
 
 import { escapeHtml } from "../emailkit";
+import { lineById, type Line } from "../lines";
 import { EMAIL_LINK_TTL_SECONDS, buildGoogleLink } from "../links";
 import { formatPhone } from "../phone";
 import type { QuietAction } from "../summaryemail";
@@ -185,20 +186,23 @@ export async function runSuggestion(deps: ContactActionDeps, row: SuggestionRow)
   return "done";
 }
 
-export async function handleContactLink(request: Request, deps: ContactActionDeps, action: "save-contact" | "add-email", id: string): Promise<Response> {
+/** GET shows the suggestion; POST saves it. The pages show the line of the call that made it, one of `lines`. */
+export async function handleContactLink(request: Request, deps: ContactActionDeps, lines: readonly Line[], action: "save-contact" | "add-email", id: string): Promise<Response> {
   const row = await getSuggestion(deps.db, id);
+  const line = lineById(lines, row?.line_id);
   const label = action === "save-contact" ? "Save contact" : "Add email";
-  if (!row || (action === "save-contact") !== (row.kind === "new")) return simplePage(404, "Not found", "This suggestion does not exist. Nothing was changed.", undefined, label);
+  if (!row || (action === "save-contact") !== (row.kind === "new")) return simplePage(line, 404, "Not found", "This suggestion does not exist. Nothing was changed.", undefined, label);
   // A new contact lists exactly what is saved; adding an email shows the contact and the address.
   const panelHtml =
     row.kind === "new" ? fieldsPanel(savedFields(row, labelOf(deps, row))) : fieldsPanel([["Contact", row.name], ["Phone", formatPhone(row.phone)], ["New email", row.email ?? ""]].filter((r): r is [string, string] => r[1] !== ""));
   const result = (status: number, title: string, tone: Tone, message: string): Response =>
-    ownerPage(status, { title, body: `${kicker(label)}${outcome(title, tone)}${panelHtml}${note(message)}` });
+    ownerPage(status, { line, title, body: `${kicker(label)}${outcome(title, tone)}${panelHtml}${note(message)}` });
   if (row.status === "done") return result(200, "Already saved", "neutral", "Nothing more was done.");
   if (request.method === "GET") {
     const detail = row.kind === "new" ? "A new Google contact with exactly these details. Nothing is saved until you press the button." : "The email given on the call is added to this contact. Existing details are kept.";
     const question = row.kind === "new" ? "Save this contact?" : "Add this email?";
     return ownerPage(200, {
+      line,
       title: question,
       body: `${kicker(label)}<h1>${escapeHtml(question)}</h1>${panelHtml}${note(detail)}${postButton(new URL(request.url).pathname, row.kind === "new" ? "Save contact" : "Add email", "primary", {}, row.kind === "new" ? "contactadd" : "email")}`,
     });
@@ -207,7 +211,7 @@ export async function handleContactLink(request: Request, deps: ContactActionDep
     case "already":
       return result(200, "Already saved", "neutral", "Nothing more was done.");
     case "no_google":
-      return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, label);
+      return simplePage(line, 503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, label);
     case "in_progress":
       return result(200, "Already in progress", "neutral", "This is already being saved. Check your contacts in a minute.");
     case "failed":

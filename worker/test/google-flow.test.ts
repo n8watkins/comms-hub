@@ -771,12 +771,12 @@ describe("the cron job", () => {
 
 // -- The summary email ----------------------------------------------------------------------------------------------
 
-async function insight(summary: Record<string, unknown>, callerNumber = CALLER): Promise<SentEmail> {
+async function insight(summary: Record<string, unknown>, callerNumber = CALLER, lineId: string | null = null): Promise<SentEmail> {
   await env.DB.prepare(
-    `INSERT OR REPLACE INTO calls (call_session_id, call_control_id, from_number, to_number, received_at, screening, route, status, conversation_id, updated_at)
-     VALUES ('s-now', 'cc-now', ?1, '+15555550199', ?2, 'clear', 'assistant', 'completed', 'conv-1', ?2)`,
+    `INSERT OR REPLACE INTO calls (call_session_id, call_control_id, from_number, to_number, received_at, screening, route, status, conversation_id, updated_at, line_id)
+     VALUES ('s-now', 'cc-now', ?1, '+15555550199', ?2, 'clear', 'assistant', 'completed', 'conv-1', ?2, ?3)`,
   )
-    .bind(callerNumber, new Date(NOW - 60_000).toISOString())
+    .bind(callerNumber, new Date(NOW - 60_000).toISOString(), lineId)
     .run();
   const raw = JSON.stringify({
     record_type: "event",
@@ -807,11 +807,19 @@ describe("summary email additions", () => {
     expect(mail.text).not.toContain("/confirm/");
   });
 
+  it("keeps the call's own line on a contact to save when that line cannot be read", async () => {
+    // The lines table is empty here, as it reads while the database cannot answer.
+    await insight({ caller_name: "Robin New", organization: "New Co", gist: "Wants help." }, "+15555550177", "second");
+    expect(await env.DB.prepare("SELECT line_id FROM contact_suggestions").all()).toMatchObject({ results: [{ line_id: "second" }] });
+  });
+
   it("offers Save contact for a new caller, and saves with the My line label only after the POST", async () => {
     const mail = await insight({ caller_name: "Robin New", organization: "New Co", gist: "Wants help.", email_given: "robin@example.test" }, "+15555550177");
     const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
     expect(url).toBeDefined();
     expect(url).not.toContain("robin");
+    // The lines table is empty here: the stand-in line's id is never stored.
+    expect(await env.DB.prepare("SELECT line_id FROM contact_suggestions").all()).toMatchObject({ results: [{ line_id: null }] });
     // A person with a plus on the link and on the page's button.
     expect(mail.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-contactadd-blue\.png"[^>]*><a [^>]*>Save contact \(/);
     const page = await getPage(new URL(url!));

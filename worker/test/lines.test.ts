@@ -5,6 +5,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { LineSettingsView } from "../src/api/lines";
+import { addBlock } from "../src/blocklist";
 import type { CallRow } from "../src/calls";
 import { byLine, composeDigestEmail, digestItem } from "../src/digest";
 import { decodeState } from "../src/events";
@@ -41,6 +42,22 @@ async function addLines(opts: { tfpAssistant?: string | null; n8Number?: string 
       "INSERT INTO lines (id, name, number, is_default, position, icon, chip_bg, chip_fg, assistant_id, created_at, updated_at) VALUES ('second', 'Second line', ?1, 0, 1, 'default', ?2, ?3, ?4, ?5, ?5)",
     ).bind(SECOND_NUMBER, NEW_LINE_CHIP.bg, NEW_LINE_CHIP.fg, opts.tfpAssistant === undefined ? SECOND_ASSISTANT : opts.tfpAssistant, t),
   ]);
+}
+
+/** Only the default line, as migration 0024 leaves the table. */
+async function addMainLine(): Promise<void> {
+  await addLines();
+  await env.DB.prepare("DELETE FROM lines WHERE id = 'second'").run();
+}
+
+/** Runs `act` while the lines table cannot be read. */
+async function withLinesUnreadable(act: () => Promise<unknown>): Promise<void> {
+  await env.DB.prepare("ALTER TABLE lines RENAME TO lines_hidden").run();
+  try {
+    await act();
+  } finally {
+    await env.DB.prepare("ALTER TABLE lines_hidden RENAME TO lines").run();
+  }
 }
 
 function line(over: Partial<Line> & { id: string }): Line {
@@ -108,11 +125,29 @@ describe("an incoming call", () => {
   const row = () => env.DB.prepare("SELECT * FROM calls WHERE call_session_id = 'sess-1'").first<Record<string, unknown>>();
 
   it("with one line, is the default line and answers exactly as before", async () => {
+    await addMainLine();
     await send(callEvent("call.initiated", INITIATED));
     const answer = telnyx.last("answer");
     expect(answer?.body.assistant).toEqual({ id: "assistant-test-0000" });
     expect(decodeState(answer?.body.client_state)).toEqual({ c: "v3:cc-1", s: "ai" });
     expect((await row())?.line_id).toBe("main");
+  });
+
+  it("is answered and stored without a line while the lines cannot be read, so it is the default line's once they can", async () => {
+    await addLines();
+    await withLinesUnreadable(() => send(callEvent("call.initiated", INITIATED)));
+    expect(telnyx.last("answer")?.body.assistant).toEqual({ id: "assistant-test-0000" });
+    const stored = await row();
+    expect(stored).toMatchObject({ from_number: INITIATED.from, line_id: null });
+    expect(lineOfCall(await loadLines(env.DB), stored).id).toBe("main");
+  });
+
+  it("from a blocked number is rejected and stored without a line while the lines cannot be read", async () => {
+    await addLines();
+    await addBlock(env.DB, INITIATED.from, null);
+    await withLinesUnreadable(() => send(callEvent("call.initiated", INITIATED)));
+    expect(telnyx.last("reject")).toBeDefined();
+    expect(await row()).toMatchObject({ route: "blocked", line_id: null });
   });
 
   it("to the Second line number, is that line and gets that line's assistant", async () => {
@@ -367,10 +402,18 @@ describe("the outgoing line", () => {
     const row = () => env.DB.prepare("SELECT * FROM calls WHERE call_session_id = 'out-sess-1'").first<Record<string, unknown>>();
 
     it("shows the business number with one line, as before", async () => {
+      await addMainLine();
       await place();
       expect(telnyx.last("dial")?.body.from).toBe(MAIN_NUMBER);
       expect(decodeFarState(telnyx.last("dial")?.body.client_state)).toEqual({ s: "o_far", a: APP.call_control_id, k: APP.call_session_id });
       expect(await row()).toMatchObject({ from_number: MAIN_NUMBER, line_id: "main" });
+    });
+
+    it("shows the business number and is stored without a line while the lines cannot be read", async () => {
+      await addLines();
+      await withLinesUnreadable(() => place());
+      expect(telnyx.last("dial")?.body.from).toBe(MAIN_NUMBER);
+      expect(await row()).toMatchObject({ from_number: MAIN_NUMBER, line_id: null });
     });
 
     it("shows the chosen line's number", async () => {
@@ -389,6 +432,22 @@ describe("the outgoing line", () => {
         .run();
       await place();
       expect(telnyx.last("dial")?.body.from).toBe(SECOND_NUMBER);
+    });
+
+    // A call that came in while the lines could not be read is stored without one; the number called still says it.
+    it.each([
+      { newest: "the default line", called: MAIN_NUMBER, before: { called: SECOND_NUMBER, line: "second" } },
+      { newest: "the second line", called: SECOND_NUMBER, before: { called: MAIN_NUMBER, line: "main" } },
+    ])("calls back on $newest when the person's newest call was to its number and stored without a line", async ({ called, before }) => {
+      await addLines();
+      const add =
+        "INSERT INTO calls (call_session_id, from_number, to_number, direction, received_at, updated_at, status, route, line_id) VALUES (?1, ?2, ?3, 'incoming', ?4, ?4, 'completed', 'assistant', ?5)";
+      await env.DB.batch([
+        env.DB.prepare(add).bind("older", CALLED, before.called, new Date(Date.now() - 7_200_000).toISOString(), before.line),
+        env.DB.prepare(add).bind("newer", CALLED, called, new Date(Date.now() - 3_600_000).toISOString(), null),
+      ]);
+      await place();
+      expect(telnyx.last("dial")?.body.from).toBe(called);
     });
 
     it("refuses a line that is not the account's, and never dials", async () => {

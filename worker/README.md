@@ -812,7 +812,8 @@ A wrong, expired or tampered link, a call that does not exist, and any method ot
 ### The pages behind the email links
 
 Block and unblock, Send to voicemail and its undo, the lists page, Confirm and Decline, Save contact and Add email, and the Google connect pages use the same card, brand, tokens and buttons as the call page (`src/pagekit.ts`), light and dark, phone first.
-Each shows the brand, a small label ("Block list", "Voicemail list", "Proposed time", "Google"), what it is about, and one full-width button; after the change, a green outcome and the undo.
+Each shows a line's icon and name, a small label ("Block list", "Voicemail list", "Proposed time", "Google"), what it is about, and one full-width button; after the change, a green outcome and the undo.
+A proposed time and a contact to save show the line of the call they came from; the lists, the Google connect pages and a link that is not valid belong to no single line and show the default one.
 All of them send `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and a Content-Security-Policy with a per-response nonce (`default-src 'none'`, `form-action 'self'`, `frame-ancestors 'none'`).
 Only the Google token page has a script (its Copy button), allowed by the same nonce.
 
@@ -1459,7 +1460,8 @@ The code is `src/lines.ts` (the model and the icons), `src/linesettings.ts` (per
 Migration `0024_lines.sql` adds the `lines` table, one row per number, and `line_settings`, one row per line that has settings of its own.
 It also adds `line_id` to `calls`, `bookings` and `contact_suggestions`, and fills it for every row already stored: a call by its number (the number called, or the number called from for an outgoing call), else the default line.
 It creates only the default line (with the id and name of the first deployment, and no number; run `node scripts/line-set.mjs --list` to see it and rename it with `--name`; the id is only a key, nothing reads it), so with one line every call, email and API answer is what it was before.
-A `line_id` that is null (a row written before the column was filled) reads as the default line everywhere.
+A call whose `line_id` is null (written before the column was filled, or while the `lines` table could not be read) is shown, emailed and called back on the line whose number it has, else on the default line.
+The call list's line filter, the spending per line, the pushes and the meetings read only the column, so there such a call counts as the default line's.
 `account_id` is reserved for an account that owns lines later; nothing reads it yet.
 
 | Per line | Shared by every line |

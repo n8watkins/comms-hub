@@ -8,7 +8,7 @@
 
 import { escapeHtml, formatLocalTime } from "../emailkit";
 import { EMAIL_LINK_TTL_SECONDS, buildCallLink, buildGoogleLink, hubCallUrl } from "../links";
-import { lineById, lineForNumber, loadLines } from "../lines";
+import { lineById, lineForNumber, loadLines, type Line } from "../lines";
 import { formatPhone } from "../phone";
 import type { ExtraPanel } from "../summaryemail";
 import { confirmEvent, deleteEvent, moveEvent } from "./calendar";
@@ -197,36 +197,37 @@ function bookingLines(b: Booking): string[] {
 }
 
 /** A result page about one booking: what happened, the booking, and a sentence. */
-function bookingPage(status: number, title: string, tone: Tone, b: Booking, message: string): Response {
-  return ownerPage(status, { title, body: `${kicker(PAGE_LABEL)}${outcome(title, tone)}${detailsPanel(bookingLines(b))}${note(message)}` });
+function bookingPage(line: Line, status: number, title: string, tone: Tone, b: Booking, message: string): Response {
+  return ownerPage(status, { line, title, body: `${kicker(PAGE_LABEL)}${outcome(title, tone)}${detailsPanel(bookingLines(b))}${note(message)}` });
 }
 
-function alreadyPage(b: Booking, asked: "confirm" | "decline"): Response | null {
+function alreadyPage(line: Line, b: Booking, asked: "confirm" | "decline"): Response | null {
   switch (b.status) {
     case "confirmed":
       return asked === "confirm"
-        ? bookingPage(200, "Already confirmed", "ok", b, "The invitation was sent. Nothing more was done.")
-        : bookingPage(200, "Already confirmed", "neutral", b, "The invitation was already sent. Nothing was changed. Delete the event in your calendar if you want it gone.");
+        ? bookingPage(line, 200, "Already confirmed", "ok", b, "The invitation was sent. Nothing more was done.")
+        : bookingPage(line, 200, "Already confirmed", "neutral", b, "The invitation was already sent. Nothing was changed. Delete the event in your calendar if you want it gone.");
     case "declined":
-      return bookingPage(200, "Already declined", "neutral", b, "The hold was removed. Nothing was changed.");
+      return bookingPage(line, 200, "Already declined", "neutral", b, "The hold was removed. Nothing was changed.");
     case "cancelled":
-      return bookingPage(200, "Cancelled", "neutral", b, "You cancelled this meeting in the app. Nothing was changed.");
+      return bookingPage(line, 200, "Cancelled", "neutral", b, "You cancelled this meeting in the app. Nothing was changed.");
     case "expired":
-      return bookingPage(200, "Hold expired", "warn", b, "It was not decided in time, so the hold was removed. Nothing was changed.");
+      return bookingPage(line, 200, "Hold expired", "warn", b, "It was not decided in time, so the hold was removed. Nothing was changed.");
     case "confirming":
-      return bookingPage(200, "Being confirmed", "neutral", b, "This is being confirmed right now. Check your calendar in a minute.");
+      return bookingPage(line, 200, "Being confirmed", "neutral", b, "This is being confirmed right now. Check your calendar in a minute.");
     default:
       return null;
   }
 }
 
-/** GET shows the proposal; POST acts. `action` is "confirm" or "decline". */
-export async function handleBookingLink(request: Request, deps: BookingDeps, action: "confirm" | "decline", id: string): Promise<Response> {
+/** GET shows the proposal; POST acts. `action` is "confirm" or "decline". The pages show the booking's line, one of `lines`. */
+export async function handleBookingLink(request: Request, deps: BookingDeps, lines: readonly Line[], action: "confirm" | "decline", id: string): Promise<Response> {
   const b = await getBooking(deps.db, id);
-  if (!b || b.status === "interview") return simplePage(404, "Not found", "This proposal does not exist. Nothing was changed.");
+  const line = lineById(lines, b?.line_id);
+  if (!b || b.status === "interview") return simplePage(line, 404, "Not found", "This proposal does not exist. Nothing was changed.");
   const path = new URL(request.url).pathname;
   if (request.method === "GET") {
-    const done = alreadyPage(b, action);
+    const done = alreadyPage(line, b, action);
     if (done) return done;
     const verb = action === "confirm" ? "Confirm" : "Decline";
     const detail =
@@ -234,6 +235,7 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
         ? `The hold becomes a real event and Google invites the guest${b.kind === "call" ? ", with a Google Meet link" : ""}.`
         : "The hold is deleted from your calendar. The caller is not told.";
     return ownerPage(200, {
+      line,
       title: `${verb} this time?`,
       body: `${kicker(PAGE_LABEL)}<h1>${escapeHtml(verb)} this time?</h1>${detailsPanel(bookingLines(b))}${note(detail)}${postButton(path, verb)}`,
     });
@@ -241,21 +243,21 @@ export async function handleBookingLink(request: Request, deps: BookingDeps, act
   const decision = await decideBooking(deps, action, id);
   switch (decision.outcome) {
     case "not_found":
-      return simplePage(404, "Not found", "This proposal does not exist. Nothing was changed.");
+      return simplePage(line, 404, "Not found", "This proposal does not exist. Nothing was changed.");
     case "no_google":
-      return simplePage(503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, PAGE_LABEL);
+      return simplePage(line, 503, "Google is not connected", "Nothing was changed. Connect Google first (see the README).", undefined, PAGE_LABEL);
     case "already":
-      return alreadyPage(decision.booking, action) ?? simplePage(200, "Nothing to do", "Nothing was changed.", undefined, PAGE_LABEL);
+      return alreadyPage(line, decision.booking, action) ?? simplePage(line, 200, "Nothing to do", "Nothing was changed.", undefined, PAGE_LABEL);
     case "cannot_confirm":
-      return simplePage(409, "Cannot confirm", "This hold has no email address or calendar event, so no invitation can be sent. Nothing was changed.", undefined, PAGE_LABEL);
+      return simplePage(line, 409, "Cannot confirm", "This hold has no email address or calendar event, so no invitation can be sent. Nothing was changed.", undefined, PAGE_LABEL);
     case "hold_not_deleted":
-      return bookingPage(200, "Declined, but the hold is still on your calendar", "warn", b, `Google did not let the hold be deleted. Delete the event called "HOLD: ${b.guest_name}" yourself.`);
+      return bookingPage(line, 200, "Declined, but the hold is still on your calendar", "warn", b, `Google did not let the hold be deleted. Delete the event called "HOLD: ${b.guest_name}" yourself.`);
     case "google_failed":
-      return bookingPage(502, "Not confirmed", "warn", b, "Google did not accept the confirmation, so it is still a hold and no invitation was sent. Try the link again in a minute.");
+      return bookingPage(line, 502, "Not confirmed", "warn", b, "Google did not accept the confirmation, so it is still a hold and no invitation was sent. Try the link again in a minute.");
     case "done":
       return action === "decline"
-        ? bookingPage(200, "Declined", "ok", b, "The hold was deleted from your calendar. The caller was not told.")
-        : bookingPage(200, "Confirmed", "ok", b, `Google sent the invitation${b.kind === "call" ? " with a Meet link" : ""}.`);
+        ? bookingPage(line, 200, "Declined", "ok", b, "The hold was deleted from your calendar. The caller was not told.")
+        : bookingPage(line, 200, "Confirmed", "ok", b, `Google sent the invitation${b.kind === "call" ? " with a Meet link" : ""}.`);
   }
 }
 

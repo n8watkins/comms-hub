@@ -25,6 +25,7 @@ import {
   type LinkAction,
 } from "./links";
 import { NUMBER_ACTION_ICON, svgIcon } from "./icons";
+import { defaultLine, loadLines, type Line } from "./lines";
 import { kicker, note, outcome, ownerPage, postButton, type PageButtonTone } from "./pagekit";
 import { formatPhone } from "./phone";
 
@@ -138,9 +139,12 @@ const PAGE_LABEL: Record<LinkAction, string> = { block: "Block list", unblock: "
 
 type PageEnv = Pick<Env, "DB" | "LINK_SECRET"> & Partial<Pick<Env, "ASSISTANT_NAME" | "HUB_URL">>;
 
+/** The line these pages show: the lists cover every line, so it is the default one. */
+const pageLine = async (env: PageEnv): Promise<Line> => defaultLine(await loadLines(env.DB));
+
 /** A page in the shared owner style (pagekit.ts): the label, then the given body. */
-function page(status: number, title: string, body: string, label = "Block list"): Response {
-  return ownerPage(status, { title, body: `${kicker(label)}${body}` });
+function page(line: Line, status: number, title: string, body: string, label = "Block list"): Response {
+  return ownerPage(status, { line, title, body: `${kicker(label)}${body}` });
 }
 
 interface SignedFields {
@@ -167,12 +171,12 @@ function form(fields: SignedFields, label: string, tone: PageButtonTone = fields
 /** The number as the owner reads it, kept on one line. */
 const num = (n: string): string => `<span class="nw">${escapeHtml(formatPhone(n) || n)}</span>`;
 
-function invalidPage(reason: "expired" | "invalid"): Response {
+function invalidPage(line: Line, reason: "expired" | "invalid"): Response {
   const text =
     reason === "expired"
       ? "This link has expired. Nothing was changed. Use the link in a newer call email, or make a new one with scripts/comms-block.mjs."
       : "This link is not valid. Nothing was changed.";
-  return page(400, "Link not valid", `${outcome("Link not valid", "warn")}${note(text)}`);
+  return page(line, 400, "Link not valid", `${outcome("Link not valid", "warn")}${note(text)}`);
 }
 
 async function signedFields(origin: string, secret: string, action: LinkAction, number: string): Promise<SignedFields | null> {
@@ -193,30 +197,31 @@ async function listsLink(origin: string, env: PageEnv): Promise<string> {
 /** GET shows a confirmation page, POST carries the action out. Nothing else is accepted. */
 export async function handleBlocklistRoute(request: Request, env: PageEnv): Promise<Response> {
   const url = new URL(request.url);
+  const line = await pageLine(env);
   let fields: SignedFields | null;
   if (request.method === "GET") {
     fields = readFields((name) => url.searchParams.get(name));
   } else if (request.method === "POST") {
     const length = Number(request.headers.get("content-length") ?? "0");
-    if (length > MAX_FORM_BYTES) return page(413, "Too large", `${outcome("Request too large", "warn")}${note("Nothing was changed.")}`);
+    if (length > MAX_FORM_BYTES) return page(line, 413, "Too large", `${outcome("Request too large", "warn")}${note("Nothing was changed.")}`);
     let data: FormData;
     try {
       data = await request.formData();
     } catch {
-      return invalidPage("invalid");
+      return invalidPage(line, "invalid");
     }
     fields = readFields((name) => {
       const value = data.get(name);
       return typeof value === "string" ? value : null;
     });
   } else {
-    const res = page(405, "Not allowed", `${outcome("Not allowed", "warn")}${note("Nothing was changed.")}`);
+    const res = page(line, 405, "Not allowed", `${outcome("Not allowed", "warn")}${note("Nothing was changed.")}`);
     res.headers.set("allow", "GET, POST");
     return res;
   }
-  if (!fields) return invalidPage("invalid");
+  if (!fields) return invalidPage(line, "invalid");
   const check = await verifyLink(env.LINK_SECRET, fields.action, fields.number, fields.exp, fields.sig);
-  if (check !== "ok") return invalidPage(check);
+  if (check !== "ok") return invalidPage(line, check);
 
   const name = assistantNameCapitalized(env.ASSISTANT_NAME);
   const label = PAGE_LABEL[fields.action];
@@ -239,7 +244,7 @@ export async function handleBlocklistRoute(request: Request, env: PageEnv): Prom
       unvoicemail: { title: `Let ${name} answer`, heading: `Let ${name} answer ${n}?`, detail: `Calls from this number will reach ${name} again instead of going straight to voicemail.` },
     };
     const c = confirm[fields.action];
-    return page(200, c.title, `<h1>${c.heading}</h1><p class="note">${escapeHtml(c.detail)}</p>${form(fields, words.label)}`, label);
+    return page(line, 200, c.title, `<h1>${c.heading}</h1><p class="note">${escapeHtml(c.detail)}</p>${form(fields, words.label)}`, label);
   }
 
   try {
@@ -248,7 +253,7 @@ export async function handleBlocklistRoute(request: Request, env: PageEnv): Prom
     else if (fields.action === "voicemail") await addVoicemail(env.DB, fields.number, "added from a signed link");
     else await removeVoicemail(env.DB, fields.number);
   } catch {
-    return page(500, "Not saved", `${outcome("Not saved", "warn")}<p class="note">The change could not be saved, so ${num(fields.number)} is unchanged. Try again in a minute.</p>`, label);
+    return page(line, 500, "Not saved", `${outcome("Not saved", "warn")}<p class="note">The change could not be saved, so ${num(fields.number)} is unchanged. Try again in a minute.</p>`, label);
   }
   const next = await signedFields(url.origin, env.LINK_SECRET, OPPOSITE[fields.action], fields.number);
   const n = num(fields.number);
@@ -260,7 +265,7 @@ export async function handleBlocklistRoute(request: Request, env: PageEnv): Prom
   };
   const d = done[fields.action];
   const undo = next ? `<p class="note">Changed your mind?</p>${form(next, d.undo, next.action === "block" ? "danger" : "secondary")}` : "";
-  return page(200, d.title, `${outcome(d.title, "ok")}<p class="note">${d.text}</p>${undo}${await listsLink(url.origin, env)}`, label);
+  return page(line, 200, d.title, `${outcome(d.title, "ok")}<p class="note">${d.text}</p>${undo}${await listsLink(url.origin, env)}`, label);
 }
 
 // -- The lists page ---------------------------------------------------------------------------------
@@ -283,8 +288,9 @@ function addedOn(iso: string): string {
  * the confirmation pages). Listing changes nothing.
  */
 export async function handleListsRoute(request: Request, env: PageEnv): Promise<Response> {
+  const line = await pageLine(env);
   if (request.method !== "GET" && request.method !== "HEAD") {
-    const res = page(405, "Not allowed", `${outcome("Not allowed", "warn")}${note("Nothing was changed.")}`, "Your lists");
+    const res = page(line, 405, "Not allowed", `${outcome("Not allowed", "warn")}${note("Nothing was changed.")}`, "Your lists");
     res.headers.set("allow", "GET");
     return res;
   }
@@ -293,14 +299,14 @@ export async function handleListsRoute(request: Request, env: PageEnv): Promise<
   const check = parsed ? await verifyListsLink(env.LINK_SECRET, parsed.exp, parsed.sig) : "invalid";
   if (check !== "ok") {
     const text = check === "expired" ? "This link has expired. Open the lists again from a newer call email or call page." : "This link is not valid.";
-    return page(400, "Link not valid", `${outcome("Link not valid", "warn")}${note(text)}`, "Your lists");
+    return page(line, 400, "Link not valid", `${outcome("Link not valid", "warn")}${note(text)}`, "Your lists");
   }
   let blocked: ListedNumber[];
   let voicemail: ListedNumber[];
   try {
     [blocked, voicemail] = await Promise.all([listNumbers(env.DB, "blocked"), listNumbers(env.DB, "voicemail")]);
   } catch {
-    return page(500, "Not available", `${outcome("Lists not available", "warn")}${note("The lists could not be read. Try again in a minute.")}`, "Your lists");
+    return page(line, 500, "Not available", `${outcome("Lists not available", "warn")}${note("The lists could not be read. Try again in a minute.")}`, "Your lists");
   }
   const name = assistantNameCapitalized(env.ASSISTANT_NAME);
   const rows = async (items: ListedNumber[], action: LinkAction, label: string): Promise<string> => {
@@ -319,5 +325,5 @@ export async function handleListsRoute(request: Request, env: PageEnv): Promise<
     await section("Blocked", "Rejected before anyone answers. No voicemail, no cost.", blocked, "unblock", "Unblock", "No numbers are blocked."),
     await section("Straight to voicemail", `Skip ${name} and go straight to voicemail. About ${dollars(VOICEMAIL_CALL_CENTS)} a call.`, voicemail, "unvoicemail", `Let ${name} answer`, "No numbers go straight to voicemail."),
   ].join("");
-  return page(200, "Block and voicemail lists", body, "Your lists");
+  return page(line, 200, "Block and voicemail lists", body, "Your lists");
 }

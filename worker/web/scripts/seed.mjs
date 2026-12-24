@@ -110,7 +110,9 @@ export function buildSeed(now, opts = {}) {
        VALUES (${[s.id, "new", call.from, s.name, s.organization, null, null, "open", at(now, call.minutesAgo - 1), null, null].map(sql).join(", ")});`,
     );
   }
-  // A second line (migration 0024 made the default one), with two of the calls on it, so every screen shows lines.
+  // The default line with a made-up name and the generic icon (migration 0024 gives it the first deployment's), and a
+  // second line with two of the calls on it, so every screen shows lines.
+  out.push("UPDATE lines SET name = 'My line', icon = 'default', chip_bg = '#0b5e5a' WHERE is_default = 1;");
   out.push(
     `INSERT INTO lines (id, name, number, is_default, position, icon, chip_bg, chip_fg, assistant_id, created_at, updated_at)
      VALUES ('second', 'Second line', ${sql(SECOND_LINE)}, 0, 1, 'default', '#0b5e5a', '#ffffff', 'assistant-e2e-second', ${sql(at(now, 60 * 24))}, ${sql(at(now, 60 * 24))});`,

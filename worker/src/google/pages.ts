@@ -4,14 +4,15 @@
 // carries a script (for its copy button), allowed by a per-response nonce.
 
 import type { Tone } from "../emailkit";
+import type { Line } from "../lines";
 import { resultPage } from "../pagekit";
 
 export { detailsPanel, fieldsPanel, kicker, note, outcome, ownerPage, postButton } from "../pagekit";
 
 /**
  * A page with a heading and a sentence: a result, or why nothing happened. Errors (4xx, 5xx) are amber
- * by default; pass "ok" for a change that was made.
+ * by default; pass "ok" for a change that was made. `line` is the one named at the top (see OwnerPage).
  */
-export function simplePage(status: number, title: string, message: string, tone?: Tone, label = ""): Response {
-  return resultPage(status, title, message, tone, label);
+export function simplePage(line: Line, status: number, title: string, message: string, tone?: Tone, label = ""): Response {
+  return resultPage(line, status, title, message, tone, label);
 }

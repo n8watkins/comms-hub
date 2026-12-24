@@ -8,7 +8,7 @@
 
 import { escapeHtml, type NumberAction, type Tone } from "./emailkit";
 import { FIELD_ICON, NUMBER_ACTION_ICON, svgIcon, type IconName } from "./icons";
-import { BRAND_PATH, BUILTIN_DEFAULT_LINE, ICON_SIZE, type Line } from "./lines";
+import { BRAND_PATH, ICON_SIZE, type Line } from "./lines";
 import { DARK, FONT_STACK, LIGHT, RADIUS, TAP, type Palette } from "./tokens";
 
 export function nonce(): string {
@@ -35,7 +35,7 @@ export const PAGE_HEADERS: Readonly<Record<string, string>> = {
  * light and dark alike: it carries its own navy background and blue edge, so it reads on a white card
  * and on the dark one, and the brand looks the same wherever the owner sees it.
  */
-export function brandHtml(line: Line = BUILTIN_DEFAULT_LINE): string {
+export function brandHtml(line: Line): string {
   const icon = line.icon;
   const set = (files: readonly [string, string, string]): string => files.map((f, i) => `${BRAND_PATH}/${f} ${i + 1}x`).join(", ");
   const img = icon ? `<img src="${BRAND_PATH}/${icon.dark[0]}" srcset="${set(icon.dark)}" width="${ICON_SIZE}" height="${ICON_SIZE}" alt="">` : "";
@@ -152,6 +152,8 @@ pre{margin:12px 0 0;padding:10px 12px;border-radius:${RADIUS.control}px;backgrou
 `;
 
 export interface OwnerPage {
+  /** The line named at the top: the line of the item the page is about, or the default line when there is none. */
+  line: Line;
   /** The browser tab title. */
   title: string;
   /** Inner HTML of the card (already escaped). */
@@ -171,7 +173,7 @@ export function ownerPage(status: number, page: OwnerPage): Response {
 <meta name="color-scheme" content="light dark">
 <title>${escapeHtml(page.title)}</title>
 <style nonce="${n}">${CSS}</style></head>
-<body><main><article class="card"><div class="top">${brandHtml()}</div>${page.body}</article></main>${page.script ? `<script nonce="${n}">${page.script}</script>` : ""}</body></html>`;
+<body><main><article class="card"><div class="top">${brandHtml(page.line)}</div>${page.body}</article></main>${page.script ? `<script nonce="${n}">${page.script}</script>` : ""}</body></html>`;
   const scriptSrc = page.script ? `; script-src 'nonce-${n}'` : "";
   return new Response(html, {
     status,
@@ -222,6 +224,6 @@ export function postButton(action: string, label: string, tone: PageButtonTone =
 }
 
 /** A result page: the outcome as the heading, then a sentence or two. */
-export function resultPage(status: number, title: string, message: string, tone: Tone = status >= 400 ? "warn" : "neutral", label = ""): Response {
-  return ownerPage(status, { title, body: `${label ? kicker(label) : ""}${outcome(title, tone)}${note(message)}` });
+export function resultPage(line: Line, status: number, title: string, message: string, tone: Tone = status >= 400 ? "warn" : "neutral", label = ""): Response {
+  return ownerPage(status, { line, title, body: `${label ? kicker(label) : ""}${outcome(title, tone)}${note(message)}` });
 }

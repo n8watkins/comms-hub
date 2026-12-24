@@ -1,7 +1,7 @@
 // Routing for the Google integration: the owner's signed links, the assistant's webhooks and the cron job.
 // index.ts hands requests here; the signature check of Telnyx webhooks happens there, before these run.
 
-import { contactLabelFor, labelResolver, lineOfCall, loadLines } from "../lines";
+import { contactLabelFor, defaultLine, labelResolver, lineOfCall, loadLines, storedLineId } from "../lines";
 import { meetingRulesForLine } from "../linesettings";
 import { GOOGLE_PATH, isGoogleAction, verifyGoogleLink } from "../links";
 import type { ScheduledJob } from "../scheduled";
@@ -49,37 +49,40 @@ export async function handleGoogleRoute(
   fetchForOAuth?: typeof fetch,
 ): Promise<Response> {
   const url = new URL(request.url);
+  // Every page names a line: its booking's or suggestion's own, or the default line when there is none.
+  const lines = await loadLines(env.DB, log);
+  const line = defaultLine(lines);
   if (url.pathname === CALLBACK_PATH) {
-    if (request.method !== "GET") return simplePage(405, "Not allowed", "Nothing was changed.");
-    return finishConsent(request, env, url.origin, fetchForOAuth);
+    if (request.method !== "GET") return simplePage(line, 405, "Not allowed", "Nothing was changed.");
+    return finishConsent(request, env, line, url.origin, fetchForOAuth);
   }
   const m = new RegExp(`^${GOOGLE_PATH}/([a-z-]+)/([A-Za-z0-9_-]{1,64})/(\\d{1,12})/([A-Za-z0-9_-]+)$`).exec(url.pathname);
   const action = m?.[1] ?? "";
-  if (!m || !isGoogleAction(action)) return simplePage(404, "Not found", "This link is not valid. Nothing was changed.");
+  if (!m || !isGoogleAction(action)) return simplePage(line, 404, "Not found", "This link is not valid. Nothing was changed.");
   const id = m[2] as string;
   const exp = Number(m[3]);
   const sig = m[4] as string;
   if (request.method !== "GET" && request.method !== "POST") {
-    const res = simplePage(405, "Not allowed", "Nothing was changed.");
+    const res = simplePage(line, 405, "Not allowed", "Nothing was changed.");
     res.headers.set("allow", "GET, POST");
     return res;
   }
   if (action === "connect") {
-    return request.method === "GET" ? startConsent(env, url.origin, id, exp, sig) : simplePage(405, "Not allowed", "Open the link instead. Nothing was changed.");
+    return request.method === "GET" ? startConsent(env, line, url.origin, id, exp, sig) : simplePage(line, 405, "Not allowed", "Open the link instead. Nothing was changed.");
   }
   const check = await verifyGoogleLink(env.LINK_SECRET, action, id, exp, sig);
   if (check !== "ok") {
-    return simplePage(400, "Link not valid", check === "expired" ? "This link has expired. Use the link in a newer call email. Nothing was changed." : "This link is not valid. Nothing was changed.");
+    return simplePage(line, 400, "Link not valid", check === "expired" ? "This link has expired. Use the link in a newer call email. Nothing was changed." : "This link is not valid. Nothing was changed.");
   }
   const google = makeGoogle(env);
   try {
-    if (action === "confirm" || action === "decline") return await handleBookingLink(request, bookingDeps(env, google, log), action, id);
+    if (action === "confirm" || action === "decline") return await handleBookingLink(request, bookingDeps(env, google, log), lines, action, id);
     const labels = readContactSettings(env);
-    const labelFor = labelResolver(await loadLines(env.DB, log), labels);
-    return await handleContactLink(request, { db: env.DB, google, labelName: labels.labelDefault || "Comms Hub", labelFor, log }, action, id);
+    const labelFor = labelResolver(lines, labels);
+    return await handleContactLink(request, { db: env.DB, google, labelName: labels.labelDefault || "Comms Hub", labelFor, log }, lines, action, id);
   } catch (error) {
     log("google_link_error", { action, message: String(error) });
-    return simplePage(500, "Something went wrong", "Nothing was confirmed. Try the link again in a minute.");
+    return simplePage(line, 500, "Something went wrong", "Nothing was confirmed. Try the link again in a minute.");
   }
 }
 
@@ -188,7 +191,7 @@ export async function summaryExtras(
     // The contact is labeled with the line the call came in on.
     const line = lineOfCall(await loadLines(env.DB), call);
     const label = contactLabelFor(line, readContactSettings(env));
-    out.quiet.push(...(await contactActions(env.DB, origin, env.LINK_SECRET, call?.from_number ?? null, normalizeSummary(summary), label, line.id)));
+    out.quiet.push(...(await contactActions(env.DB, origin, env.LINK_SECRET, call?.from_number ?? null, normalizeSummary(summary), label, storedLineId(line))));
   } catch {
     // As above.
   }

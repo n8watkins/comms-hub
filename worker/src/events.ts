@@ -51,7 +51,7 @@ import {
   type Route,
 } from "./calls";
 import { copyRecording } from "./recordings";
-import { assistantIdFor, BUILTIN_DEFAULT_LINE, lineById, lineForNumber, loadLines, type Line } from "./lines";
+import { assistantIdFor, BUILTIN_DEFAULT_LINE, lineById, lineForNumber, loadLines, storedLineId, type Line } from "./lines";
 import { readHoursForLine } from "./linesettings";
 import { defaultHours } from "./ringhours";
 import { cancelRinging, decodeLegState, decodeWaitState, handleLegEvent, ringPlan, startRinging, type RingConfig, type RingDeps } from "./ring";
@@ -362,7 +362,7 @@ async function linesFor(deps: EventDeps, dbOk: boolean): Promise<Line[]> {
  * Rejects a blocked caller without answering. A failure is logged but never raised: raising would
  * make Telnyx try the failover webhook, which would answer the call and cost money.
  */
-async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: string | null, callControlId: string, lineId: string): Promise<void> {
+async function rejectBlocked(deps: EventDeps, event: CallEvent, sessionId: string | null, callControlId: string, lineId: string | null): Promise<void> {
   const p = event.payload;
   deps.log("initiated", { sessionId, route: "blocked", payloadKeys: payloadKeys(p) });
   if (sessionId) {
@@ -460,7 +460,7 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
   const lines = await linesFor(deps, dbOk);
   const line = lineForNumber(lines, str(p.to));
   if (await blockedNumber(deps, str(p.from))) {
-    await rejectBlocked(deps, event, sessionId, callControlId, line.id);
+    await rejectBlocked(deps, event, sessionId, callControlId, storedLineId(line));
     return;
   }
   const assistantId = assistantIdFor(line, deps.assistantId);
@@ -517,7 +517,7 @@ async function onInitiated(deps: EventDeps, event: CallEvent, sessionId: string 
     // While a human is rung the route stays open; it becomes `human` or `assistant` when that is decided.
     route: steps.length > 0 ? null : route,
     status: "initiated",
-    lineId: line.id,
+    lineId: storedLineId(line),
   };
   let stored = false;
   if (sessionId) {

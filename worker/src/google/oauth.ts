@@ -10,6 +10,7 @@
 // Worker secret GOOGLE_REFRESH_TOKEN.
 
 import { escapeHtml } from "../emailkit";
+import type { Line } from "../lines";
 import { GOOGLE_PATH, verifyGoogleLink } from "../links";
 import { AUTH_URL, GoogleError, exchangeCode } from "./client";
 import { kicker, outcome, ownerPage, simplePage } from "./pages";
@@ -47,15 +48,15 @@ async function challengeFor(verifier: string): Promise<string> {
 
 export type OAuthEnv = Pick<Env, "DB" | "LINK_SECRET" | "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET">;
 
-/** GET on a valid, signed connect link: remember the state and send the owner to Google. */
-export async function startConsent(env: OAuthEnv, origin: string, id: string, exp: number, sig: string): Promise<Response> {
+/** GET on a valid, signed connect link: remember the state and send the owner to Google. Pages show `line` at the top. */
+export async function startConsent(env: OAuthEnv, line: Line, origin: string, id: string, exp: number, sig: string): Promise<Response> {
   const check = await verifyGoogleLink(env.LINK_SECRET, "connect", id, exp, sig);
   if (check !== "ok") {
-    return simplePage(400, "Link not valid", check === "expired" ? "This link has expired. Make a new one. Nothing was changed." : "This link is not valid. Nothing was changed.", undefined, PAGE_LABEL);
+    return simplePage(line, 400, "Link not valid", check === "expired" ? "This link has expired. Make a new one. Nothing was changed." : "This link is not valid. Nothing was changed.", undefined, PAGE_LABEL);
   }
   const clientId = env.GOOGLE_CLIENT_ID?.trim();
   if (!clientId || !env.GOOGLE_CLIENT_SECRET?.trim()) {
-    return simplePage(503, "Not set up yet", "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set on the Worker. Set them first (see the README), then open the link again.", undefined, PAGE_LABEL);
+    return simplePage(line, 503, "Not set up yet", "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set on the Worker. Set them first (see the README), then open the link again.", undefined, PAGE_LABEL);
   }
   const state = randomToken(24);
   const verifier = randomToken(48);
@@ -102,7 +103,7 @@ const t=document.getElementById("token");const b=document.getElementById("copy")
 b.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(t.value);b.textContent="Copied";}catch{t.focus();t.select();b.textContent="Press and hold to copy";}});
 `;
 
-function tokenPage(token: string, missingScopes: string[]): Response {
+function tokenPage(line: Line, token: string, missingScopes: string[]): Response {
   const partial = missingScopes.length > 0;
   const warning = partial
     ? `<div class="panel"><h2>Not everything was allowed</h2><p>Missing: ${escapeHtml(missingScopes.join(", "))}. Open the connect link again and tick every box on Google's screen.</p></div>`
@@ -116,18 +117,19 @@ ${warning}
 <pre>pass-env set comms-hub/GOOGLE_REFRESH_TOKEN</pre>
 <pre>cd worker &amp;&amp; pass-env pipe comms-hub/GOOGLE_REFRESH_TOKEN -- npx wrangler secret put GOOGLE_REFRESH_TOKEN</pre>
 <p class="note">The first command asks for the token (paste it). If you lose it, open the connect link again for a new one.</p>`;
-  return ownerPage(200, { title: "Google connected", body, script: COPY_SCRIPT, headers: { "set-cookie": clearCookie } });
+  return ownerPage(200, { line, title: "Google connected", body, script: COPY_SCRIPT, headers: { "set-cookie": clearCookie } });
 }
 
 export async function finishConsent(
   request: Request,
   env: OAuthEnv,
+  line: Line,
   origin: string,
   fetchImpl?: typeof fetch,
 ): Promise<Response> {
   const url = new URL(request.url);
   const failure = (message: string, status = 400): Response => {
-    const res = simplePage(status, "Google was not connected", `${message} Nothing was saved. Open the connect link again to retry.`, undefined, PAGE_LABEL);
+    const res = simplePage(line, status, "Google was not connected", `${message} Nothing was saved. Open the connect link again to retry.`, undefined, PAGE_LABEL);
     res.headers.append("set-cookie", clearCookie);
     return res;
   };
@@ -159,7 +161,7 @@ export async function finishConsent(
       return failure("Google did not return a refresh token. Remove this app at myaccount.google.com/permissions, then try again.");
     }
     const granted = new Set(result.scope.split(/\s+/));
-    return tokenPage(result.refreshToken, SCOPES.filter((s) => !granted.has(s)).map((s) => s.replace("https://www.googleapis.com/auth/", "")));
+    return tokenPage(line, result.refreshToken, SCOPES.filter((s) => !granted.has(s)).map((s) => s.replace("https://www.googleapis.com/auth/", "")));
   } catch (e) {
     // The message never holds a secret or a token (see client.ts).
     console.log(JSON.stringify({ event: "google_consent_failed", message: e instanceof GoogleError ? e.message : "unexpected error" }));

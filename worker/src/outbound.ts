@@ -27,7 +27,7 @@
 
 import { getCall, hasSeenEvent, markEventSeen, upsertCall, type CallPatch } from "./calls";
 import type { CallEvent } from "./events";
-import { defaultLine, lineWithNumber, loadLines, type Line } from "./lines";
+import { defaultLine, lineWithNumber, loadLines, storedLineId, type Line } from "./lines";
 import { payloadKeys } from "./screening";
 import { TelnyxCommandError, type TelnyxClient } from "./telnyx";
 
@@ -309,7 +309,7 @@ async function onAppInitiated(deps: OutboundDeps, event: CallEvent): Promise<voi
     direction: "outgoing",
     startedAt: str(p.start_time) ?? event.occurredAt,
     status: "initiated",
-    lineId: line.id,
+    lineId: storedLineId(line),
   };
   deps.log("outbound_initiated", {
     sessionId: key,
@@ -416,17 +416,17 @@ export function chooseLine(lines: readonly Line[], asked: string | null, lastCal
   return { kind: "ok", line: defaultLine(lines), by: "default" };
 }
 
-/** The line of the newest incoming call from this number, or null. Never throws. */
+/** The line id of the newest incoming call from this number; null (the default line) when it has none or there is no call. Never throws. */
 async function lastCalledLine(deps: OutboundDeps, destination: Destination): Promise<string | null> {
   if (destination.kind !== "ok") return null;
   try {
     const row = await deps.db
       .prepare(
-        `SELECT line_id FROM calls WHERE from_number = ?1 AND line_id IS NOT NULL AND (direction IS NULL OR direction = 'incoming')
+        `SELECT line_id FROM calls WHERE from_number = ?1 AND (direction IS NULL OR direction = 'incoming')
          ORDER BY received_at DESC LIMIT 1`,
       )
       .bind(destination.e164)
-      .first<{ line_id: string }>();
+      .first<{ line_id: string | null }>();
     return row?.line_id ?? null;
   } catch (error) {
     deps.log("db_error", { op: "outbound_last_line", message: String(error) });

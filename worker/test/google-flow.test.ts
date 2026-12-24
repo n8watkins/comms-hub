@@ -812,6 +812,8 @@ describe("summary email additions", () => {
     const url = /https:\/\/hub\.example\.test\/google\/save-contact\/\S+/.exec(mail.text)?.[0];
     expect(url).toBeDefined();
     expect(url).not.toContain("robin");
+    // The lines table is empty here: the stand-in line's id is never stored.
+    expect(await env.DB.prepare("SELECT line_id FROM contact_suggestions").all()).toMatchObject({ results: [{ line_id: null }] });
     // A person with a plus on the link and on the page's button.
     expect(mail.html).toMatch(/<img src="https:\/\/hub\.example\.test\/brand\/icon-contactadd-blue\.png"[^>]*><a [^>]*>Save contact \(/);
     const page = await getPage(new URL(url!));

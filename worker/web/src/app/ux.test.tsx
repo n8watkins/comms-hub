@@ -20,8 +20,8 @@ function renderApp(api: Api = fakeApi) {
 }
 
 const tabs = () => within(screen.getAllByRole("navigation", { name: "Main" })[1] as HTMLElement);
-/** The call list is on screen (the first render in a file also loads the modules, so it gets longer). */
-const listShown = () => screen.findAllByRole("link", { name: /^Priya Sample(, new)?, Hazel answered/ }, { timeout: 4000 });
+/** The call list is on screen. */
+const listShown = () => screen.findAllByRole("link", { name: /^Priya Sample(, new)?, Hazel answered/ });
 
 describe("Settings", () => {
   it("is a page reached from the tab bar, with no dialog anywhere", async () => {
@@ -283,7 +283,7 @@ describe("new calls", () => {
   it("counts new voicemail on the tab and clears a call once it is opened", async () => {
     const user = userEvent.setup();
     renderApp();
-    await screen.findAllByRole("link", { name: /^L Demowski, new/ }, { timeout: 4000 });
+    await screen.findAllByRole("link", { name: /^L Demowski, new/ });
     expect(tabs().getByRole("link", { name: "Voicemail, 3 new" })).toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: /^L Demowski, new/ }));
     await screen.findByRole("article");

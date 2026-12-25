@@ -23,8 +23,7 @@ function renderApp(api: Api = fakeApi, engine = new DemoEngine()) {
 describe("the Hub", () => {
   it("lists calls newest first, grouped by day, with kinds and flags", async () => {
     renderApp();
-    // The first render in a file also loads the modules, so it may take longer than the default wait.
-    await screen.findAllByRole("link", { name: /^Priya Sample/ }, { timeout: 4000 });
+    await screen.findAllByRole("link", { name: /^Priya Sample/ });
     const rows = screen.getAllByRole("link", { name: /, (Hazel answered|You answered|Voicemail|Missed|Blocked),/ });
     // The 18 recorded calls, and the preview's silent call and voicemail from a contact.
     expect(rows).toHaveLength(20);
@@ -95,7 +94,7 @@ describe("the Hub", () => {
     const { engine } = renderApp();
     await screen.findAllByRole("link", { name: /answered/ });
     act(() => engine.simulateIncoming("+12135550142", "Priya Sample"));
-    const sheet = screen.getByRole("alertdialog");
+    const sheet = await screen.findByRole("alertdialog");
     expect(within(sheet).getByText("Priya Sample")).toBeInTheDocument();
     expect(within(sheet).getByRole("note")).toHaveTextContent(/silent until you tap/);
     await user.click(within(sheet).getByRole("button", { name: "Answer" }));
@@ -103,8 +102,8 @@ describe("the Hub", () => {
     expect(bar).toHaveTextContent("Priya Sample");
     await user.click(within(bar).getByRole("button", { name: "Mute" }));
     expect(within(bar).getByRole("button", { name: "Unmute" })).toHaveAttribute("aria-pressed", "true");
-    // The bar stays while moving around the app.
-    await user.click(screen.getAllByRole("link", { name: "Voicemail" })[0] as HTMLElement);
+    // The bar stays while moving around the app. The link is "Voicemail" until the count is in, then "Voicemail, 3 new".
+    await user.click(screen.getAllByRole("link", { name: /^Voicemail/ })[0] as HTMLElement);
     expect(screen.getByRole("region", { name: "Current call" })).toBeInTheDocument();
     await user.click(within(screen.getByRole("region", { name: "Current call" })).getByRole("button", { name: "Hang up" }));
     expect(screen.getByRole("region", { name: "Current call" })).toHaveTextContent("Call ended");

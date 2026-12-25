@@ -107,6 +107,9 @@ export default defineConfig(({ mode }) => {
       setupFiles: ["./src/test/setup.ts"],
       include: ["src/**/*.test.{ts,tsx}"],
       css: false,
+      // One wait for a screen may take up to ten seconds on a busy computer (src/test/setup.ts), and a test makes
+      // several, so the default of five seconds for a whole test is too short.
+      testTimeout: 30_000,
     },
   };
 });

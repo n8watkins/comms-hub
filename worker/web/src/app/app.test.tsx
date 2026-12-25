@@ -36,7 +36,8 @@ describe("the Hub", () => {
   it("filters, and says what a filter will show when it is empty", async () => {
     const user = userEvent.setup();
     renderApp({ ...fakeApi, calls: (filter) => (filter === "flagged" ? Promise.resolve({ calls: [], nextCursor: null }) : fakeApi.calls(filter)) });
-    await screen.findAllByRole("link", { name: /answered/ });
+    // A call, not "answered": the filter "You answered" has that word too, and is there before any call.
+    await screen.findAllByRole("link", { name: /^Priya Sample/ });
     await user.click(screen.getByRole("link", { name: "Flagged" }));
     expect(await screen.findByText("Nothing flagged")).toBeInTheDocument();
     expect(window.location.search).toBe("?filter=flagged");
@@ -92,9 +93,10 @@ describe("the Hub", () => {
   it("shows an incoming call with Answer and Decline, explains silent sound, and keeps the call bar", async () => {
     const user = userEvent.setup();
     const { engine } = renderApp();
-    await screen.findAllByRole("link", { name: /answered/ });
+    // The first screen is drawn a moment before the app listens for calls; the line says "Ready" once it does.
+    await screen.findAllByRole("link", { name: /^Browser calling: Ready/ });
     act(() => engine.simulateIncoming("+12135550142", "Priya Sample"));
-    const sheet = await screen.findByRole("alertdialog");
+    const sheet = screen.getByRole("alertdialog");
     expect(within(sheet).getByText("Priya Sample")).toBeInTheDocument();
     expect(within(sheet).getByRole("note")).toHaveTextContent(/silent until you tap/);
     await user.click(within(sheet).getByRole("button", { name: "Answer" }));

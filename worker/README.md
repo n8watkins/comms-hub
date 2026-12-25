@@ -1385,7 +1385,7 @@ Playwright runs on a phone, a phone held sideways (844 by 390) and a desktop; `e
 
 1. Apply the migration (0007 only adds `device_tokens`): `npx wrangler d1 migrations apply comms-hub-calls --remote`.
 2. Install the app's packages once: `npm --prefix web ci`.
-3. Deploy as before: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs` (or `npx wrangler deploy`); the app is built first.
+3. Deploy as before: `pass-env run -- node scripts/worker-deploy-with-secrets.mjs`; the app is built first.
 4. Check that `curl <workers.dev url>/health` prints `ok` and `curl -i <workers.dev url>/api/calls` answers 401.
 5. Set up Access as above, then the four optional secrets.
 
@@ -1726,7 +1726,9 @@ In `../.env.pass` the optional names are commented out until their entries exist
 It refuses to run while a required secret is missing, or when its required list differs from `secrets.required`.
 It sends an optional secret only when it is set in pass.
 `wrangler deploy --secrets-file` keeps every secret that is not in the file: the Wrangler docs say "Existing secrets not included in the file are preserved from the previous version" and "Secrets are never deleted by a deployment".
-So an optional secret already set on the Worker (for example with `wrangler secret put`) is never removed by a deploy.
+So an optional secret already set on the Worker (for example with `wrangler secret put`) is not removed by a deploy, with one exception.
+`GOOGLE_CALENDAR_ID` is also a variable in the config file, and a variable replaces a secret of the same name: a deploy that does not send the secret deletes it, and bookings go to `primary` again.
+So keep the calendar's id in pass and deploy with the script, never with a plain `npx wrangler deploy`.
 To remove a secret, use `npx wrangler secret delete <NAME>`.
 
 ### Bindings

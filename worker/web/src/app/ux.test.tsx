@@ -20,8 +20,8 @@ function renderApp(api: Api = fakeApi) {
 }
 
 const tabs = () => within(screen.getAllByRole("navigation", { name: "Main" })[1] as HTMLElement);
-/** The call list is on screen (the first render in a file also loads the modules, so it gets longer). */
-const listShown = () => screen.findAllByRole("link", { name: /^Priya Sample(, new)?, Hazel answered/ }, { timeout: 4000 });
+/** The call list is on screen. */
+const listShown = () => screen.findAllByRole("link", { name: /^Priya Sample(, new)?, Hazel answered/ });
 
 describe("Settings", () => {
   it("is a page reached from the tab bar, with no dialog anywhere", async () => {
@@ -76,15 +76,16 @@ describe("switching screens", () => {
 
   it("opens a call from its row at once, before the details arrive", async () => {
     const user = userEvent.setup();
-    let release: () => void = () => undefined;
-    const slowCall: Api["call"] = (id) => new Promise((resolve) => (release = () => resolve(fakeApi.call(id)))).then((p) => p as never);
+    // Every request waits for its own answer: the app fetches other calls ahead by itself, before or after the click.
+    const waiting: Array<() => void> = [];
+    const slowCall: Api["call"] = (id) => new Promise((resolve) => waiting.push(() => resolve(fakeApi.call(id))));
     renderApp({ ...fakeApi, call: slowCall });
     const row = (await screen.findAllByRole("link", { name: /Tailspin Media/ }))[0] as HTMLElement;
     await user.click(row);
     const article = screen.getByRole("article");
     expect(within(article).getByRole("heading", { name: "Tailspin Media", level: 1 })).toBeInTheDocument();
     expect(within(article).getByRole("status")).toHaveTextContent("Loading the call");
-    act(() => release());
+    act(() => waiting.forEach((answer) => answer()));
     expect(await within(article).findByText(/Cold pitch for paid directory listings/)).toBeInTheDocument();
   });
 
@@ -283,7 +284,7 @@ describe("new calls", () => {
   it("counts new voicemail on the tab and clears a call once it is opened", async () => {
     const user = userEvent.setup();
     renderApp();
-    await screen.findAllByRole("link", { name: /^L Demowski, new/ }, { timeout: 4000 });
+    await screen.findAllByRole("link", { name: /^L Demowski, new/ });
     expect(tabs().getByRole("link", { name: "Voicemail, 3 new" })).toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: /^L Demowski, new/ }));
     await screen.findByRole("article");
@@ -380,7 +381,7 @@ describe("no loading state after the first list", () => {
     await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: /Devices/ }));
     expect(screen.queryByText("Loading devices")).not.toBeInTheDocument();
     expect(screen.getByText("Pixel 9")).toBeInTheDocument();
-  }, 10_000);
+  });
 });
 
 describe("Get the app", () => {

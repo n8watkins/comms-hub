@@ -1,5 +1,6 @@
 // Which line a call is on: the line's icon (the tile the Worker serves at /brand), or its name in the line's own
-// chip colors when it has no icon. Shown only when the account has more than one line.
+// chip colors when it has no icon. The calls and the keypad show it only when the account has more than one line;
+// Settings names the business with it even when there is only one.
 
 import type { ApiLine } from "../api/types";
 import { FALLBACK_CHIP, lineWords, useLines } from "../app/lines";

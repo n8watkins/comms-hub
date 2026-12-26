@@ -23,8 +23,7 @@ function renderApp(api: Api = fakeApi, engine = new DemoEngine()) {
 describe("the Hub", () => {
   it("lists calls newest first, grouped by day, with kinds and flags", async () => {
     renderApp();
-    // The first render in a file also loads the modules, so it may take longer than the default wait.
-    await screen.findAllByRole("link", { name: /^Priya Sample/ }, { timeout: 4000 });
+    await screen.findAllByRole("link", { name: /^Priya Sample/ });
     const rows = screen.getAllByRole("link", { name: /, (Hazel answered|You answered|Voicemail|Missed|Blocked),/ });
     // The 18 recorded calls, and the preview's silent call and voicemail from a contact.
     expect(rows).toHaveLength(20);
@@ -37,7 +36,8 @@ describe("the Hub", () => {
   it("filters, and says what a filter will show when it is empty", async () => {
     const user = userEvent.setup();
     renderApp({ ...fakeApi, calls: (filter) => (filter === "flagged" ? Promise.resolve({ calls: [], nextCursor: null }) : fakeApi.calls(filter)) });
-    await screen.findAllByRole("link", { name: /answered/ });
+    // A call, not "answered": the filter "You answered" has that word too, and is there before any call.
+    await screen.findAllByRole("link", { name: /^Priya Sample/ });
     await user.click(screen.getByRole("link", { name: "Flagged" }));
     expect(await screen.findByText("Nothing flagged")).toBeInTheDocument();
     expect(window.location.search).toBe("?filter=flagged");
@@ -93,7 +93,8 @@ describe("the Hub", () => {
   it("shows an incoming call with Answer and Decline, explains silent sound, and keeps the call bar", async () => {
     const user = userEvent.setup();
     const { engine } = renderApp();
-    await screen.findAllByRole("link", { name: /answered/ });
+    // The first screen is drawn a moment before the app listens for calls; the line says "Ready" once it does.
+    await screen.findAllByRole("link", { name: /^Browser calling: Ready/ });
     act(() => engine.simulateIncoming("+12135550142", "Priya Sample"));
     const sheet = screen.getByRole("alertdialog");
     expect(within(sheet).getByText("Priya Sample")).toBeInTheDocument();
@@ -103,8 +104,8 @@ describe("the Hub", () => {
     expect(bar).toHaveTextContent("Priya Sample");
     await user.click(within(bar).getByRole("button", { name: "Mute" }));
     expect(within(bar).getByRole("button", { name: "Unmute" })).toHaveAttribute("aria-pressed", "true");
-    // The bar stays while moving around the app.
-    await user.click(screen.getAllByRole("link", { name: "Voicemail" })[0] as HTMLElement);
+    // The bar stays while moving around the app. The link is "Voicemail" until the count is in, then "Voicemail, 3 new".
+    await user.click(screen.getAllByRole("link", { name: /^Voicemail/ })[0] as HTMLElement);
     expect(screen.getByRole("region", { name: "Current call" })).toBeInTheDocument();
     await user.click(within(screen.getByRole("region", { name: "Current call" })).getByRole("button", { name: "Hang up" }));
     expect(screen.getByRole("region", { name: "Current call" })).toHaveTextContent("Call ended");

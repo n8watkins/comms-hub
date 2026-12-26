@@ -2,9 +2,10 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
-// The fake API answers after 260 ms and several screens chain two answers; on a loaded machine (six test
-// files in parallel beside a browser run) the default one-second wait for findBy queries ran out.
-configure({ asyncUtilTimeout: 4000 });
+// The fake API answers after 260 ms, several screens chain two answers, and the first render in a file also loads the
+// modules. On a busy computer the default one-second wait for findBy queries ran out, and so did a four-second one.
+// A wait ends as soon as the screen is there, so a long limit costs nothing while the tests pass.
+configure({ asyncUtilTimeout: 10_000 });
 
 afterEach(() => {
   cleanup();

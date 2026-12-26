@@ -30,7 +30,7 @@ function renderApp(api: Api = fakeApi, engine = new RecordingEngine()) {
 }
 
 const oneLine: Api = { ...fakeApi, lines: () => Promise.resolve([PREVIEW_LINES[0]!]) };
-const rows = () => screen.findAllByRole("link", { name: /, (Hazel answered|Voicemail|Missed|You answered|Blocked)/ }, { timeout: 4000 });
+const rows = () => screen.findAllByRole("link", { name: /, (Hazel answered|Voicemail|Missed|You answered|Blocked)/ });
 
 describe("with one line", () => {
   it("shows no line marks and no line filter", async () => {
